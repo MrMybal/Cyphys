@@ -1,0 +1,121 @@
+#pragma once
+
+#include "cyphys/collision/Channels.h"
+#include "cyphys/core/Types.h"
+#include "cyphys/math/Bounds.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace cyphys {
+
+struct BroadPhasePair {
+    BodyId a = BodyId::invalid();
+    BodyId b = BodyId::invalid();
+
+    [[nodiscard]] constexpr bool operator==(const BroadPhasePair& o) const noexcept = default;
+    [[nodiscard]] constexpr bool operator<(const BroadPhasePair& o) const noexcept {
+        if (a != o.a) {
+            return a < o.a;
+        }
+        return b < o.b;
+    }
+};
+
+/// Dynamic Bounding Volume Tree in LWC double coordinates (Aabb3d).
+class Dbvt {
+public:
+    static constexpr int32_t kNullNode = -1;
+
+    Dbvt() = default;
+
+    int32_t insert(BodyId id, const Aabb3d& bounds);
+    void remove(int32_t proxyId);
+    bool update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displacement = Vec3d::zero());
+
+    [[nodiscard]] const Aabb3d& fatBounds(int32_t proxyId) const noexcept {
+        return nodes_[static_cast<size_t>(proxyId)].bounds;
+    }
+
+    [[nodiscard]] BodyId bodyId(int32_t proxyId) const noexcept {
+        return nodes_[static_cast<size_t>(proxyId)].bodyId;
+    }
+
+    void queryAabb(const Aabb3d& box, const std::function<void(BodyId)>& callback) const;
+    void queryRay(
+        const Vec3d& origin,
+        const Vec3d& dir,
+        double maxT,
+        const std::function<void(BodyId, double tMin)>& callback) const;
+
+    [[nodiscard]] size_t leafCount() const noexcept { return leafCount_; }
+
+private:
+    struct Node {
+        Aabb3d bounds = Aabb3d::empty();
+        BodyId bodyId = BodyId::invalid();
+        int32_t parent = kNullNode;
+        int32_t left = kNullNode;
+        int32_t right = kNullNode;
+        int32_t height = -1; // -1 means free
+        int32_t nextFree = kNullNode;
+
+        [[nodiscard]] bool isLeaf() const noexcept { return left == kNullNode; }
+    };
+
+    int32_t allocateNode();
+    void freeNode(int32_t nodeId);
+    void insertLeaf(int32_t leaf);
+    void removeLeaf(int32_t leaf);
+    int32_t balance(int32_t nodeA);
+
+    std::vector<Node> nodes_;
+    int32_t root_ = kNullNode;
+    int32_t freeList_ = kNullNode;
+    size_t leafCount_ = 0;
+    double fatMargin_ = 0.1;
+};
+
+/// Multi-layer Broad-Phase separating Static, Dynamic, QueryOnly, and Visibility trees.
+class MultiLayerBroadPhase {
+public:
+    void insert(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds);
+    void update(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds, const Vec3d& displacement = Vec3d::zero());
+    void remove(BroadPhaseLayer layer, BodyId id);
+    void clear();
+
+    void queryAabb(
+        BroadPhaseLayerMask layerMask,
+        const Aabb3d& box,
+        const std::function<void(BodyId)>& callback) const;
+
+    void queryRay(
+        BroadPhaseLayerMask layerMask,
+        const Vec3d& origin,
+        const Vec3d& dir,
+        double maxT,
+        const std::function<void(BodyId, double tMin)>& callback) const;
+
+    /// Computes deterministically sorted overlapping pairs (Dynamic vs Dynamic + Dynamic vs Static).
+    void computeOverlappingPairs(std::vector<BroadPhasePair>& outPairs) const;
+
+    [[nodiscard]] size_t count(BroadPhaseLayer layer) const noexcept {
+        return trees_[static_cast<size_t>(layer)].leafCount();
+    }
+
+private:
+    struct ProxyEntry {
+        BroadPhaseLayer layer = BroadPhaseLayer::Dynamic;
+        int32_t proxyId = Dbvt::kNullNode;
+    };
+
+    std::array<Dbvt, static_cast<size_t>(BroadPhaseLayer::Count)> trees_;
+    std::unordered_map<uint64_t, ProxyEntry> proxyMap_;
+    std::vector<BodyId> dynamicBodies_;
+};
+
+} // namespace cyphys

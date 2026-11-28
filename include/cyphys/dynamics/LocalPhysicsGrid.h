@@ -1,0 +1,65 @@
+#pragma once
+
+#include "cyphys/core/Types.h"
+#include "cyphys/math/Lwc.h"
+#include "cyphys/world/PhysicsWorld.h"
+
+#include <memory>
+
+namespace cyphys {
+
+struct LocalGridConfig {
+    WorldTransform initialTransform = WorldTransform::identity();
+    Vec3 initialLinearVelocity = Vec3::zero();
+    Vec3 initialAngularVelocity = Vec3::zero();
+    Vec3 localGravity{0.0f, -9.81f, 0.0f};
+    /// Fraction [0..1] of ship linear acceleration transferred as fictitious inertial force inside the grid.
+    float inertialTransferFactor = 1.0f;
+    PhysicsWorldConfig worldConfig{};
+};
+
+/// Nested moving physics reference frame (spaceship, train, elevator) operating in LWC double coordinates.
+/// Bodies inside simulate cleanly in local coordinates centered at (0,0,0) regardless of ship speed or distance (10^8 km).
+class LocalPhysicsGrid {
+public:
+    explicit LocalPhysicsGrid(const LocalGridConfig& config = {});
+
+    [[nodiscard]] const WorldTransform& gridTransform() const noexcept { return transform_; }
+    [[nodiscard]] const Vec3& gridLinearVelocity() const noexcept { return linearVelocity_; }
+    [[nodiscard]] const Vec3& gridAngularVelocity() const noexcept { return angularVelocity_; }
+    [[nodiscard]] const Vec3& gridLinearAcceleration() const noexcept { return linearAcceleration_; }
+
+    void setGridTransform(const WorldTransform& tf) noexcept { transform_ = tf; }
+    void setGridLinearVelocity(const Vec3& v) noexcept { linearVelocity_ = v; }
+    void setGridAngularVelocity(const Vec3& w) noexcept { angularVelocity_ = w; }
+    void setGridLinearAcceleration(const Vec3& a) noexcept { linearAcceleration_ = a; }
+
+    /// Advances the grid's global LWC transform and steps its internal local PhysicsWorld.
+    void step(float dt);
+
+    [[nodiscard]] PhysicsWorld& localWorld() noexcept { return localWorld_; }
+    [[nodiscard]] const PhysicsWorld& localWorld() const noexcept { return localWorld_; }
+
+    /// Coordinate conversions between grid-local space and global LWC world space.
+    [[nodiscard]] WorldTransform localToWorld(const WorldTransform& localTf) const noexcept;
+    [[nodiscard]] WorldTransform worldToLocal(const WorldTransform& worldTf) const noexcept;
+    [[nodiscard]] Vec3 localVelocityToWorld(const Vec3& localPos, const Vec3& localVel) const noexcept;
+    [[nodiscard]] Vec3 worldVelocityToLocal(const WorldPos& worldPos, const Vec3& worldVel) const noexcept;
+
+    /// Seamlessly transfers a body from this LocalPhysicsGrid out into the global PhysicsWorld (e.g. exiting an airlock).
+    [[nodiscard]] BodyId transferBodyToWorld(BodyId localBodyId, PhysicsWorld& globalWorld);
+
+    /// Seamlessly transfers a body from the global PhysicsWorld into this LocalPhysicsGrid (e.g. entering a hangar).
+    [[nodiscard]] BodyId transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld& globalWorld);
+
+private:
+    WorldTransform transform_ = WorldTransform::identity();
+    Vec3 linearVelocity_ = Vec3::zero();
+    Vec3 angularVelocity_ = Vec3::zero();
+    Vec3 linearAcceleration_ = Vec3::zero();
+    Vec3 localGravity_{0.0f, -9.81f, 0.0f};
+    float inertialTransferFactor_ = 1.0f;
+    PhysicsWorld localWorld_;
+};
+
+} // namespace cyphys

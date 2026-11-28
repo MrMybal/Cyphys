@@ -1,0 +1,49 @@
+---
+id: integration
+title: Integrate the library
+description: Choose CMake targets and connect engine services.
+section: Manual
+order: 20
+parent: quickstart
+revision: 1
+---
+
+## Install and consume {#cmake}
+
+After building, install into a prefix of your choice:
+
+```sh
+cmake --install build/windows-x64-tests --config Release --prefix build/install
+```
+
+Add the absolute installation prefix to the consumer's `CMAKE_PREFIX_PATH`. In its `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(MyGame LANGUAGES CXX)
+find_package(Cyphys 0.1 CONFIG REQUIRED)
+add_executable(MyGame main.cpp)
+target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
+```
+
+Alternatively, add the checkout with `add_subdirectory` before linking its targets. Choose `Cyphys::Runtime` when cooking is unnecessary. Install matching Debug and Release configurations when the consumer needs both; use a consistent C++ toolchain and runtime library.
+
+## Host services {#host}
+
+Set `PhysicsWorldConfig::jobSystem` to an externally owned `IJobSystem`, or let the world create its own pool. An injected system must outlive the world. `parallelFor` must complete all work before it returns, and each worker index must fit `workerCount()`.
+
+Use `readSnapshot()` to consume published transforms and `debugDraw(IDebugRenderer&)` to feed your renderer. A snapshot is a view of double-buffered storage; do not keep it indefinitely across publications. Coordinate simulation and rendering so the producer does not reuse a buffer while the consumer still reads it.
+
+Register an `IContactListener` with `setContactListener()` for added, persisted and removed contacts. Keep the listener alive while registered.
+
+## Optional Cyprisme bridge {#bridge}
+
+Install a compatible Cyprisme CMake package separately. In PowerShell, set its prefix before configuring:
+
+```powershell
+$env:CYPRISME_PREFIX = (Resolve-Path ../Cyprism/build/install).Path
+cmake --preset windows-x64-cyprisme
+cmake --build --preset windows-x64-cyprisme --parallel
+```
+
+Adapt the relative path to your installation. A generic configuration can instead pass `-DCYPHYS_BUILD_CYPRISME_BRIDGE=ON` and `-DCMAKE_PREFIX_PATH=...`. Link `Cyphys::CyprismeBridge` explicitly and include `cyphys/bridge/CyprismeBridge.h`. See [cooking](doc:cooking#bridge) for asset storage.

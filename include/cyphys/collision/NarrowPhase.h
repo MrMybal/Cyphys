@@ -1,0 +1,55 @@
+#pragma once
+
+#include "cyphys/collision/Shape.h"
+#include "cyphys/core/Types.h"
+#include "cyphys/math/Quat.h"
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace cyphys {
+
+struct ContactPoint {
+    Vec3 localPointA = Vec3::zero();
+    Vec3 localPointB = Vec3::zero();
+    Vec3 worldPointA = Vec3::zero(); // island-local space
+    Vec3 worldPointB = Vec3::zero(); // island-local space
+    float separation = 0.0f;         // negative = penetration, positive = speculative gap
+    uint32_t featureId = 0;
+    float normalImpulse = 0.0f;
+    float tangentImpulse1 = 0.0f;
+    float tangentImpulse2 = 0.0f;
+};
+
+struct ContactManifold {
+    static constexpr uint8_t kMaxPoints = 4;
+
+    BodyId bodyA = BodyId::invalid();
+    BodyId bodyB = BodyId::invalid();
+    uint32_t indexA = kInvalidIndex;
+    uint32_t indexB = kInvalidIndex;
+    /// Contact normal pointing from body A toward body B.
+    Vec3 normal = Vec3::unitY();
+    std::array<ContactPoint, kMaxPoints> points{};
+    uint8_t pointCount = 0;
+    float friction = 0.5f;
+    float restitution = 0.0f;
+    float restitutionThreshold = 1.0f;
+    bool isTrigger = false;
+
+    void addPoint(const ContactPoint& pt) noexcept;
+};
+
+/// Generates contact manifold(s) between shapeA and shapeB in island-local coordinates.
+/// Supports analytical primitives, Box-Box SAT+clipping, GJK+EPA for general convexes,
+/// CompoundShape, HeightFieldShape, and TriangleMeshShape with anti-ghost active-edge filtering.
+void collideShapes(
+    const Shape& shapeA,
+    const Transform& tfA,
+    const Shape& shapeB,
+    const Transform& tfB,
+    float speculativeDistance,
+    std::vector<ContactManifold>& outManifolds);
+
+} // namespace cyphys

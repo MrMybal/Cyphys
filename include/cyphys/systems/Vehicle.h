@@ -1,0 +1,75 @@
+#pragma once
+
+#include "cyphys/math/Lwc.h"
+#include "cyphys/world/PhysicsWorld.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace cyphys {
+
+struct WheelDesc {
+    Vec3 chassisAttachment = Vec3::zero(); // local position on chassis
+    float suspensionRestLength = 0.45f;
+    float wheelRadius = 0.35f;
+    float suspensionStiffness = 28000.0f;
+    float suspensionDamping = 3200.0f;
+    float maxSuspensionForce = 18000.0f;
+    float tireGripLongitudinal = 1.1f;
+    float tireGripLateral = 1.25f;
+    bool isSteerable = false;
+    bool isDriven = true;
+    /// Index of opposite wheel on the same axle for anti-roll bar coupling (-1 = none).
+    int32_t antiRollPairIndex = -1;
+};
+
+struct WheelState {
+    bool inContact = false;
+    float compression = 0.0f;
+    float prevCompression = 0.0f;
+    float suspensionForce = 0.0f;
+    float steerAngle = 0.0f;
+    float spinAngle = 0.0f;
+    float angularVelocity = 0.0f;
+    WorldPos contactPoint = WorldPos::zero();
+    Vec3 contactNormal = Vec3::unitY();
+};
+
+struct VehicleInput {
+    float throttle = 0.0f;   // [0..1]
+    float brake = 0.0f;      // [0..1]
+    float steerAngle = 0.0f; // radians
+    bool handbrake = false;
+};
+
+struct VehicleDesc {
+    BodyId chassisBody = BodyId::invalid();
+    std::vector<WheelDesc> wheels;
+    float maxEngineTorque = 420.0f;
+    float maxBrakeTorque = 900.0f;
+    float antiRollStiffness = 5000.0f;
+    float finalDriveRatio = 3.6f;
+    std::vector<float> gearRatios = {3.2f, 2.1f, 1.45f, 1.05f, 0.82f};
+};
+
+/// Raycast-suspension wheeled vehicle controller with multi-gear transmission, tire friction circle, and anti-roll bars.
+class VehicleController {
+public:
+    VehicleController(PhysicsWorld& world, const VehicleDesc& desc);
+
+    void update(const VehicleInput& input, float dt);
+
+    [[nodiscard]] const std::vector<WheelState>& wheelStates() const noexcept { return wheelStates_; }
+    [[nodiscard]] float engineRpm() const noexcept { return engineRpm_; }
+    [[nodiscard]] int currentGear() const noexcept { return currentGear_; }
+    [[nodiscard]] float forwardSpeed() const noexcept;
+
+private:
+    PhysicsWorld& world_;
+    VehicleDesc desc_;
+    std::vector<WheelState> wheelStates_;
+    float engineRpm_ = 900.0f;
+    int currentGear_ = 1;
+};
+
+} // namespace cyphys

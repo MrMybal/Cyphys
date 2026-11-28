@@ -1,0 +1,46 @@
+#pragma once
+
+#include "cyphys/collision/Channels.h"
+#include "cyphys/collision/Shape.h"
+#include "cyphys/math/Lwc.h"
+
+#include <cstdint>
+#include <memory>
+
+namespace cyphys {
+
+enum class MotionType : uint8_t {
+    Static = 0,
+    Kinematic = 1,
+    Dynamic = 2,
+};
+
+struct PhysicsMaterial {
+    float friction = 0.5f;
+    float restitution = 0.0f;
+    float restitutionThreshold = 1.0f;
+    float density = 1.0f;
+};
+
+struct BodyDesc {
+    MotionType motionType = MotionType::Dynamic;
+    WorldTransform transform = WorldTransform::identity();
+    Vec3 linearVelocity = Vec3::zero();
+    Vec3 angularVelocity = Vec3::zero();
+    std::shared_ptr<const Shape> shape;
+    std::shared_ptr<const Shape> complexShape;
+    std::shared_ptr<const Shape> visibilityShape;
+    PhysicsMaterial material{};
+    CollisionFilter filter{CollisionChannel::WorldDynamic, kAllChannelsMask, kNoChannelsMask};
+    /// If > 0, overrides mass computed from shape volume * density.
+    float massOverride = 0.0f;
+    float linearDamping = 0.01f;
+    float angularDamping = 0.02f;
+    float gravityFactor = 1.0f;
+    bool allowSleep = true;
+    bool enableCcd = false;
+    bool isTrigger = false;
+    uint64_t userData = 0;
+};
+
+} // namespace cyphys

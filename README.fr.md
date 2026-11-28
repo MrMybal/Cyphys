@@ -1,0 +1,90 @@
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/fr/overview">Manuel hors ligne</a><br>
+      <a href="https://github.com/MrMybal/Cyphys">Dépôt</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle"><strong>Cyphys</strong></td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0</strong></a><br><sub>Sources C++20</sub></p>
+    </td>
+  </tr>
+</table>
+
+<h1 align="center">Cyphys</h1>
+
+**Moteur physique 3D autonome en C++20** pour les développeurs de jeux, de moteurs et d’outils. Cyphys sépare la simulation, la préparation des formes et les intégrations optionnelles, sans dépendance graphique.
+
+> **0.1.0** — Consultez les [notes de version et limites](VERSION.fr.md). Aucun statut Alpha, Beta ou Stable n’est actuellement établi.
+
+## Utiliser Cyphys
+
+Créez un `PhysicsWorld`, ajoutez des corps et avancez la simulation avec un pas fixe. Interrogez les formes Simple, Complex ou Visibility pour les déplacements, les tirs et l'occultation. Exportez les transformations vers votre moteur avec `readSnapshot()` et implémentez `IDebugRenderer` pour le dessin de diagnostic.
+
+- `Cyphys::Runtime` : corps rigides, TGS Soft, CCD, articulations, personnages, ragdolls, véhicules, XPBD et fragmentation.
+- `Cyphys::Cook` : enveloppes convexes, maillages BVH4/BVH8 et codec binaire `.cyphys`.
+- Positions globales en `double`, résolution locale en `float` et `LocalPhysicsGrid` pour les intérieurs mobiles.
+- Sélection SIMD Scalar/SSE2/AVX2/AVX-512/NEON selon l'architecture et les capacités du CPU.
+- `Cyphys::CyprismeBridge` optionnel pour préparer les formes depuis des ressources Cyprisme.
+
+Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques et un pas fixe ; il ne constitue pas une garantie entre toutes les architectures et tous les compilateurs.
+
+---
+
+## Installation
+
+Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook utilisent uniquement la bibliothèque standard C++ ; aucune dépendance n'est téléchargée à la configuration CMake.
+
+```sh
+git clone https://github.com/MrMybal/Cyphys.git
+cd Cyphys
+cmake --preset windows-x64-tests
+cmake --build --preset windows-x64-tests --parallel
+ctest --test-dir build/windows-x64-tests -C Release --output-on-failure
+cmake --install build/windows-x64-tests --config Release --prefix build/install
+```
+
+Dans votre projet consommateur :
+
+```cmake
+find_package(Cyphys CONFIG REQUIRED)
+target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
+```
+
+Ajoutez le chemin absolu de `build/install` à `CMAKE_PREFIX_PATH` lors de la configuration du consommateur. Vous pouvez aussi intégrer ce dépôt avec `add_subdirectory`.
+
+### Autres configurations et exemples
+
+Les préréglages `portable` et `portable-tests` utilisent Ninja et un compilateur C++20. Le script `scripts/build_android.py` requiert le NDK Android. Ces parcours nécessitent une validation sur la plateforme cible.
+
+Pour construire les quatre exemples, ajoutez `-DCYPHYS_BUILD_EXAMPLES=ON` à la configuration. La CLI fournit `cook`, `inspect`, `bench` et `verify-determinism`.
+
+Pour le pont Cyprisme, définissez `CYPRISME_PREFIX` vers son préfixe d'installation avant d'utiliser `windows-x64-cyprisme`, ou transmettez `--with-cyprisme --cyprisme-prefix` au script `scripts/build.py`.
+
+### Manuel
+
+Téléchargez ou clonez le dépôt, puis ouvrez [Documentation/Documentation.html](Documentation/Documentation.html#/fr/overview) sur votre ordinateur en conservant tout le dossier `Documentation/`. Le lecteur fonctionne directement depuis les fichiers locaux. GitHub affiche le code HTML ; il n'exécute pas le lecteur dans sa vue des fichiers.
+
+---
+
+## Licence
+
+[Licence MIT](LICENSE) — Copyright © 2026 MrMybal CyberAlien.
+
+| Bibliothèque · source | Licence · texte | Utilisation / périmètre |
+| --- | --- | --- |
+| [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI et exemples ; aucune bibliothèque tierce obligatoire pour Runtime/Cook. |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT et notices du lecteur](Documentation/DocData/licenses/CyDoc-MIT.txt) | Génération du manuel et lecteur distribué ; indépendant du moteur C++. |
+| [marked](https://github.com/markedjs/marked), [PrismJS](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | [Textes complets des licences](Documentation/DocData/licenses/) | Génération Markdown, coloration et assemblage ; versions fixées par le lockfile documentaire. |
+| [Cyprisme](https://github.com/MrMybal/Cyprism) | MIT dans le paquet Cyprisme compatible | Dépendance externe optionnelle, non vendoriée ; requise uniquement pour le pont. |
+
+Les notices complètes accompagnent le lecteur et les paquets concernés. La bibliothèque standard et le compilateur conservent les conditions de votre chaîne d'outils.
+
+## Références
+
+- [Manuel français](Documentation/Documentation.html#/fr/overview) · [English manual](Documentation/Documentation.html#/en/overview).
+- [Intégration CMake et contrats](docs/ConsumerHandoff.md) · [Architecture](docs/Architecture.md).
+- [Notes de version et limites](VERSION.fr.md) · [Suivi des problèmes](https://github.com/MrMybal/Cyphys/issues).

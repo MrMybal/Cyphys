@@ -1,0 +1,133 @@
+#include "cyphys/systems/Destruction.h"
+#include "cyphys/collision/Primitives.h"
+
+#include <cmath>
+#include <queue>
+
+namespace cyphys {
+
+FractureCluster::FractureCluster(PhysicsWorld& world, JointManager& joints)
+    : world_(world), joints_(joints) {}
+
+void FractureCluster::buildBoxGrid(
+    const WorldPos& origin,
+    uint32_t nx,
+    uint32_t ny,
+    uint32_t nz,
+    const Vec3& chunkHalfExtents,
+    float chunkMass,
+    float bondBreakForce,
+    float bondBreakTorque) {
+    chunks_.clear();
+    bonds_.clear();
+    if (nx == 0 || ny == 0 || nz == 0) return;
+
+    auto shape = std::make_shared<BoxShape>(chunkHalfExtents);
+    const Vec3 step = chunkHalfExtents * 2.0f;
+
+    auto gridIdx = [nx, ny](uint32_t x, uint32_t y, uint32_t z) {
+        return (z * ny + y) * nx + x;
+    };
+
+    chunks_.resize(static_cast<size_t>(nx) * ny * nz, BodyId::invalid());
+    for (uint32_t z = 0; z < nz; ++z) {
+        for (uint32_t y = 0; y < ny; ++y) {
+            for (uint32_t x = 0; x < nx; ++x) {
+                BodyDesc bd{};
+                bd.motionType = MotionType::Dynamic;
+                bd.shape = shape;
+                bd.massOverride = chunkMass;
+                bd.transform.position = origin + Vec3d{
+                    static_cast<double>(x) * step.x,
+                    static_cast<double>(y) * step.y,
+                    static_cast<double>(z) * step.z,
+                };
+                bd.material.friction = 0.6f;
+                chunks_[gridIdx(x, y, z)] = world_.createBody(bd);
+            }
+        }
+    }
+
+    auto addBond = [&](uint32_t a, uint32_t b, const Vec3& offsetFromA) {
+        JointDesc jd{};
+        jd.type = JointType::Fixed;
+        jd.bodyA = chunks_[a];
+        jd.bodyB = chunks_[b];
+        jd.localFrameA.position = offsetFromA;
+        jd.localFrameB.position = -offsetFromA;
+        jd.breakForce = bondBreakForce;
+        jd.breakTorque = bondBreakTorque;
+        const ConstraintId jid = joints_.createJoint(jd);
+        bonds_.push_back(FractureBond{a, b, jid});
+    };
+
+    for (uint32_t z = 0; z < nz; ++z) {
+        for (uint32_t y = 0; y < ny; ++y) {
+            for (uint32_t x = 0; x < nx; ++x) {
+                const uint32_t cur = gridIdx(x, y, z);
+                if (x + 1 < nx) addBond(cur, gridIdx(x + 1, y, z), {chunkHalfExtents.x, 0.0f, 0.0f});
+                if (y + 1 < ny) addBond(cur, gridIdx(x, y + 1, z), {0.0f, chunkHalfExtents.y, 0.0f});
+                if (z + 1 < nz) addBond(cur, gridIdx(x, y, z + 1), {0.0f, 0.0f, chunkHalfExtents.z});
+            }
+        }
+    }
+}
+
+void FractureCluster::applyExplosion(const WorldPos& epicenter, float impulseStrength, float radius) {
+    if (radius <= math::kSmallEpsilon) return;
+    for (BodyId id : chunks_) {
+        if (!world_.isBodyValid(id)) continue;
+        const Vec3d delta = world_.getBodyTransform(id).position - epicenter;
+        const double dist = delta.length();
+        if (dist >= static_cast<double>(radius)) continue;
+        const Vec3 dir = (dist > 1e-4) ? delta.normalized().toFloat() : Vec3::unitY();
+        const float falloff = 1.0f - static_cast<float>(dist / static_cast<double>(radius));
+        world_.applyImpulse(id, dir * (impulseStrength * falloff));
+    }
+}
+
+size_t FractureCluster::intactBondCount() const noexcept {
+    size_t count = 0;
+    for (const auto& b : bonds_) {
+        if (!joints_.isBroken(b.jointId)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+size_t FractureCluster::connectedFragmentCount() const {
+    const size_t n = chunks_.size();
+    if (n == 0) return 0;
+
+    std::vector<std::vector<uint32_t>> adj(n);
+    for (const auto& b : bonds_) {
+        if (joints_.isBroken(b.jointId)) continue;
+        adj[b.chunkA].push_back(b.chunkB);
+        adj[b.chunkB].push_back(b.chunkA);
+    }
+
+    std::vector<uint8_t> visited(n, 0);
+    size_t components = 0;
+    std::queue<uint32_t> q;
+
+    for (size_t i = 0; i < n; ++i) {
+        if (visited[i]) continue;
+        ++components;
+        visited[i] = 1;
+        q.push(static_cast<uint32_t>(i));
+        while (!q.empty()) {
+            const uint32_t u = q.front();
+            q.pop();
+            for (uint32_t v : adj[u]) {
+                if (!visited[v]) {
+                    visited[v] = 1;
+                    q.push(v);
+                }
+            }
+        }
+    }
+    return components;
+}
+
+} // namespace cyphys

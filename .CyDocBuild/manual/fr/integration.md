@@ -1,0 +1,49 @@
+---
+id: integration
+title: Intégrer la bibliothèque
+description: Choisir les cibles CMake et connecter les services du moteur.
+section: Manuel
+order: 20
+parent: quickstart
+sourceRevision: 1
+---
+
+## Installer et consommer {#cmake}
+
+Après compilation, installez dans le préfixe de votre choix :
+
+```sh
+cmake --install build/windows-x64-tests --config Release --prefix build/install
+```
+
+Ajoutez le préfixe d'installation absolu au `CMAKE_PREFIX_PATH` du consommateur. Dans son `CMakeLists.txt` :
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(MyGame LANGUAGES CXX)
+find_package(Cyphys 0.1 CONFIG REQUIRED)
+add_executable(MyGame main.cpp)
+target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
+```
+
+Vous pouvez aussi ajouter les sources avec `add_subdirectory` avant de lier les cibles. Choisissez `Cyphys::Runtime` si la cuisson est inutile. Installez les configurations Debug et Release correspondantes si le consommateur utilise les deux ; gardez une chaîne C++ et une bibliothèque d'exécution cohérentes.
+
+## Services de l'hôte {#host}
+
+Affectez un `IJobSystem` détenu par l'hôte à `PhysicsWorldConfig::jobSystem`, ou laissez le monde créer son propre pool. Le système injecté doit vivre plus longtemps que le monde. `parallelFor` doit terminer tous les travaux avant son retour, et chaque indice de travailleur doit respecter `workerCount()`.
+
+Utilisez `readSnapshot()` pour lire les transformations publiées et `debugDraw(IDebugRenderer&)` pour alimenter votre rendu. Le snapshot est une vue sur un stockage à deux tampons ; ne le conservez pas indéfiniment au fil des publications. Coordonnez simulation et rendu pour empêcher le producteur de réutiliser un tampon encore lu par le consommateur.
+
+Enregistrez un `IContactListener` avec `setContactListener()` pour les contacts ajoutés, persistants et supprimés. Gardez l'écouteur vivant tant qu'il est enregistré.
+
+## Pont Cyprisme optionnel {#bridge}
+
+Installez séparément un paquet CMake Cyprisme compatible. Sous PowerShell, définissez son préfixe avant la configuration :
+
+```powershell
+$env:CYPRISME_PREFIX = (Resolve-Path ../Cyprism/build/install).Path
+cmake --preset windows-x64-cyprisme
+cmake --build --preset windows-x64-cyprisme --parallel
+```
+
+Adaptez le chemin relatif à votre installation. Une configuration générique peut transmettre `-DCYPHYS_BUILD_CYPRISME_BRIDGE=ON` et `-DCMAKE_PREFIX_PATH=...`. Liez explicitement `Cyphys::CyprismeBridge` et incluez `cyphys/bridge/CyprismeBridge.h`. La page [cuisson](doc:cooking#bridge) décrit le stockage des ressources.

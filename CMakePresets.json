@@ -1,0 +1,108 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-x64",
+      "cacheVariables": {
+        "CYPHYS_DETERMINISTIC": "ON",
+        "CYPHYS_ENABLE_SIMD": "ON",
+        "CYPHYS_BUILD_TESTS": "OFF",
+        "CYPHYS_BUILD_MEASUREMENTS": "OFF"
+      }
+    },
+    {
+      "name": "windows-x64-tests",
+      "inherits": "windows-x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-tests",
+      "cacheVariables": {
+        "CYPHYS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-scalar",
+      "inherits": "windows-x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-scalar",
+      "cacheVariables": {
+        "CYPHYS_ENABLE_SIMD": "OFF",
+        "CYPHYS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-cyprisme",
+      "inherits": "windows-x64-tests",
+      "binaryDir": "${sourceDir}/build/windows-x64-cyprisme",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{CYPRISME_PREFIX}",
+        "CYPHYS_BUILD_CYPRISME_BRIDGE": "ON",
+        "CYPHYS_BUILD_MEASUREMENTS": "ON"
+      }
+    },
+    {
+      "name": "portable",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/portable",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CYPHYS_DETERMINISTIC": "ON",
+        "CYPHYS_ENABLE_SIMD": "ON",
+        "CYPHYS_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "portable-tests",
+      "inherits": "portable",
+      "binaryDir": "${sourceDir}/build/portable-tests",
+      "cacheVariables": {
+        "CYPHYS_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64",
+      "configurePreset": "windows-x64",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-tests",
+      "configurePreset": "windows-x64-tests",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-tests-debug",
+      "configurePreset": "windows-x64-tests",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-x64-scalar",
+      "configurePreset": "windows-x64-scalar",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-cyprisme",
+      "configurePreset": "windows-x64-cyprisme",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-cyprisme-debug",
+      "configurePreset": "windows-x64-cyprisme",
+      "configuration": "Debug"
+    },
+    {
+      "name": "portable",
+      "configurePreset": "portable"
+    },
+    {
+      "name": "portable-tests",
+      "configurePreset": "portable-tests"
+    }
+  ]
+}

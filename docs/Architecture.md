@@ -1,0 +1,24 @@
+# Cyphys Architecture
+
+## Layered Target Boundaries
+
+| CMake Target | Responsibility | Dependencies |
+| --- | --- | --- |
+| `Cyphys::Runtime` | SoA rigid bodies, lock-free `ReadSnapshot`, `WorkStealingJobSystem`, LWC double DBVT broad-phase, analytical + GJK/EPA + SAT narrow-phase, TGS Soft solver, CCD TOI cast, Joints, `LocalPhysicsGrid`, Character/Ragdoll/Vehicle/XPBD/Destruction, SIMD kernels (`src/simd/`). | C++20 STL only |
+| `Cyphys::Cook` | Deterministic 3D Quickhull + convex decomposition + Mirtich exact inertia (`ConvexCooker`), SAH BVH2 → BVH4/BVH8 + active-edge flagging (`BvhCooker`), portable `.cyphys` codec (`BinaryCodec`). | `Cyphys::Runtime` |
+| `Cyphys::CyprismeBridge` *(opt-in)* | Extracts collision/visibility geometry from `CyprismeAsset`, cooks Cyphys shapes, reads/writes `.cyphys` blobs in `.cyprisme` `UserChunks` (`CPHS`/`CPHC`/`CPHV`). | `Cyphys::Cook`, `Cyprisme::Runtime` |
+| `Cyphys::Cyphys` | Umbrella interface target combining `Runtime` + `Cook`. | — |
+| `cyphys_cli` *(opt-in)* | CLI tool: `cook`, `inspect`, `bench`, `verify-determinism`. | `Cyphys::Cyphys` |
+
+## Frame Pipeline (`PhysicsWorld::step(dt)`)
+
+1. Reset `FrameAllocator`.
+2. Run `CcdSystem::resolveFastBodies` (TOI shape casts for fast `ccdEnabled` bodies).
+3. Advance kinematic bodies and refresh dynamic DBVT proxies (`Aabb3d`).
+4. Compute deterministically sorted overlapping pairs (`MultiLayerBroadPhase`).
+5. Parallel narrow-phase (`IJobSystem::parallelFor`) into per-worker buffers, merged and canonically sorted by `(bodyA, bodyB, featureId)`.
+6. Build deterministic disjoint islands (`IslandBuilder` union-find with canonical min-index roots and `IslandFrame`).
+7. Parallel TGS Soft island solve (`TgsSoftSolver::solveIslands`) with substepping, warm-starting, contacts, and `JointManager` hooks.
+8. Sync moved dynamic bodies back to broad-phase and `SceneQueries`.
+9. Dispatch `IContactListener` events (`onContactAdded` / `Persisted` / `Removed`).
+10. Publish lock-free double-buffered `ReadSnapshot` for `Cyveyl`.

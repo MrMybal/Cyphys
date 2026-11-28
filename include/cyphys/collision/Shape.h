@@ -1,0 +1,81 @@
+#pragma once
+
+#include "cyphys/core/Cpu.h"
+#include "cyphys/math/Bounds.h"
+#include "cyphys/math/Vectors.h"
+
+#include <cstdint>
+#include <functional>
+
+namespace cyphys {
+
+enum class ShapeType : uint8_t {
+    Sphere = 0,
+    Box = 1,
+    Capsule = 2,
+    Cylinder = 3,
+    ConvexHull = 4,
+    Compound = 5,
+    TriangleMesh = 6,
+    HeightField = 7,
+};
+
+enum ShapeFlags : uint32_t {
+    ShapeFlag_None = 0,
+    ShapeFlag_SimpleCollision = 1u << 0,
+    ShapeFlag_ComplexCollision = 1u << 1,
+    ShapeFlag_VisibilityCollision = 1u << 2,
+    ShapeFlag_Trigger = 1u << 3,
+};
+
+struct MassProperties {
+    float mass = 1.0f;
+    float volume = 1.0f;
+    Vec3 centerOfMass = Vec3::zero();
+    InertiaTensor inertia = InertiaTensor::fromDiagonal({1.0f, 1.0f, 1.0f});
+};
+
+struct LocalRayHit {
+    float t = 0.0f;
+    Vec3 normal = Vec3::unitY();
+    uint32_t subIndex = 0;
+    uint16_t materialSlotId = 0;
+    float uvU = 0.0f;
+    float uvV = 0.0f;
+};
+
+using LocalAlphaTestFn = std::function<bool(uint32_t triIndex, uint16_t materialSlotId, float u, float v)>;
+
+class Shape {
+public:
+    virtual ~Shape() = default;
+
+    [[nodiscard]] virtual ShapeType type() const noexcept = 0;
+    [[nodiscard]] virtual uint32_t flags() const noexcept { return flags_; }
+    void setFlags(uint32_t f) noexcept { flags_ = f; }
+
+    [[nodiscard]] virtual bool isConvex() const noexcept = 0;
+    [[nodiscard]] virtual Aabb3f localBounds() const noexcept = 0;
+    [[nodiscard]] virtual float convexMargin() const noexcept { return 0.01f; }
+
+    /// Support point in local space along direction dir (valid for convex shapes).
+    [[nodiscard]] virtual Vec3 support(const Vec3& dir) const noexcept {
+        (void)dir;
+        return Vec3::zero();
+    }
+
+    [[nodiscard]] virtual MassProperties computeMassProperties(float density) const noexcept = 0;
+
+    [[nodiscard]] virtual bool raycastLocal(
+        const Vec3& origin,
+        const Vec3& dir,
+        float maxT,
+        LocalRayHit& outHit,
+        CpuBackend simdBackend = CpuBackend::automatic,
+        const LocalAlphaTestFn& alphaTest = {}) const = 0;
+
+protected:
+    uint32_t flags_ = ShapeFlag_SimpleCollision;
+};
+
+} // namespace cyphys

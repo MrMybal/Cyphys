@@ -1,0 +1,53 @@
+#pragma once
+
+#include "cyphys/constraints/Joints.h"
+#include "cyphys/math/Lwc.h"
+#include "cyphys/world/PhysicsWorld.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace cyphys {
+
+struct FractureBond {
+    uint32_t chunkA = 0;
+    uint32_t chunkB = 0;
+    ConstraintId jointId = ConstraintId::invalid();
+};
+
+/// Destructible cluster composed of rigid-body chunks bonded by a breakable Fixed-joint constraint graph.
+class FractureCluster {
+public:
+    FractureCluster(PhysicsWorld& world, JointManager& joints);
+
+    /// Builds a 3D grid of breakable box chunks bonded to their 6-connected neighbors.
+    void buildBoxGrid(
+        const WorldPos& origin,
+        uint32_t nx,
+        uint32_t ny,
+        uint32_t nz,
+        const Vec3& chunkHalfExtents,
+        float chunkMass,
+        float bondBreakForce,
+        float bondBreakTorque);
+
+    /// Applies a radial explosion impulse around epicenter, waking chunks and fracturing overstressed bonds.
+    void applyExplosion(const WorldPos& epicenter, float impulseStrength, float radius);
+
+    /// Counts how many intact (non-broken) bonds remain.
+    [[nodiscard]] size_t intactBondCount() const noexcept;
+
+    /// Computes the number of disconnected fragment islands via BFS over intact bonds.
+    [[nodiscard]] size_t connectedFragmentCount() const;
+
+    [[nodiscard]] const std::vector<BodyId>& chunks() const noexcept { return chunks_; }
+    [[nodiscard]] const std::vector<FractureBond>& bonds() const noexcept { return bonds_; }
+
+private:
+    PhysicsWorld& world_;
+    JointManager& joints_;
+    std::vector<BodyId> chunks_;
+    std::vector<FractureBond> bonds_;
+};
+
+} // namespace cyphys

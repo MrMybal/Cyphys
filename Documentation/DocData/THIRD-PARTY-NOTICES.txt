@@ -1,0 +1,4 @@
+Cyphys documentation uses CyDoc 0.2.0 (MIT).
+CyDoc builds the reader; marked and PrismJS process authored content and esbuild bundles scripts at generation time.
+Complete license texts are in DocData/licenses/. No optional media readers are included.
+The Cyphys engine license is supplied separately at the repository root.

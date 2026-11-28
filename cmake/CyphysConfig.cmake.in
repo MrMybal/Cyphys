@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(@CYPHYS_BUILD_CYPRISME_BRIDGE@)
+    find_dependency(Cyprisme CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/CyphysTargets.cmake")
+
+check_required_components(Cyphys)
