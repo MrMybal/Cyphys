@@ -4,6 +4,32 @@
 
 namespace cyphys {
 
+namespace {
+
+/// push_back with doubling growth: island lists are reused across frames, so a slowly growing island should not
+/// reallocate every few frames (std::vector grows by 1.5x on MSVC).
+inline void pushGrow(std::vector<uint32_t>& v, uint32_t value) {
+    if (v.size() == v.capacity()) {
+        v.reserve(v.capacity() * 2 + 64);
+    }
+    v.push_back(value);
+}
+
+[[nodiscard]] inline bool isMovingKinematic(const BodyStorage& bodies, uint32_t idx) noexcept {
+    return bodies.motionType[idx] == MotionType::Kinematic
+        && (bodies.linearVelocityAt(idx).lengthSq() > 0.0f || bodies.angularVelocityAt(idx).lengthSq() > 0.0f);
+}
+
+} // namespace
+
+void IslandBuilder::touch(uint32_t x) noexcept {
+    if (stamp_[x] != epoch_) {
+        stamp_[x] = epoch_;
+        parent_[x] = x;
+        rootToIsland_[x] = -1;
+    }
+}
+
 uint32_t IslandBuilder::findRoot(uint32_t x) noexcept {
     while (parent_[x] != x) {
         parent_[x] = parent_[parent_[x]];
@@ -13,6 +39,8 @@ uint32_t IslandBuilder::findRoot(uint32_t x) noexcept {
 }
 
 void IslandBuilder::unite(uint32_t a, uint32_t b) noexcept {
+    touch(a);
+    touch(b);
     const uint32_t ra = findRoot(a);
     const uint32_t rb = findRoot(b);
     if (ra == rb) return;
@@ -30,29 +58,43 @@ size_t IslandBuilder::build(
     const std::vector<std::pair<uint32_t, uint32_t>>& constraintBodyPairs,
     std::vector<Island>& outIslands) {
     const uint32_t n = bodies.slotCount();
-    parent_.resize(n);
-    rootToIsland_.assign(n, -1);
-
-    for (uint32_t i = 0; i < n; ++i) {
-        parent_[i] = i;
+    if (parent_.size() < n) {
+        parent_.resize(n, 0u);
+        stamp_.resize(n, 0u);
+        rootToIsland_.resize(n, -1);
+    }
+    // Epoch stamping replaces the O(slots) re-initialisation of the union-find arrays every frame.
+    if (++epoch_ == 0u) {
+        std::fill(stamp_.begin(), stamp_.end(), 0u);
+        epoch_ = 1u;
     }
 
-    // Unite dynamic bodies connected by non-trigger contacts.
+    // Unite dynamic bodies connected by non-trigger contacts. Bodies touching anything are stamped so that a
+    // sleeping body in contact with an awake one gets an island (and is woken by the solver).
     for (const auto& m : manifolds) {
         if (m.isTrigger || m.pointCount == 0) continue;
         const bool dynA = bodies.motionType[m.indexA] == MotionType::Dynamic;
         const bool dynB = bodies.motionType[m.indexB] == MotionType::Dynamic;
         if (dynA && dynB) {
             unite(m.indexA, m.indexB);
+        } else if (dynA) {
+            touch(m.indexA);
+        } else if (dynB) {
+            touch(m.indexB);
         }
     }
 
     // Unite dynamic bodies connected by joints/constraints.
     for (const auto& [iA, iB] : constraintBodyPairs) {
-        if (iA < n && iB < n && bodies.alive[iA] && bodies.alive[iB]) {
-            if (bodies.motionType[iA] == MotionType::Dynamic && bodies.motionType[iB] == MotionType::Dynamic) {
-                unite(iA, iB);
-            }
+        if (iA >= n || iB >= n || !bodies.alive[iA] || !bodies.alive[iB]) continue;
+        const bool dynA = bodies.motionType[iA] == MotionType::Dynamic;
+        const bool dynB = bodies.motionType[iB] == MotionType::Dynamic;
+        if (dynA && dynB) {
+            unite(iA, iB);
+        } else if (dynA) {
+            touch(iA);
+        } else if (dynB) {
+            touch(iB);
         }
     }
 
@@ -75,20 +117,28 @@ size_t IslandBuilder::build(
         isl.manifoldIndices.clear();
         isl.constraintIndices.clear();
         isl.allSleeping = true;
+        isl.touchesMovingKinematic = false;
         isl.frame = IslandFrame{bodies.positionAt(root)};
         rootToIsland_[root] = id;
         return id;
     };
 
-    // Assign dynamic bodies in canonical slot order (0..n-1).
+    // Assign dynamic bodies in canonical slot order (0..n-1): awake bodies and stamped (touched) sleeping bodies.
     for (uint32_t i = 0; i < n; ++i) {
         if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) {
             continue;
         }
+        const bool stamped = stamp_[i] == epoch_;
+        if (!stamped && bodies.sleeping[i]) {
+            continue;
+        }
+        if (!stamped) {
+            touch(i);
+        }
         const uint32_t root = findRoot(i);
         const int32_t islId = getOrCreateIsland(root);
         Island& isl = outIslands[static_cast<size_t>(islId)];
-        isl.bodyIndices.push_back(i);
+        pushGrow(isl.bodyIndices, i);
         if (!bodies.sleeping[i]) {
             isl.allSleeping = false;
         }
@@ -97,7 +147,7 @@ size_t IslandBuilder::build(
     // Keep outIslands capacity intact across frames (zero steady-state reallocation).
     // Active islands are [0, islandCount).
 
-    // Assign contact manifolds to their island (guaranteed canonical order since manifolds are sorted).
+    // Assign contact manifolds to their island (canonical order: manifolds follow the sorted broad-phase pairs).
     for (uint32_t mi = 0; mi < static_cast<uint32_t>(manifolds.size()); ++mi) {
         const auto& m = manifolds[mi];
         if (m.isTrigger || m.pointCount == 0) continue;
@@ -111,28 +161,33 @@ size_t IslandBuilder::build(
         const int32_t islId = rootToIsland_[findRoot(dynIdx)];
         if (islId >= 0) {
             Island& isl = outIslands[static_cast<size_t>(islId)];
-            isl.manifoldIndices.push_back(mi);
-            // If a moving kinematic body touches a sleeping dynamic island, wake it!
+            pushGrow(isl.manifoldIndices, mi);
+            // A moving kinematic body wakes the island and keeps it awake.
             const uint32_t otherIdx = (dynIdx == m.indexA) ? m.indexB : m.indexA;
-            if (bodies.motionType[otherIdx] == MotionType::Kinematic) {
-                if (bodies.linearVelocityAt(otherIdx).lengthSq() > 1e-6f
-                    || bodies.angularVelocityAt(otherIdx).lengthSq() > 1e-6f) {
-                    isl.allSleeping = false;
-                }
+            if (isMovingKinematic(bodies, otherIdx)) {
+                isl.allSleeping = false;
+                isl.touchesMovingKinematic = true;
             }
         }
     }
 
-    // Assign constraints to their island.
+    // Assign constraints to their island (joints wake and keep awake exactly like contacts).
     for (uint32_t ci = 0; ci < static_cast<uint32_t>(constraintBodyPairs.size()); ++ci) {
         const auto [iA, iB] = constraintBodyPairs[ci];
+        if (iA >= n || iB >= n || !bodies.alive[iA] || !bodies.alive[iB]) continue;
         uint32_t dynIdx = kInvalidIndex;
-        if (iA < n && bodies.alive[iA] && bodies.motionType[iA] == MotionType::Dynamic) dynIdx = iA;
-        else if (iB < n && bodies.alive[iB] && bodies.motionType[iB] == MotionType::Dynamic) dynIdx = iB;
+        if (bodies.motionType[iA] == MotionType::Dynamic) dynIdx = iA;
+        else if (bodies.motionType[iB] == MotionType::Dynamic) dynIdx = iB;
         if (dynIdx == kInvalidIndex) continue;
         const int32_t islId = rootToIsland_[findRoot(dynIdx)];
         if (islId >= 0) {
-            outIslands[static_cast<size_t>(islId)].constraintIndices.push_back(ci);
+            Island& isl = outIslands[static_cast<size_t>(islId)];
+            pushGrow(isl.constraintIndices, ci);
+            const uint32_t otherIdx = (dynIdx == iA) ? iB : iA;
+            if (isMovingKinematic(bodies, otherIdx)) {
+                isl.allSleeping = false;
+                isl.touchesMovingKinematic = true;
+            }
         }
     }
     return islandCount;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cyphys {
@@ -31,14 +32,26 @@ struct RagdollBoneDesc {
 };
 
 /// Articulated physical skeleton built from rigid bodies + ConeTwist/Hinge joints with animation pose motor drive.
+/// Owns its bodies, joints and collision exclusions: destroyed with the object (RAII), movable, not copyable.
+/// The PhysicsWorld and JointManager must outlive the ragdoll.
 class Ragdoll {
 public:
     Ragdoll(PhysicsWorld& world, JointManager& joints);
+    ~Ragdoll();
 
-    bool build(const std::vector<RagdollBoneDesc>& bones);
+    Ragdoll(const Ragdoll&) = delete;
+    Ragdoll& operator=(const Ragdoll&) = delete;
+    Ragdoll(Ragdoll&& other) noexcept;
+    Ragdoll& operator=(Ragdoll&& other) noexcept;
+
+    /// Builds the bone bodies (channel Custom0, which blocks itself so that different ragdolls collide) and
+    /// joints. Parent/child bones and bones overlapping at build time never collide with each other;
+    /// `disableSelfCollision` excludes every intra-ragdoll pair.
+    bool build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfCollision = false);
     void destroy();
 
-    /// Drives all articulated joints toward desired parent-relative bone orientations (active ragdoll).
+    /// Drives all articulated joints toward desired parent-relative bone orientations (active ragdoll):
+    /// targetLocalRotations[i] = qParentBody^-1 * qChildBody. Anchor rotations are compensated internally.
     void driveToPose(const std::vector<Quat>& targetLocalRotations);
 
     /// Switches off joint motor drives for limp ragdoll collapse.
@@ -51,11 +64,12 @@ public:
     [[nodiscard]] bool isFinite() const noexcept;
 
 private:
-    PhysicsWorld& world_;
-    JointManager& joints_;
+    PhysicsWorld* world_ = nullptr;
+    JointManager* joints_ = nullptr;
     std::vector<BodyId> boneBodies_;
     std::vector<ConstraintId> boneJoints_;
     std::vector<RagdollBoneDesc> descs_;
+    std::vector<std::pair<BodyId, BodyId>> exclusions_;
 };
 
 } // namespace cyphys

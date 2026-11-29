@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 namespace cyphys {
@@ -17,11 +16,12 @@ struct SolverSettings {
     uint32_t substeps = 4;
     uint32_t velocityIterations = 6;
     uint32_t relaxationIterations = 1;
-    /// Soft constraint contact frequency (Hz), à la Box2D v3 / TGS Soft.
+    /// Soft constraint contact frequency (Hz), à la Box2D v3 / TGS Soft. Clamped to a quarter of the substep rate.
     float contactHertz = 30.0f;
     /// Contact damping ratio (1.0 = critically damped, no bounce oscillation).
     float contactDampingRatio = 1.0f;
     float maxPushOutVelocity = 4.0f;
+    /// Penetration slop (m): penetration below this depth is not pushed out (reduces jitter on resting contacts).
     float allowedPenetration = 0.002f;
     float speculativeDistance = 0.02f;
     float sleepLinearThreshold = 0.04f;
@@ -30,17 +30,73 @@ struct SolverSettings {
     bool warmStarting = true;
 };
 
-/// Optional callback invoked during each TGS substep for joint/constraint velocity resolution.
-struct SubstepConstraintHooks {
-    std::function<void(const Island&, float substepDt, bool warmStart)> prepare;
-    std::function<void(const Island&, float substepDt, bool useBias)> solveVelocity;
+/// Soft constraint coefficients (Box2D v3 "soft step"): bias = biasRate * C, impulse is scaled by massScale and
+/// relaxed by impulseScale * accumulatedImpulse.
+struct Softness {
+    float biasRate = 0.0f;
+    float massScale = 1.0f;
+    float impulseScale = 0.0f;
 };
 
-struct CachedImpulse {
-    float normalImpulse = 0.0f;
-    float tangentImpulse1 = 0.0f;
-    float tangentImpulse2 = 0.0f;
-    uint64_t lastStep = 0;
+/// hertz <= 0 yields a rigid constraint without position bias.
+[[nodiscard]] inline Softness makeSoftness(float hertz, float dampingRatio, float h) noexcept {
+    if (hertz <= 0.0f || h <= 0.0f) {
+        return Softness{0.0f, 1.0f, 0.0f};
+    }
+    const float omega = math::kTwoPi * hertz;
+    const float a1 = 2.0f * dampingRatio + h * omega;
+    const float a2 = h * omega * a1;
+    const float a3 = 1.0f / (1.0f + a2);
+    return Softness{omega / a1, a2 * a3, a3};
+}
+
+/// Compact per-step solver state of one body (gathered from BodyStorage once per step, scattered back at the end).
+/// Velocities are those of the center of mass; dp / dq are the COM displacement and rotation accumulated since the
+/// beginning of the step. The world inverse inertia is frozen for the whole step.
+struct SolverBody {
+    Vec3 v = Vec3::zero();
+    float invMass = 0.0f;
+    Vec3 w = Vec3::zero();
+    float linearDampingFactor = 1.0f;
+    Mat3 invI = Mat3::zero();
+    float angularDampingFactor = 1.0f;
+    Vec3 dp = Vec3::zero();
+    Quat dq = Quat::identity();
+    /// Accumulated rotation vector sum(w * h) since the start of the step (linearised contact separation update:
+    /// exact for rolling round shapes, whose contact point is not a material point).
+    Vec3 dtheta = Vec3::zero();
+    /// Per-substep velocity increments from gravity and external forces / torques.
+    Vec3 dv = Vec3::zero();
+    Vec3 dw = Vec3::zero();
+};
+
+/// Per-island context handed to constraint hooks (joints). `bodies[k]` is the solver state of island.bodyIndices[k];
+/// `bodyToLocal[slot]` maps a body slot to k for every dynamic body of this island (undefined for other slots).
+struct IslandSolveContext {
+    const Island* island = nullptr;
+    BodyStorage* storage = nullptr;
+    SolverBody* bodies = nullptr;
+    const uint32_t* bodyToLocal = nullptr;
+    const SolverSettings* settings = nullptr;
+    float dt = 0.0f;
+    float h = 0.0f;
+    float invH = 0.0f;
+    uint32_t substeps = 1;
+    bool warmStarting = true;
+};
+
+/// Constraint callbacks invoked by the TGS Soft island solve (all of them for one island run on the same thread).
+struct SubstepConstraintHooks {
+    /// Once per step, after the island bodies were gathered (cache anchors, effective masses, scale warm start).
+    std::function<void(const IslandSolveContext&)> prepare;
+    /// Each substep after velocity integration: refresh pose dependent data and apply the accumulated impulses.
+    std::function<void(const IslandSolveContext&)> warmStart;
+    /// Each velocity (useBias = true) and relaxation (useBias = false) iteration.
+    std::function<void(const IslandSolveContext&, bool useBias)> solveVelocity;
+    /// Each substep after position integration (refresh pose dependent data for the relaxation iterations).
+    std::function<void(const IslandSolveContext&)> positionsUpdated;
+    /// Once per step after the last substep (store impulses, evaluate break thresholds).
+    std::function<void(const IslandSolveContext&)> finalize;
 };
 
 /// TGS Soft (Temporal Gauss-Seidel with Substepping & Soft Constraints) rigid body solver.
@@ -63,40 +119,61 @@ public:
 
     void clearWarmStartCache();
 
+    /// Number of contact points currently cached for warm starting (diagnostics / tests).
+    [[nodiscard]] size_t warmStartEntryCount() const noexcept { return warmOccupied_; }
+    [[nodiscard]] size_t warmStartCapacity() const noexcept { return warmTable_.size(); }
+
+    struct ContactConstraint;
+
 private:
     struct WarmSlot {
         uint64_t bodyA = 0;
         uint64_t bodyB = 0;
         uint32_t featureId = 0;
-        uint8_t state = 0; // 0=empty, 1=occupied, 2=tombstone
+        uint32_t state = 0; // 0 = empty, 1 = occupied
         float normalImpulse = 0.0f;
         float tangentImpulse1 = 0.0f;
         float tangentImpulse2 = 0.0f;
+        /// Substep length the impulses were computed with (impulses are rescaled when it changes).
+        float substepDt = 0.0f;
         uint64_t lastStep = 0;
     };
 
     [[nodiscard]] static size_t hashWarmKey(uint64_t bodyA, uint64_t bodyB, uint32_t featureId) noexcept {
-        const uint64_t h = bodyA ^ (bodyB * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(featureId) * 0xBF58476D1CE4E5B9ull);
-        return static_cast<size_t>(h ^ (h >> 32));
+        uint64_t h = bodyA ^ (bodyB * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(featureId) * 0xBF58476D1CE4E5B9ull);
+        h ^= h >> 31;
+        h *= 0x94D049BB133111EBull;
+        h ^= h >> 29;
+        return static_cast<size_t>(h);
     }
 
-    [[nodiscard]] WarmSlot* findWarmSlot(uint64_t bodyA, uint64_t bodyB, uint32_t featureId) noexcept;
-    void upsertWarmSlot(uint64_t bodyA, uint64_t bodyB, uint32_t featureId,
-                        float nImp, float t1Imp, float t2Imp, uint64_t stepIndex) noexcept;
+    [[nodiscard]] uint32_t findWarmSlot(uint64_t bodyA, uint64_t bodyB, uint32_t featureId) const noexcept;
+    void insertWarmSlot(std::vector<WarmSlot>& table, const WarmSlot& value) noexcept;
+    void upsertWarmSlot(const WarmSlot& value) noexcept;
+    void rebuildWarmTable(size_t newCapacity, uint64_t stepIndex, bool evictStale);
 
     void solveSingleIsland(
         BodyStorage& bodies,
         std::vector<ContactManifold>& manifolds,
         const Island& island,
+        size_t islandIndex,
         const Vec3& gravity,
         float dt,
         const SolverSettings& settings,
-        const SubstepConstraintHooks* constraintHooks,
-        size_t workerIdx);
+        const SubstepConstraintHooks* constraintHooks);
 
     std::vector<WarmSlot> warmTable_;
-    struct WorkerScratch;
-    std::vector<std::unique_ptr<WorkerScratch>> workerScratches_;
+    std::vector<WarmSlot> warmScratch_;
+    size_t warmOccupied_ = 0;
+    /// Warm-table slot found for manifold point (4 * manifoldIndex + point), or kInvalidIndex.
+    std::vector<uint32_t> warmRefs_;
+
+    // Per-step scratch shared by all islands; each island owns a disjoint range (no worker-index ownership).
+    std::vector<SolverBody> solverBodies_;
+    std::vector<ContactConstraint> contactConstraints_;
+    std::vector<uint32_t> bodyToLocal_;
+    std::vector<size_t> islandBodyOffset_;
+    std::vector<size_t> islandContactOffset_;
 };
 
 } // namespace cyphys

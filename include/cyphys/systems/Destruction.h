@@ -16,11 +16,21 @@ struct FractureBond {
 };
 
 /// Destructible cluster composed of rigid-body chunks bonded by a breakable Fixed-joint constraint graph.
+/// Owns its chunk bodies and bond joints (destroyed with the object or on rebuild). Not copyable.
+/// The PhysicsWorld and JointManager must outlive the cluster.
 class FractureCluster {
 public:
     FractureCluster(PhysicsWorld& world, JointManager& joints);
+    ~FractureCluster();
 
-    /// Builds a 3D grid of breakable box chunks bonded to their 6-connected neighbors.
+    FractureCluster(const FractureCluster&) = delete;
+    FractureCluster& operator=(const FractureCluster&) = delete;
+
+    /// Destroys every chunk body and bond joint created by this cluster.
+    void destroy();
+
+    /// Builds a 3D grid of breakable box chunks bonded to their 6-connected neighbors
+    /// (any previously built grid is destroyed first).
     void buildBoxGrid(
         const WorldPos& origin,
         uint32_t nx,

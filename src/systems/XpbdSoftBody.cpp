@@ -1,10 +1,57 @@
 #include "cyphys/systems/XpbdSoftBody.h"
+#include "cyphys/collision/ConvexHullShape.h"
+#include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <set>
+#include <utility>
 
 namespace cyphys {
+
+namespace {
+
+inline float signedTetVolume(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3) noexcept {
+    return (p1 - p0).dot((p2 - p0).cross(p3 - p0)) * (1.0f / 6.0f);
+}
+
+Vec3 closestPtOnTriangleSimple(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) noexcept {
+    const Vec3 ab = b - a;
+    const Vec3 ac = c - a;
+    const Vec3 ap = p - a;
+    const float d1 = ab.dot(ap), d2 = ac.dot(ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) return a;
+
+    const Vec3 bp = p - b;
+    const float d3 = ab.dot(bp), d4 = ac.dot(bp);
+    if (d3 >= 0.0f && d4 <= d3) return b;
+
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        return a + ab * (d1 / (d1 - d3));
+    }
+
+    const Vec3 cp = p - c;
+    const float d5 = ab.dot(cp), d6 = ac.dot(cp);
+    if (d6 >= 0.0f && d5 <= d6) return c;
+
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        return a + ac * (d2 / (d2 - d6));
+    }
+
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+
+    const float denom = 1.0f / (va + vb + vc);
+    return a + ab * (vb * denom) + ac * (vc * denom);
+}
+
+} // namespace
 
 XpbdSoftBody::XpbdSoftBody(const WorldPos& origin, const XpbdSettings& settings)
     : frame_{origin}, settings_(settings) {}
@@ -22,7 +69,37 @@ uint32_t XpbdSoftBody::addParticle(const Vec3& localPos, float mass) {
 
 void XpbdSoftBody::addDistanceConstraint(uint32_t i, uint32_t j, float restLength, float compliance) {
     if (i >= particles_.size() || j >= particles_.size() || i == j) return;
-    constraints_.push_back(XpbdDistanceConstraint{i, j, math::max(restLength, 1e-4f), math::max(compliance, 0.0f)});
+    const float rl = math::max(restLength, 1e-4f);
+    constraints_.push_back(XpbdDistanceConstraint{i, j, rl, rl, math::max(compliance, 0.0f)});
+}
+
+void XpbdSoftBody::addTetrahedronConstraint(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t i3, float compliance) {
+    if (i0 >= particles_.size() || i1 >= particles_.size()
+        || i2 >= particles_.size() || i3 >= particles_.size()) {
+        return;
+    }
+    float vol = signedTetVolume(
+        particles_[i0].position, particles_[i1].position,
+        particles_[i2].position, particles_[i3].position);
+    if (vol < 0.0f) {
+        std::swap(i2, i3);
+        vol = -vol;
+    }
+    if (vol <= 1e-9f) return;
+    tetConstraints_.push_back(XpbdTetrahedronConstraint{i0, i1, i2, i3, vol, math::max(compliance, 0.0f)});
+}
+
+void XpbdSoftBody::attachParticleToBody(
+    uint32_t particleIndex,
+    BodyId bodyId,
+    const Vec3& localAnchor,
+    float compliance) {
+    if (particleIndex >= particles_.size() || !bodyId.valid()) return;
+    attachments_.push_back(XpbdBodyAttachment{particleIndex, bodyId, localAnchor, math::max(compliance, 0.0f)});
+}
+
+void XpbdSoftBody::clearAttachments() {
+    attachments_.clear();
 }
 
 void XpbdSoftBody::buildClothGrid(
@@ -35,6 +112,9 @@ void XpbdSoftBody::buildClothGrid(
     bool pinTopRow) {
     particles_.clear();
     constraints_.clear();
+    tetConstraints_.clear();
+    attachments_.clear();
+    surfaceIndices_.clear();
     if (cols < 2 || rows < 2) return;
 
     for (uint32_t r = 0; r < rows; ++r) {
@@ -54,15 +134,18 @@ void XpbdSoftBody::buildClothGrid(
 
     for (uint32_t r = 0; r < rows; ++r) {
         for (uint32_t c = 0; c < cols; ++c) {
-            // Structural stretch constraints
             if (c + 1 < cols) addDistanceConstraint(idx(c, r), idx(c + 1, r), spacing, stretchCompliance);
             if (r + 1 < rows) addDistanceConstraint(idx(c, r), idx(c, r + 1), spacing, stretchCompliance);
-            // Shear constraints
             if (c + 1 < cols && r + 1 < rows) {
                 addDistanceConstraint(idx(c, r), idx(c + 1, r + 1), diag, stretchCompliance);
                 addDistanceConstraint(idx(c + 1, r), idx(c, r + 1), diag, stretchCompliance);
+                surfaceIndices_.push_back(idx(c, r));
+                surfaceIndices_.push_back(idx(c, r + 1));
+                surfaceIndices_.push_back(idx(c + 1, r));
+                surfaceIndices_.push_back(idx(c + 1, r));
+                surfaceIndices_.push_back(idx(c, r + 1));
+                surfaceIndices_.push_back(idx(c + 1, r + 1));
             }
-            // Bending constraints (2-hop)
             if (c + 2 < cols) addDistanceConstraint(idx(c, r), idx(c + 2, r), 2.0f * spacing, bendCompliance);
             if (r + 2 < rows) addDistanceConstraint(idx(c, r), idx(c, r + 2), 2.0f * spacing, bendCompliance);
         }
@@ -78,6 +161,9 @@ void XpbdSoftBody::buildRope(
     bool pinStart) {
     particles_.clear();
     constraints_.clear();
+    tetConstraints_.clear();
+    attachments_.clear();
+    surfaceIndices_.clear();
     if (segments == 0) return;
 
     const float totalLen = (localEnd - localStart).length();
@@ -92,25 +178,244 @@ void XpbdSoftBody::buildRope(
     }
 }
 
-void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
+void XpbdSoftBody::buildTetrahedralBox(
+    const Vec3& localCenter,
+    const Vec3& fullSize,
+    uint32_t cellsX,
+    uint32_t cellsY,
+    uint32_t cellsZ,
+    float totalMass,
+    float edgeCompliance,
+    float volumeCompliance) {
+    particles_.clear();
+    constraints_.clear();
+    tetConstraints_.clear();
+    attachments_.clear();
+    surfaceIndices_.clear();
+
+    if (cellsX == 0 || cellsY == 0 || cellsZ == 0) return;
+
+    const uint32_t nx = cellsX + 1;
+    const uint32_t ny = cellsY + 1;
+    const uint32_t nz = cellsZ + 1;
+    const size_t totalVerts = static_cast<size_t>(nx) * ny * nz;
+    const float massPerVert = math::max(totalMass / static_cast<float>(totalVerts), 1e-4f);
+
+    const Vec3 half = fullSize * 0.5f;
+    const Vec3 step{
+        fullSize.x / static_cast<float>(cellsX),
+        fullSize.y / static_cast<float>(cellsY),
+        fullSize.z / static_cast<float>(cellsZ),
+    };
+
+    auto vIdx = [nx, ny](uint32_t x, uint32_t y, uint32_t z) -> uint32_t {
+        return (z * ny + y) * nx + x;
+    };
+
+    particles_.reserve(totalVerts);
+    for (uint32_t z = 0; z < nz; ++z) {
+        for (uint32_t y = 0; y < ny; ++y) {
+            for (uint32_t x = 0; x < nx; ++x) {
+                const Vec3 pos{
+                    localCenter.x - half.x + static_cast<float>(x) * step.x,
+                    localCenter.y - half.y + static_cast<float>(y) * step.y,
+                    localCenter.z - half.z + static_cast<float>(z) * step.z,
+                };
+                addParticle(pos, massPerVert);
+            }
+        }
+    }
+
+    // Deduplicate tetrahedral edges deterministically via ordered set
+    std::set<std::pair<uint32_t, uint32_t>> uniqueEdges;
+    auto registerTet = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+        addTetrahedronConstraint(a, b, c, d, volumeCompliance);
+        const uint32_t vs[4] = {a, b, c, d};
+        for (int i = 0; i < 4; ++i) {
+            for (int j = i + 1; j < 4; ++j) {
+                uniqueEdges.insert({(std::min)(vs[i], vs[j]), (std::max)(vs[i], vs[j])});
+            }
+        }
+    };
+
+    // 5-tetrahedron alternating Kuhn decomposition (symmetric & seam-matched across neighboring cubes!)
+    for (uint32_t z = 0; z < cellsZ; ++z) {
+        for (uint32_t y = 0; y < cellsY; ++y) {
+            for (uint32_t x = 0; x < cellsX; ++x) {
+                const uint32_t p000 = vIdx(x, y, z);
+                const uint32_t p100 = vIdx(x + 1, y, z);
+                const uint32_t p010 = vIdx(x, y + 1, z);
+                const uint32_t p110 = vIdx(x + 1, y + 1, z);
+                const uint32_t p001 = vIdx(x, y, z + 1);
+                const uint32_t p101 = vIdx(x + 1, y, z + 1);
+                const uint32_t p011 = vIdx(x, y + 1, z + 1);
+                const uint32_t p111 = vIdx(x + 1, y + 1, z + 1);
+
+                if (((x + y + z) & 1u) == 0u) {
+                    registerTet(p000, p100, p110, p101);
+                    registerTet(p000, p110, p010, p011);
+                    registerTet(p000, p001, p101, p011);
+                    registerTet(p111, p110, p101, p011);
+                    registerTet(p000, p110, p101, p011);
+                } else {
+                    registerTet(p100, p110, p010, p111);
+                    registerTet(p000, p100, p010, p001);
+                    registerTet(p100, p101, p111, p001);
+                    registerTet(p010, p011, p111, p001);
+                    registerTet(p100, p010, p111, p001);
+                }
+
+                // Emit outer boundary shell triangles (CCW outward) for surface refit/raycasts
+                auto addQuad = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+                    surfaceIndices_.push_back(a); surfaceIndices_.push_back(b); surfaceIndices_.push_back(c);
+                    surfaceIndices_.push_back(a); surfaceIndices_.push_back(c); surfaceIndices_.push_back(d);
+                };
+                if (z == 0)          addQuad(p000, p010, p110, p100);
+                if (z + 1 == cellsZ) addQuad(p001, p101, p111, p011);
+                if (y == 0)          addQuad(p000, p100, p101, p001);
+                if (y + 1 == cellsY) addQuad(p010, p011, p111, p110);
+                if (x == 0)          addQuad(p000, p001, p011, p010);
+                if (x + 1 == cellsX) addQuad(p100, p110, p111, p101);
+            }
+        }
+    }
+
+    constraints_.reserve(uniqueEdges.size());
+    for (const auto& [a, b] : uniqueEdges) {
+        const float restLen = (particles_[b].position - particles_[a].position).length();
+        addDistanceConstraint(a, b, restLen, edgeCompliance);
+    }
+}
+
+void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2, bool hardPinsOnly) {
+    if (attachments_.empty()) return;
+    if (attachLambdas_.size() < attachments_.size()) {
+        attachLambdas_.resize(attachments_.size(), 0.0f);
+    }
+
+    for (size_t ai = 0; ai < attachments_.size(); ++ai) {
+        const auto& att = attachments_[ai];
+        if (att.particleIndex >= particles_.size() || !world.isBodyValid(att.bodyId)) continue;
+
+        const WorldTransform bodyTf = world.getBodyTransform(att.bodyId);
+        const Vec3 targetLocal = frame_.toLocal(bodyTf.transformPoint(att.localAnchor));
+        auto& pt = particles_[att.particleIndex];
+
+        if (att.compliance <= math::kSmallEpsilon) {
+            // Hard pin directly tracks rigid body / skeletal bone anchor. It is applied once per substep before
+            // the solve; during the solve the particle has an effective inverse mass of 0 (solveInvMass_), so
+            // it is never moved and its neighbours take the full correction.
+            if (hardPinsOnly) {
+                pt.position = targetLocal;
+                pt.prevPosition = targetLocal;
+            }
+            continue;
+        }
+
+        const float pW = solveInvMass_[att.particleIndex];
+        if (hardPinsOnly || pW <= 0.0f) continue;
+
+        const Vec3 delta = pt.position - targetLocal;
+        const float dist = delta.length();
+        if (dist <= math::kSmallEpsilon) continue;
+
+        const float bodyInvMass = world.bodies().invMass[att.bodyId.index];
+        const float wSum = pW + bodyInvMass;
+        if (wSum <= math::kSmallEpsilon) continue;
+
+        const float alphaTilde = att.compliance * invH2;
+        const float dLambda = (-dist - alphaTilde * attachLambdas_[ai]) / (wSum + alphaTilde);
+        attachLambdas_[ai] += dLambda;
+
+        const Vec3 dir = delta * (1.0f / dist);
+        pt.position += dir * (dLambda * pW);
+
+        if (bodyInvMass > 0.0f) {
+            const Vec3 reactImp = -dir * (dLambda / h);
+            world.applyImpulseAtPoint(att.bodyId, reactImp, bodyTf.transformPoint(att.localAnchor));
+        }
+    }
+}
+
+void XpbdSoftBody::updateSolveInvMasses(const PhysicsWorld& world) {
+    if (solveInvMass_.size() != particles_.size()) {
+        solveInvMass_.resize(particles_.size());
+    }
+    for (size_t i = 0; i < particles_.size(); ++i) {
+        solveInvMass_[i] = particles_[i].invMass;
+    }
+    for (const auto& att : attachments_) {
+        if (att.compliance <= math::kSmallEpsilon && att.particleIndex < particles_.size()
+            && world.isBodyValid(att.bodyId)) {
+            solveInvMass_[att.particleIndex] = 0.0f;
+        }
+    }
+}
+
+void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
+    contactCandidates_.clear();
+    candidateIds_.clear();
     if (!settings_.coupleWithRigidBodies || particles_.empty()) return;
 
-    auto& bodies = world.bodies();
-    const uint32_t nBodies = bodies.slotCount();
+    // Soft-body bounds over the substep (start and predicted positions), inflated by the particle radius plus
+    // the distance a particle may still travel through constraint corrections during the iterations.
+    Aabb3f softBox = Aabb3f::empty();
+    float maxSpeed = 0.0f;
+    for (const auto& p : particles_) {
+        softBox.expand(p.position);
+        softBox.expand(p.prevPosition);
+        maxSpeed = math::max(maxSpeed, p.velocity.lengthSq());
+    }
     const float pRad = settings_.particleRadius;
+    const float margin = pRad + math::max(0.05f, std::sqrt(maxSpeed) * subDt);
+    softBox = softBox.expanded(margin);
 
-    for (uint32_t bi = 0; bi < nBodies; ++bi) {
-        if (!bodies.alive[bi] || !bodies.shapes[bi]) continue;
-        const Shape& shape = *bodies.shapes[bi];
+    const Aabb3d worldBox{frame_.toWorld(softBox.min), frame_.toWorld(softBox.max)};
+    world.queries().queryAabb(kAllBroadPhaseLayers, worldBox, [this](BodyId id) {
+        candidateIds_.push_back(id);
+    });
+    // Deterministic, duplicate-free order (body slot order, as the former full scan).
+    std::sort(candidateIds_.begin(), candidateIds_.end(), [](BodyId a, BodyId b) { return a.index < b.index; });
+    candidateIds_.erase(std::unique(candidateIds_.begin(), candidateIds_.end()), candidateIds_.end());
+
+    const auto& bodies = world.bodies();
+    for (BodyId id : candidateIds_) {
+        if (!bodies.isValid(id)) continue;
+        const uint32_t bi = id.index;
+        if (!bodies.shapes[bi]) continue;
+        ContactCandidate c{};
+        c.bodyIndex = bi;
+        c.bodyId = id;
+        c.shape = bodies.shapes[bi].get();
+        c.localTf = Transform{frame_.toLocal(bodies.positionAt(bi)), bodies.rotationAt(bi)};
+        c.localBox = c.shape->localBounds().transformed(c.localTf).expanded(pRad);
+        if (!c.localBox.overlaps(softBox)) continue;
+        contactCandidates_.push_back(c);
+    }
+}
+
+void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
+    if (!settings_.coupleWithRigidBodies || particles_.empty() || contactCandidates_.empty()) return;
+
+    auto& bodies = world.bodies();
+    const float pRad = settings_.particleRadius;
+    const float invSubDt = 1.0f / subDt;
+
+    for (const ContactCandidate& cand : contactCandidates_) {
+        const uint32_t bi = cand.bodyIndex;
+        if (!bodies.isValid(cand.bodyId)) continue;
+        const Shape& shape = *cand.shape;
         const ShapeType st = shape.type();
-        if (st != ShapeType::Sphere && st != ShapeType::Box) continue;
 
-        const Transform bodyLocalTf{frame_.toLocal(bodies.positionAt(bi)), bodies.rotationAt(bi)};
-        const Aabb3f bodyBox = shape.localBounds().transformed(bodyLocalTf).expanded(pRad);
+        const Transform& bodyLocalTf = cand.localTf;
+        const Aabb3f& bodyBox = cand.localBox;
         const float bodyInvMass = bodies.invMass[bi];
+        const Vec3 bodyVel = bodies.linearVelocityAt(bi);
 
-        for (auto& pt : particles_) {
-            if (pt.invMass <= 0.0f) continue;
+        for (size_t pi = 0; pi < particles_.size(); ++pi) {
+            auto& pt = particles_[pi];
+            const float pW = solveInvMass_[pi];
+            if (pW <= 0.0f) continue;
             if (!bodyBox.contains(pt.position)) continue;
 
             Vec3 pushNormal = Vec3::unitY();
@@ -147,21 +452,103 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                     pen = minD + pRad;
                 }
                 pushNormal = bodyLocalTf.transformDir(localN).normalized(Vec3::unitY());
+            } else if (st == ShapeType::Capsule) {
+                const auto& cap = static_cast<const CapsuleShape&>(shape);
+                const Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const float cy = math::clamp(pLocal.y, -cap.halfHeight(), cap.halfHeight());
+                const Vec3 diff = pLocal - Vec3{0.0f, cy, 0.0f};
+                const float r = cap.radius() + pRad;
+                const float dSq = diff.lengthSq();
+                if (dSq >= r * r) continue;
+                const float dist = std::sqrt(dSq);
+                const Vec3 localN = (dist > math::kEpsilon) ? (diff * (1.0f / dist)) : Vec3::unitX();
+                pushNormal = bodyLocalTf.transformDir(localN).normalized(Vec3::unitY());
+                pen = r - dist;
+            } else if (st == ShapeType::ConvexHull) {
+                const auto& hull = static_cast<const ConvexHullShape&>(shape);
+                if (hull.faces().empty()) continue;
+                const Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                float maxSignedDist = -std::numeric_limits<float>::max();
+                Vec3 bestLocalN = Vec3::unitY();
+                for (const auto& f : hull.faces()) {
+                    const float sd = f.normal.dot(pLocal) - f.distance;
+                    if (sd > maxSignedDist) {
+                        maxSignedDist = sd;
+                        bestLocalN = f.normal;
+                    }
+                }
+                if (maxSignedDist >= pRad) continue;
+                pushNormal = bodyLocalTf.transformDir(bestLocalN).normalized(Vec3::unitY());
+                pen = pRad - maxSignedDist;
+            } else if (st == ShapeType::HeightField) {
+                const auto& hf = static_cast<const HeightFieldShape&>(shape);
+                const Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const Aabb3f hb = hf.localBounds();
+                if (pLocal.x < hb.min.x || pLocal.x > hb.max.x || pLocal.z < hb.min.z || pLocal.z > hb.max.z) {
+                    continue;
+                }
+                const float hSurf = hf.interpolateHeight(pLocal.x, pLocal.z);
+                if (pLocal.y >= hSurf + pRad) continue;
+                pushNormal = bodyLocalTf.transformDir(Vec3::unitY()).normalized(Vec3::unitY());
+                pen = (hSurf + pRad) - pLocal.y;
+            } else if (st == ShapeType::TriangleMesh) {
+                const auto& mesh = static_cast<const TriangleMeshShape&>(shape);
+                const Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const Aabb3f pBox = Aabb3f::fromCenterExtents(pLocal, {pRad, pRad, pRad});
+                float bestPen = 0.0f;
+                Vec3 bestLocalN = Vec3::unitY();
+                mesh.queryAabbLocal(pBox, [&](uint32_t ti) {
+                    const auto& tri = mesh.triangles()[ti];
+                    const Vec3& v0 = mesh.vertices()[tri.i0];
+                    const Vec3& v1 = mesh.vertices()[tri.i1];
+                    const Vec3& v2 = mesh.vertices()[tri.i2];
+                    const Vec3 cp = closestPtOnTriangleSimple(pLocal, v0, v1, v2);
+                    const Vec3 diff = pLocal - cp;
+                    const float dSq = diff.lengthSq();
+                    if (dSq < pRad * pRad) {
+                        const float dist = std::sqrt(dSq);
+                        const float curPen = pRad - dist;
+                        if (curPen > bestPen) {
+                            bestPen = curPen;
+                            const Vec3 triN = (v1 - v0).cross(v2 - v0).normalized(Vec3::unitY());
+                            bestLocalN = (dist > math::kEpsilon) ? (diff * (1.0f / dist)) : triN;
+                        }
+                    }
+                });
+                if (bestPen <= 0.0f) continue;
+                pushNormal = bodyLocalTf.transformDir(bestLocalN).normalized(Vec3::unitY());
+                pen = bestPen;
+            } else {
+                continue;
             }
 
             if (pen <= 0.0f) continue;
 
-            const float wSum = pt.invMass + bodyInvMass;
+            const float wSum = pW + bodyInvMass;
             if (wSum <= math::kSmallEpsilon) continue;
-            const float corrP = pen * (pt.invMass / wSum);
-            pt.position += pushNormal * corrP;
+            const float corrP = pen * (pW / wSum);
+            Vec3 corr = pushNormal * corrP;
 
-            // Bidirectional reaction impulse back onto dynamic rigid body!
+            // Surface tangential friction opposing sliding displacement
+            if (settings_.friction > 0.0f) {
+                const Vec3 relDisp = (pt.position + corr - pt.prevPosition) - bodyVel * subDt;
+                const Vec3 tangDisp = relDisp - pushNormal * relDisp.dot(pushNormal);
+                const float tangLen = tangDisp.length();
+                if (tangLen > math::kSmallEpsilon) {
+                    const float maxFric = math::min(tangLen, settings_.friction * corrP);
+                    corr -= tangDisp * (maxFric / tangLen);
+                }
+            }
+            pt.position += corr;
+
+            // Newton's third law: the position correction changes the particle momentum by m_p * corr / h
+            // (its velocity is rebuilt as (x - x_prev) / h), so the dynamic body receives exactly the opposite
+            // impulse, normal and friction parts included. No arbitrary scale or clamp: the impulse is bounded
+            // by the penetration actually resolved this iteration.
             if (bodyInvMass > 0.0f) {
-                const float pMass = 1.0f / pt.invMass;
-                const float impMag = (pen / subDt) * (1.0f / wSum) * 0.5f;
-                const Vec3 reactImp = -pushNormal * math::min(impMag, pMass * 20.0f);
-                world.applyImpulseAtPoint(bodies.idAt(bi), reactImp, frame_.toWorld(pt.position));
+                const float pMass = 1.0f / pW;
+                const Vec3 reactImp = corr * (-pMass * invSubDt);
+                world.applyImpulseAtPoint(cand.bodyId, reactImp, frame_.toWorld(pt.position));
             }
         }
     }
@@ -179,47 +566,117 @@ void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
     const Vec3 gravity = world.gravity();
     const float damp = 1.0f / (1.0f + settings_.damping * h);
 
-    lambdas_.resize(constraints_.size());
+    distLambdas_.resize(constraints_.size());
+    tetLambdas_.resize(tetConstraints_.size());
+    attachLambdas_.resize(attachments_.size());
+    updateSolveInvMasses(world);
+    const float* w = solveInvMass_.data();
 
     for (uint32_t sub = 0; sub < substeps; ++sub) {
-        // 1. Predict positions
-        for (auto& p : particles_) {
+        // 1. Predict particle positions
+        for (size_t pi = 0; pi < particles_.size(); ++pi) {
+            auto& p = particles_[pi];
             p.prevPosition = p.position;
-            if (p.invMass <= 0.0f) continue;
+            if (w[pi] <= 0.0f) continue;
             p.velocity = (p.velocity + gravity * h) * damp;
             p.position += p.velocity * h;
         }
 
-        std::fill(lambdas_.begin(), lambdas_.end(), 0.0f);
+        // Apply hard body/bone pins immediately before constraint solving (they stay fixed during the solve)
+        resolveAttachments(world, h, invH2, true);
 
-        // 2. XPBD distance constraints
+        // Broad-phase the soft body once per substep: candidate rigid bodies are cached for all iterations.
+        gatherContactCandidates(world, h);
+
+        std::fill(distLambdas_.begin(), distLambdas_.end(), 0.0f);
+        std::fill(tetLambdas_.begin(), tetLambdas_.end(), 0.0f);
+        std::fill(attachLambdas_.begin(), attachLambdas_.end(), 0.0f);
+
+        // 2. XPBD Constraint Iterations (Distance + Plasticity + 3D Tetrahedral Volume + Compliant Attachments + Contacts)
         for (uint32_t iter = 0; iter < settings_.constraintIterations; ++iter) {
+            // 2a. Distance constraints (with optional permanent plastic yielding!)
             for (size_t ci = 0; ci < constraints_.size(); ++ci) {
-                const auto& c = constraints_[ci];
+                auto& c = constraints_[ci];
                 auto& pA = particles_[c.i];
                 auto& pB = particles_[c.j];
-                const float wSum = pA.invMass + pB.invMass;
+                const float wA = w[c.i];
+                const float wB = w[c.j];
+                const float wSum = wA + wB;
                 if (wSum <= math::kSmallEpsilon) continue;
 
                 const Vec3 delta = pB.position - pA.position;
                 const float dist = delta.length();
                 if (dist <= math::kSmallEpsilon) continue;
 
+                // Optional plastic deformation: permanently shift restLength when strain exceeds plasticYieldStrain
+                if (settings_.plasticYieldStrain > 0.0f && c.initialRestLength > math::kSmallEpsilon) {
+                    const float curStrain = (dist - c.restLength) / c.initialRestLength;
+                    const float absStrain = math::abs(curStrain);
+                    if (absStrain > settings_.plasticYieldStrain) {
+                        const float sign = (curStrain >= 0.0f) ? 1.0f : -1.0f;
+                        const float excess = (absStrain - settings_.plasticYieldStrain) * sign;
+                        const float creep = excess * math::clamp(settings_.plasticCreepRate, 0.0f, 1.0f) * c.initialRestLength;
+                        const float minL = c.initialRestLength * math::max(1.0f - settings_.maxPlasticStrain, 0.1f);
+                        const float maxL = c.initialRestLength * (1.0f + settings_.maxPlasticStrain);
+                        c.restLength = math::clamp(c.restLength + creep, minL, maxL);
+                    }
+                }
+
                 const float C = dist - c.restLength;
                 const float alphaTilde = c.compliance * invH2;
-                const float dLambda = (-C - alphaTilde * lambdas_[ci]) / (wSum + alphaTilde);
-                lambdas_[ci] += dLambda;
+                const float dLambda = (-C - alphaTilde * distLambdas_[ci]) / (wSum + alphaTilde);
+                distLambdas_[ci] += dLambda;
 
                 const Vec3 corr = delta * (dLambda / dist);
-                pA.position -= corr * pA.invMass;
-                pB.position += corr * pB.invMass;
+                pA.position -= corr * wA;
+                pB.position += corr * wB;
             }
 
-            // 3. Bidirectional rigid-body contact projection
+            // 2b. 3D Volumetric Tetrahedral Volume Conservation / Inflation constraints
+            for (size_t ti = 0; ti < tetConstraints_.size(); ++ti) {
+                const auto& tc = tetConstraints_[ti];
+                auto& p0 = particles_[tc.i0];
+                auto& p1 = particles_[tc.i1];
+                auto& p2 = particles_[tc.i2];
+                auto& p3 = particles_[tc.i3];
+
+                const Vec3 g0 = (p3.position - p1.position).cross(p2.position - p1.position) * (1.0f / 6.0f);
+                const Vec3 g1 = (p2.position - p0.position).cross(p3.position - p0.position) * (1.0f / 6.0f);
+                const Vec3 g2 = (p3.position - p0.position).cross(p1.position - p0.position) * (1.0f / 6.0f);
+                const Vec3 g3 = (p1.position - p0.position).cross(p2.position - p0.position) * (1.0f / 6.0f);
+
+                const float w0 = w[tc.i0];
+                const float w1 = w[tc.i1];
+                const float w2 = w[tc.i2];
+                const float w3 = w[tc.i3];
+                const float wTot = w0 * g0.lengthSq()
+                                 + w1 * g1.lengthSq()
+                                 + w2 * g2.lengthSq()
+                                 + w3 * g3.lengthSq();
+                if (wTot <= math::kSmallEpsilon) continue;
+
+                const float vol = signedTetVolume(p0.position, p1.position, p2.position, p3.position);
+                const float targetVol = tc.restVolume * math::max(settings_.volumePressureScale, 0.1f);
+                const float C = vol - targetVol;
+                const float alphaTilde = tc.compliance * invH2;
+                const float dLambda = (-C - alphaTilde * tetLambdas_[ti]) / (wTot + alphaTilde);
+                tetLambdas_[ti] += dLambda;
+
+                p0.position += g0 * (dLambda * w0);
+                p1.position += g1 * (dLambda * w1);
+                p2.position += g2 * (dLambda * w2);
+                p3.position += g3 * (dLambda * w3);
+            }
+
+            // 2c. Compliant rigid-body / bone attachments (hard pins are fixed for the whole solve)
+            resolveAttachments(world, h, invH2, false);
+
+            // 2d. Bidirectional rigid-body contact projection + surface friction (hard-pinned particles have
+            //     zero solve inverse mass and are skipped, so no re-pin pass is needed afterwards)
             resolveRigidBodyContacts(world, h);
         }
 
-        // 4. Derive velocities from position deltas
+        // 3. Derive velocities from position deltas
         for (auto& p : particles_) {
             if (p.invMass <= 0.0f) {
                 p.velocity = Vec3::zero();
@@ -228,6 +685,48 @@ void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
             p.velocity = (p.position - p.prevPosition) * invH;
         }
     }
+}
+
+bool XpbdSoftBody::refitSurfaceMesh(TriangleMeshShape& targetMesh) noexcept {
+    if (particles_.empty() || targetMesh.vertices().size() != particles_.size()) {
+        return false;
+    }
+    if (refitScratch_.size() != particles_.size()) {
+        refitScratch_.resize(particles_.size());
+    }
+    for (size_t i = 0; i < particles_.size(); ++i) {
+        refitScratch_[i] = particles_[i].position;
+    }
+    return targetMesh.refitVertices(refitScratch_.data(), refitScratch_.size());
+}
+
+float XpbdSoftBody::currentTotalVolume() const noexcept {
+    float total = 0.0f;
+    for (const auto& tc : tetConstraints_) {
+        total += signedTetVolume(
+            particles_[tc.i0].position, particles_[tc.i1].position,
+            particles_[tc.i2].position, particles_[tc.i3].position);
+    }
+    return total;
+}
+
+float XpbdSoftBody::restTotalVolume() const noexcept {
+    float total = 0.0f;
+    for (const auto& tc : tetConstraints_) {
+        total += tc.restVolume;
+    }
+    return total;
+}
+
+float XpbdSoftBody::averagePlasticStrain() const noexcept {
+    if (constraints_.empty()) return 0.0f;
+    float sum = 0.0f;
+    for (const auto& c : constraints_) {
+        if (c.initialRestLength > math::kSmallEpsilon) {
+            sum += math::abs(c.restLength - c.initialRestLength) / c.initialRestLength;
+        }
+    }
+    return sum / static_cast<float>(constraints_.size());
 }
 
 bool XpbdSoftBody::allFinite() const noexcept {

@@ -2,27 +2,97 @@
 
 ## TGS Soft (Temporal Gauss-Seidel with Substepping & Soft Constraints)
 
-Inspired by Erin Catto / Box2D v3, `TgsSoftSolver` divides each frame `dt` into `substeps` (`h = dt / substeps`, default `4`):
+Inspired by Erin Catto / Box2D v3, `TgsSoftSolver` divides each frame `dt` into `substeps` (`h = dt / substeps`, default `4`).
 
-1. **Velocity integration**: gravity, external forces/torques, and implicit linear/angular damping.
-2. **Per-substep warm-starting**: reapplies the converged impulse from the previous substep/frame.
-3. **Soft contact constraints**:
-   - Given frequency `f` (`contactHertz`, default `30 Hz`) and damping ratio `zeta` (`contactDampingRatio`, default `1.0`):
-     - `omega = 2 * pi * f`
-     - `a1 = 2 * zeta + h * omega`
-     - `a2 = h * omega * a1`
-     - `a3 = 1 / (1 + a2)`
-     - `biasRate = omega / a1`, `massScale = a2 * a3`, `impulseScale = a3`
-   - Penetrating contacts (`liveSep <= 0`) apply critically damped push-out `bias = min(-biasRate * liveSep, maxPushOutVelocity)`.
-   - Speculative contacts (`liveSep > 0`) apply `bias = -liveSep / h` to prevent fast-object penetration.
-   - 2D isotropic Coulomb friction clamps `(t1, t2)` impulses to `|jT| <= mu * jN`.
-4. **Position & orientation integration**: advances `WorldPos` in `double` and integrates `Quat` via exponential map, updating world inverse inertia.
-5. **Relaxation iterations**: runs `relaxationIterations` with zero position bias to remove residual bounce/jitter on tall stacks (verified on 20-box towers and 1:100 mass ratios).
+### Per step (once)
+
+1. **Warm-start lookup** (parallel, read-only): every contact point looks up its cached impulse in a flat open-addressing
+   table keyed by `(bodyA, bodyB, featureId)`. Impulses are stored per substep together with the `h` they were computed
+   with and are rescaled by `h_new / h_old`, so variable `dt` and substep counts do not over- or under-shoot. The slot
+   found is remembered so the write-back does not hash again.
+2. **Gather** (per island, parallel across islands): each island owns a disjoint range of a shared `SolverBody` array
+   (`v`, `w`, `invMass`, frozen world `invI`, COM displacement `dp`, rotation delta `dq`, per-substep velocity increments
+   from gravity and forces, damping factors). Scratch ownership never depends on `IJobSystem` worker indices.
+3. **Contact preparation**: lever arms relative to the centers of mass (`r = q·(localPoint − localCom)`), normal/tangent
+   effective masses with the frozen inertia, adjusted separation `s0 − n·(rB − rA)`, pre-solve normal relative velocity
+   (`ContactPoint::relativeVelocity`).
+
+### Per substep
+
+1. **Velocity integration**: `v = (v + dv)·linDamp`, `w = (w + dw)·angDamp` (gravity and forces act at the COM).
+2. **Warm start** joints then contacts with the accumulated impulses.
+3. **Velocity iterations** (`useBias = true`), joints then contacts. With frequency `f` (`contactHertz`, clamped to
+   `0.25 / h`) and damping ratio `zeta`: `omega = 2 pi f`, `a1 = 2 zeta + h omega`, `a2 = h omega a1`, `a3 = 1 / (1 + a2)`,
+   `biasRate = omega / a1`, `massScale = a2 a3`, `impulseScale = a3`.
+   - Speculative points (`s > 0`): `bias = s / h` (always, also during relaxation) — the gap may close within the
+     substep, nothing more.
+   - Penetrating points: `bias = max(biasRate · min(s + allowedPenetration, 0), −maxPushOutVelocity)`, soft mass/impulse
+     scaling.
+   - 2D Coulomb friction is always clamped to `mu · jN` (it vanishes with the normal impulse).
+   - The current separation is `s0' + n·(dpB − dpA + dqB·rB − dqA·rA)`, refreshed once per substep phase (positions are
+     constant during the iterations).
+4. **Position integration**: `dp += v h`, `dq = exp(w h)·dq`.
+5. **Relaxation iterations** (`useBias = false`).
+6. `totalNormalImpulse += normalImpulse` (impulse delivered during the substep).
+
+### After the substeps
+
+1. **Restitution pass** (Box2D v3): only points with `relativeVelocity < −threshold` that actually received an impulse
+   (`maxNormalImpulse > 0`) get `impulse = −m (vn + e · relativeVelocity)`, clamped on the accumulated impulse.
+   Speculative points that never touched do not bounce.
+2. **Scatter**: `origin += R0·c + dp − R1·c` (bodies rotate about their center of mass), velocities, rotation, world
+   inertia (updated once per step).
+3. Impulses, `relativeVelocity`, `maxNormalImpulse` and `totalNormalImpulse` are written back to the manifolds (contact
+   events) and to the warm-start table (serial, deterministic order; the table grows instead of dropping impulses and
+   stale entries are evicted every 32 steps by a rebuild).
+4. Sleep: islands touching or jointed to a moving kinematic body never sleep.
 
 ## Joint Integration
 
-`JointManager` plugs directly into `TgsSoftSolver` via `SubstepConstraintHooks`, solving `Fixed`, `Point`, `Distance`, `Hinge`, `Slider`, `ConeTwist`, and `SixDof` joints inside the same TGS substep loop with deterministic `breakForce`/`breakTorque` evaluation.
+`JointManager` plugs into `TgsSoftSolver` via `SubstepConstraintHooks` (`prepare`, `warmStart`, `solveVelocity`,
+`positionsUpdated`, `finalize`) and works directly on the island `SolverBody` array (kinematic/static sides use a
+per-joint proxy body). Each joint keeps a compact cache: lever arms and frames at the beginning of the step, then once per
+substep phase the current anchors (`r = dq·r0`), anchor separation, frame axes, relative angles, point-block `K⁻¹` and
+row Jacobians/masses — nothing is recomputed per iteration.
 
-## XPBD Soft Bodies
+- **Soft joints**: `JointDesc::stiffnessHertz` / `dampingRatio` drive the same soft step as contacts (clamped to
+  `0.25 / h`; `stiffnessHertz <= 0` selects that maximum).
+- **Warm starting**: all accumulators persist across substeps and steps (rescaled when `h` changes).
+- **Rows**: ball-socket 3×3 block, Fixed/Slider 3×3 angular block, Hinge 2×2 angular block, generic 1D rows. Linear rows
+  use the exact prismatic Jacobian `((rA + d) × n)` on body A. Limits are speculative inequality rows (lower/upper
+  accumulators). Motors are clamped per substep to `maxMotorForceOrTorque · h` with per-axis accumulators. The ConeTwist
+  drive is an implicit spring-damper (`gamma = 1 / (h (c + h k))`) clamped to `maxDriveTorque · h` per axis.
+- `breakForce` / `breakTorque` are compared once per step with the largest per-substep constraint force / torque
+  (`accumulated impulse / h` after the biased iterations), which is also what `lastLinearForce` / `lastAngularTorque`
+  report.
+- `collideConnected == false` adds a collision exclusion for the joint lifetime; `destroyJoint` removes it and wakes
+  both bodies.
 
-`XpbdSoftBody` runs `substeps` of Extended Position-Based Dynamics for cloth grids and ropes with compliance `alpha / h^2` and bidirectional impulse coupling against rigid bodies in `PhysicsWorld`.
+## Islands
+
+`IslandBuilder` stamps union-find nodes with an epoch (no per-frame O(slots) reset). Only awake dynamic bodies and bodies
+referenced by a contact or joint this step get an island. Contacts and joints to a moving kinematic body wake the island
+and flag it `touchesMovingKinematic` (no sleep).
+
+Large islands are still solved by a single task (no graph colouring yet).
+
+## CCD
+
+`CcdSystem` sweeps fast CCD bodies linearly. Hits at fraction 0 (already overlapping, e.g. rolling on the ground) are
+left to the discrete solver and replaced by a center ray against obstacles ahead; triggers, non-blocking responses and
+excluded pairs are ignored; a TOI is enforced only when the discrete step would penetrate deeper than half the inner
+extent. After an impact the remaining motion is swept again (`maxToiIterations`).
+
+## LocalPhysicsGrid
+
+Inside a rotating / accelerating grid every awake dynamic body receives
+`−m [a_grid + ω × (ω × r) + 2 ω × v + α × r]` (grid axes, `r` from the grid pivot), scaled by `inertialTransferFactor`.
+
+## XPBD Soft Bodies & Deformables
+
+`XpbdSoftBody` runs `substeps` of Extended Position-Based Dynamics supporting:
+- **2D Cloth & 1D Ropes** (`buildClothGrid`, `buildRope`).
+- **3D Volumetric Tetrahedral Soft Bodies** (`buildTetrahedralBox`, `addTetrahedronConstraint`) with exact signed-volume gradients (`volumePressureScale` for incompressible jelly/rubber or inflated bodies).
+- **Plastic Deformation** (`plasticYieldStrain`, `plasticCreepRate`, `maxPlasticStrain`) for permanent denting/crumpling.
+- **Rigid-Body & Skeletal Bone Attachments** (`attachParticleToBody`) for capes, ropes, and soft appendages.
+- **Full bidirectional contacts + surface friction** against `Sphere`, `Box`, `Capsule`, `ConvexHull`, `HeightField`, and `TriangleMesh`, plus zero-allocation surface BVH refit (`refitSurfaceMesh`).

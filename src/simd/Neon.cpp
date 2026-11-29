@@ -112,3 +112,31 @@ uint32_t intersectRayAabb8Neon(
 }
 
 } // namespace cyphys::simd::detail
+
+namespace cyphys::simd::detail {
+
+namespace {
+
+inline uint32_t overlap4Neon(const float qMin[3], const float qMax[3], const float* minX, const float* minY,
+                             const float* minZ, const float* maxX, const float* maxY, const float* maxZ) noexcept {
+    uint32x4_t m = vandq_u32(vcleq_f32(vld1q_f32(minX), vdupq_n_f32(qMax[0])),
+                             vcgeq_f32(vld1q_f32(maxX), vdupq_n_f32(qMin[0])));
+    m = vandq_u32(m, vcleq_f32(vld1q_f32(minY), vdupq_n_f32(qMax[1])));
+    m = vandq_u32(m, vcgeq_f32(vld1q_f32(maxY), vdupq_n_f32(qMin[1])));
+    m = vandq_u32(m, vcleq_f32(vld1q_f32(minZ), vdupq_n_f32(qMax[2])));
+    m = vandq_u32(m, vcgeq_f32(vld1q_f32(maxZ), vdupq_n_f32(qMin[2])));
+    alignas(16) uint32_t lanes[4];
+    vst1q_u32(lanes, m);
+    return (lanes[0] & 1u) | ((lanes[1] & 1u) << 1) | ((lanes[2] & 1u) << 2) | ((lanes[3] & 1u) << 3);
+}
+
+} // namespace
+
+uint32_t overlapAabb8Neon(const float qMin[3], const float qMax[3], const float minX[8], const float minY[8],
+                          const float minZ[8], const float maxX[8], const float maxY[8], const float maxZ[8]) noexcept {
+    const uint32_t lo = overlap4Neon(qMin, qMax, minX, minY, minZ, maxX, maxY, maxZ);
+    const uint32_t hi = overlap4Neon(qMin, qMax, minX + 4, minY + 4, minZ + 4, maxX + 4, maxY + 4, maxZ + 4);
+    return lo | (hi << 4);
+}
+
+} // namespace cyphys::simd::detail

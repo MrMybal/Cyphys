@@ -97,3 +97,19 @@ uint32_t intersectRayAabb8Scalar(
 }
 
 } // namespace cyphys::simd::detail
+
+namespace cyphys::simd::detail {
+
+uint32_t overlapAabb8Scalar(const float qMin[3], const float qMax[3], const float minX[8], const float minY[8],
+                            const float minZ[8], const float maxX[8], const float maxY[8], const float maxZ[8]) noexcept {
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < 8; ++i) {
+        const bool o = minX[i] <= qMax[0] && maxX[i] >= qMin[0]
+                    && minY[i] <= qMax[1] && maxY[i] >= qMin[1]
+                    && minZ[i] <= qMax[2] && maxZ[i] >= qMin[2];
+        if (o) mask |= (1u << i);
+    }
+    return mask;
+}
+
+} // namespace cyphys::simd::detail

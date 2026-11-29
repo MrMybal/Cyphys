@@ -17,8 +17,33 @@ void LocalPhysicsGrid::step(float dt) {
         return;
     }
 
+    // 0. Rotating-frame fictitious forces (centrifugal, Coriolis, Euler) from the grid state at the start of the
+    //    step, in grid axes: a = -[w x (w x r) + 2 w x v + alpha x r], r = COM relative to the grid pivot (local
+    //    origin), v = grid-relative COM velocity. Consistent with localVelocityToWorld (v_world = v_grid + w x r).
+    const Vec3 omegaL = transform_.rotation.rotateInv(angularVelocity_);
+    const Vec3 alphaL = transform_.rotation.rotateInv(angularAcceleration_);
+    if (inertialTransferFactor_ != 0.0f && (omegaL.lengthSq() > 0.0f || alphaL.lengthSq() > 0.0f)) {
+        BodyStorage& b = localWorld_.bodies();
+        const uint32_t n = b.slotCount();
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!b.alive[i] || b.motionType[i] != MotionType::Dynamic || b.sleeping[i] || b.invMass[i] <= 0.0f) {
+                continue;
+            }
+            const Vec3 r = b.positionAt(i).toFloat() + b.rotationAt(i).rotate(b.localCom[i]);
+            const Vec3 v = b.linearVelocityAt(i);
+            const Vec3 a = -(omegaL.cross(omegaL.cross(r)) + omegaL.cross(v) * 2.0f + alphaL.cross(r))
+                         * inertialTransferFactor_;
+            const float mass = 1.0f / b.invMass[i];
+            // Written directly (not applyForce) so that the forces never wake sleeping bodies.
+            b.forceX[i] += a.x * mass;
+            b.forceY[i] += a.y * mass;
+            b.forceZ[i] += a.z * mass;
+        }
+    }
+
     // 1. Advance grid's global LWC position & orientation in double precision
     linearVelocity_ += linearAcceleration_ * dt;
+    angularVelocity_ += angularAcceleration_ * dt;
     transform_.position += Vec3d(linearVelocity_) * static_cast<double>(dt);
     if (angularVelocity_.lengthSq() > math::kSmallEpsilon) {
         transform_.rotation = transform_.rotation.integrate(angularVelocity_, dt);

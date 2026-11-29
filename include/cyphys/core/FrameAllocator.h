@@ -12,8 +12,9 @@
 
 namespace cyphys {
 
-/// Linear bump allocator backed by a single 64-byte aligned preallocated buffer.
-/// Guarantees zero heap allocations during PhysicsWorld::step().
+/// Linear bump allocator backed by a single 64-byte aligned buffer.
+/// The buffer is allocated on first use (an allocator that is never used costs no memory); after that,
+/// allocations never touch the heap.
 class FrameAllocator {
 public:
     explicit FrameAllocator(size_t capacityBytes = 4 * 1024 * 1024);
@@ -30,8 +31,8 @@ public:
     template <typename T>
     [[nodiscard]] T* allocateArray(size_t count, size_t alignment = alignof(T) > kCacheLineSize ? alignof(T) : kCacheLineSize) noexcept {
         static_assert(std::is_trivially_destructible_v<T>, "FrameAllocator supports trivially destructible types");
-        if (count == 0) {
-            return nullptr;
+        if (count == 0 || count > static_cast<size_t>(-1) / sizeof(T)) {
+            return nullptr; // empty request or size overflow
         }
         void* ptr = allocate(count * sizeof(T), alignment);
         if (!ptr) {
@@ -86,6 +87,8 @@ class ThreadFrameAllocators {
 public:
     ThreadFrameAllocators(size_t threadCount, size_t bytesPerThread = 1 * 1024 * 1024);
 
+    /// Allocator owned by workerIndex. An out-of-range index (an IJobSystem breaking its contract) gets a
+    /// private thread-local overflow allocator instead of silently sharing slot 0 with another thread.
     [[nodiscard]] FrameAllocator& forWorker(size_t workerIndex) noexcept;
     [[nodiscard]] size_t threadCount() const noexcept {
         return allocators_.size();
@@ -95,6 +98,7 @@ public:
 
 private:
     std::vector<FrameAllocator> allocators_;
+    size_t bytesPerThread_ = 0;
 };
 
 } // namespace cyphys

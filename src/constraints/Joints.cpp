@@ -2,129 +2,16 @@
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace cyphys {
 
 namespace {
 
-void applyLinearImpulsePair(
-    BodyStorage& bodies,
-    uint32_t iA,
-    uint32_t iB,
-    const Vec3& rA,
-    const Vec3& rB,
-    const Vec3& P) noexcept {
-    const float imA = bodies.invMass[iA];
-    if (imA > 0.0f) {
-        bodies.velX[iA] -= P.x * imA;
-        bodies.velY[iA] -= P.y * imA;
-        bodies.velZ[iA] -= P.z * imA;
-        const Vec3 dwA = bodies.worldInvInertia[iA] * rA.cross(P);
-        bodies.angVelX[iA] -= dwA.x;
-        bodies.angVelY[iA] -= dwA.y;
-        bodies.angVelZ[iA] -= dwA.z;
-    }
-    const float imB = bodies.invMass[iB];
-    if (imB > 0.0f) {
-        bodies.velX[iB] += P.x * imB;
-        bodies.velY[iB] += P.y * imB;
-        bodies.velZ[iB] += P.z * imB;
-        const Vec3 dwB = bodies.worldInvInertia[iB] * rB.cross(P);
-        bodies.angVelX[iB] += dwB.x;
-        bodies.angVelY[iB] += dwB.y;
-        bodies.angVelZ[iB] += dwB.z;
-    }
-}
+constexpr uint32_t kMotorRowMask = (7u << 6) | (7u << 15);
 
-void applyAngularImpulsePair(
-    BodyStorage& bodies,
-    uint32_t iA,
-    uint32_t iB,
-    const Vec3& tau) noexcept {
-    if (bodies.invMass[iA] > 0.0f) {
-        const Vec3 dwA = bodies.worldInvInertia[iA] * tau;
-        bodies.angVelX[iA] -= dwA.x;
-        bodies.angVelY[iA] -= dwA.y;
-        bodies.angVelZ[iA] -= dwA.z;
-    }
-    if (bodies.invMass[iB] > 0.0f) {
-        const Vec3 dwB = bodies.worldInvInertia[iB] * tau;
-        bodies.angVelX[iB] += dwB.x;
-        bodies.angVelY[iB] += dwB.y;
-        bodies.angVelZ[iB] += dwB.z;
-    }
-}
-
-float solveLinear1D(
-    BodyStorage& bodies,
-    uint32_t iA,
-    uint32_t iB,
-    const Vec3& rA,
-    const Vec3& rB,
-    const Vec3& axis,
-    float posError,
-    float targetVel,
-    float h,
-    float minImp,
-    float maxImp,
-    float& accumImp,
-    bool useBias) noexcept {
-    const float imA = bodies.invMass[iA];
-    const float imB = bodies.invMass[iB];
-    const Vec3 rnA = rA.cross(axis);
-    const Vec3 rnB = rB.cross(axis);
-    const float k = imA + imB
-        + rnA.dot(bodies.worldInvInertia[iA] * rnA)
-        + rnB.dot(bodies.worldInvInertia[iB] * rnB);
-    if (k <= math::kSmallEpsilon) return 0.0f;
-
-    const Vec3 vA = bodies.linearVelocityAt(iA) + bodies.angularVelocityAt(iA).cross(rA);
-    const Vec3 vB = bodies.linearVelocityAt(iB) + bodies.angularVelocityAt(iB).cross(rB);
-    const float relV = (vB - vA).dot(axis);
-
-    const float bias = useBias ? math::clamp(-0.3f * posError / h, -15.0f, 15.0f) : 0.0f;
-    float dj = (bias + targetVel - relV) / k;
-
-    const float oldImp = accumImp;
-    accumImp = math::clamp(oldImp + dj, minImp, maxImp);
-    dj = accumImp - oldImp;
-    if (dj != 0.0f) {
-        applyLinearImpulsePair(bodies, iA, iB, rA, rB, axis * dj);
-    }
-    return dj;
-}
-
-float solveAngular1D(
-    BodyStorage& bodies,
-    uint32_t iA,
-    uint32_t iB,
-    const Vec3& axis,
-    float angleError,
-    float targetAngVel,
-    float h,
-    float minImp,
-    float maxImp,
-    float& accumImp,
-    bool useBias) noexcept {
-    const float k = axis.dot(bodies.worldInvInertia[iA] * axis)
-                  + axis.dot(bodies.worldInvInertia[iB] * axis);
-    if (k <= math::kSmallEpsilon) return 0.0f;
-
-    const float relW = (bodies.angularVelocityAt(iB) - bodies.angularVelocityAt(iA)).dot(axis);
-    const float bias = useBias ? math::clamp(-0.3f * angleError / h, -15.0f, 15.0f) : 0.0f;
-    float dj = (bias + targetAngVel - relW) / k;
-
-    const float oldImp = accumImp;
-    accumImp = math::clamp(oldImp + dj, minImp, maxImp);
-    dj = accumImp - oldImp;
-    if (dj != 0.0f) {
-        applyAngularImpulsePair(bodies, iA, iB, axis * dj);
-    }
-    return dj;
-}
-
-// Computes signed rotation angle error of qB relative to qA expressed in frameA's local axes.
+// Signed rotation vector of qFrameB relative to qFrameA, expressed in frame A's local axes.
 Vec3 computeRelativeAngles(const Quat& qFrameA, const Quat& qFrameB) noexcept {
     Quat qRel = (qFrameA.conjugate() * qFrameB).normalized();
     if (qRel.w < 0.0f) {
@@ -139,19 +26,52 @@ Vec3 computeRelativeAngles(const Quat& qFrameA, const Quat& qFrameB) noexcept {
     return v * (angle / sinHalf);
 }
 
+inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const Vec3& n, const Vec3& jA, const Vec3& jB) noexcept {
+    const float k = (A.invMass + B.invMass) * n.dot(n) + jA.dot(A.invI * jA) + jB.dot(B.invI * jB);
+    return (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
+}
+
+inline void applyLinearImpulse(SolverBody& A, SolverBody& B, const Vec3& rA, const Vec3& rB, const Vec3& P) noexcept {
+    A.v -= P * A.invMass;
+    A.w -= A.invI * rA.cross(P);
+    B.v += P * B.invMass;
+    B.w += B.invI * rB.cross(P);
+}
+
+inline void applyAngularImpulse(SolverBody& A, SolverBody& B, const Vec3& L) noexcept {
+    A.w -= A.invI * L;
+    B.w += B.invI * L;
+}
+
+inline Mat3 pointMatrix(const SolverBody& A, const SolverBody& B, const Vec3& rA, const Vec3& rB) noexcept {
+    const float m = A.invMass + B.invMass;
+    const Mat3 sA = Mat3::skew(rA);
+    const Mat3 sB = Mat3::skew(rB);
+    return Mat3::diagonal(Vec3{m, m, m}) - sA * A.invI * sA - sB * B.invI * sB;
+}
+
 } // namespace
 
 JointManager::JointManager(PhysicsWorld& world) : world_(world) {
     SubstepConstraintHooks hooks{};
-    hooks.prepare = [this](const Island& island, float h, bool warmStart) {
-        prepareIsland(island, h, warmStart);
-    };
-    hooks.solveVelocity = [this](const Island& island, float h, bool useBias) {
-        solveIslandVelocity(island, h, useBias);
-    };
+    hooks.prepare = [this](const IslandSolveContext& ctx) { prepareIsland(ctx); };
+    hooks.warmStart = [this](const IslandSolveContext& ctx) { warmStartIsland(ctx); };
+    hooks.solveVelocity = [this](const IslandSolveContext& ctx, bool useBias) { solveIslandVelocity(ctx, useBias); };
+    hooks.positionsUpdated = [this](const IslandSolveContext& ctx) { refreshIsland(ctx); };
+    hooks.finalize = [this](const IslandSolveContext& ctx) { finalizeIsland(ctx); };
     world_.setConstraintHooks(
         [this](std::vector<std::pair<uint32_t, uint32_t>>& pairs) { collectBodyPairs(pairs); },
         std::move(hooks));
+}
+
+JointManager::~JointManager() {
+    // The world must outlive the manager (it holds hooks pointing at it): release exclusions and hooks.
+    for (const JointSlot& s : slots_) {
+        if (s.alive && s.exclusionAdded) {
+            world_.removeCollisionExclusion(s.desc.bodyA, s.desc.bodyB);
+        }
+    }
+    world_.setConstraintHooks({}, SubstepConstraintHooks{});
 }
 
 ConstraintId JointManager::createJoint(const JointDesc& desc) {
@@ -168,32 +88,46 @@ ConstraintId JointManager::createJoint(const JointDesc& desc) {
     } else {
         idx = static_cast<uint32_t>(slots_.size());
         slots_.emplace_back();
+        caches_.emplace_back();
     }
 
     auto& s = slots_[idx];
     s.desc = desc;
+    s.desc.targetRelativeRotation = desc.targetRelativeRotation.normalized();
     s.alive = true;
     s.broken = false;
-    s.linearImpulse = Vec3::zero();
-    s.angularImpulse = Vec3::zero();
-    s.distImpulse = 0.0f;
-    s.motorImpulse = 0.0f;
-    s.limitImpulse = 0.0f;
     s.lastForce = 0.0f;
     s.lastTorque = 0.0f;
+    s.exclusionAdded = !desc.collideConnected;
+    if (s.exclusionAdded) {
+        world_.addCollisionExclusion(desc.bodyA, desc.bodyB);
+    }
+    caches_[idx] = JointCache{};
     ++activeCount_;
 
-    world_.wakeBody(desc.bodyA);
-    world_.wakeBody(desc.bodyB);
+    wakeJointBodies(s);
     return ConstraintId{idx, s.generation};
 }
 
 bool JointManager::destroyJoint(ConstraintId id) {
     if (!isValid(id)) return false;
-    slots_[id.index].alive = false;
+    JointSlot& s = slots_[id.index];
+    if (s.exclusionAdded) {
+        world_.removeCollisionExclusion(s.desc.bodyA, s.desc.bodyB);
+        s.exclusionAdded = false;
+    }
+    // Removing a joint changes the forces on both bodies: a sleeping chandelier must fall.
+    wakeJointBodies(s);
+    s.alive = false;
+    caches_[id.index] = JointCache{};
     freeSlots_.push_back(id.index);
     if (activeCount_ > 0) --activeCount_;
     return true;
+}
+
+void JointManager::wakeJointBodies(const JointSlot& slot) {
+    world_.wakeBody(slot.desc.bodyA);
+    world_.wakeBody(slot.desc.bodyB);
 }
 
 bool JointManager::isValid(ConstraintId id) const noexcept {
@@ -219,29 +153,32 @@ float JointManager::lastAngularTorque(ConstraintId id) const noexcept {
 void JointManager::setMotorTargetVelocity(ConstraintId id, float targetVel) {
     if (!isValid(id)) return;
     slots_[id.index].desc.motorTargetVelocity = targetVel;
-    world_.wakeBody(slots_[id.index].desc.bodyA);
-    world_.wakeBody(slots_[id.index].desc.bodyB);
+    wakeJointBodies(slots_[id.index]);
 }
 
 void JointManager::setAngularDriveTarget(ConstraintId id, const Quat& targetRelRot) {
     if (!isValid(id)) return;
     slots_[id.index].desc.targetRelativeRotation = targetRelRot.normalized();
-    world_.wakeBody(slots_[id.index].desc.bodyA);
-    world_.wakeBody(slots_[id.index].desc.bodyB);
+    wakeJointBodies(slots_[id.index]);
 }
 
 void JointManager::setAngularDriveEnabled(ConstraintId id, bool enabled) {
     if (!isValid(id)) return;
     slots_[id.index].desc.enableAngularDrive = enabled;
-    world_.wakeBody(slots_[id.index].desc.bodyA);
-    world_.wakeBody(slots_[id.index].desc.bodyB);
+    wakeJointBodies(slots_[id.index]);
 }
 
 void JointManager::collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& outPairs) {
     outPairs.clear();
     activePairToSlot_.clear();
     for (uint32_t i = 0; i < static_cast<uint32_t>(slots_.size()); ++i) {
-        const auto& s = slots_[i];
+        auto& s = slots_[i];
+        if (s.alive && s.broken && s.exclusionAdded) {
+            // A broken joint no longer holds the pieces together: they must collide again. Released here
+            // (serial phase of step) because breaks are detected inside the parallel island solve.
+            world_.removeCollisionExclusion(s.desc.bodyA, s.desc.bodyB);
+            s.exclusionAdded = false;
+        }
         if (!s.alive || s.broken) continue;
         if (!world_.isBodyValid(s.desc.bodyA) || !world_.isBodyValid(s.desc.bodyB)) continue;
         outPairs.emplace_back(s.desc.bodyA.index, s.desc.bodyB.index);
@@ -249,238 +186,564 @@ void JointManager::collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& 
     }
 }
 
-void JointManager::prepareIsland(const Island& island, float, bool) {
-    for (uint32_t ci : island.constraintIndices) {
+// ---------------------------------------------------------------------------------------------------------------
+// Island hooks (all calls for one island run on the same thread; joints belong to exactly one island).
+
+void JointManager::prepareIsland(const IslandSolveContext& ctx) {
+    for (uint32_t ci : ctx.island->constraintIndices) {
         if (ci >= activePairToSlot_.size()) continue;
-        auto& s = slots_[activePairToSlot_[ci]];
+        const uint32_t si = activePairToSlot_[ci];
+        JointCache& cache = caches_[si];
+        cache.prepared = false;
+        const JointSlot& s = slots_[si];
         if (!s.alive || s.broken) continue;
-        // Reset per-substep impulse accumulators for clean break-force measurement and TGS stability
-        s.linearImpulse = Vec3::zero();
-        s.angularImpulse = Vec3::zero();
-        s.distImpulse = 0.0f;
-        s.motorImpulse = 0.0f;
-        s.limitImpulse = 0.0f;
+        prepareJoint(s, cache, ctx);
     }
 }
 
-void JointManager::solveIslandVelocity(const Island& island, float h, bool useBias) {
-    for (uint32_t ci : island.constraintIndices) {
+void JointManager::warmStartIsland(const IslandSolveContext& ctx) {
+    for (uint32_t ci : ctx.island->constraintIndices) {
         if (ci >= activePairToSlot_.size()) continue;
-        auto& s = slots_[activePairToSlot_[ci]];
-        if (!s.alive || s.broken) continue;
-        solveSingleJoint(s, island.frame, h, useBias);
+        const uint32_t si = activePairToSlot_[ci];
+        JointCache& cache = caches_[si];
+        if (!cache.prepared) continue;
+        refreshJoint(slots_[si], cache);
+        if (ctx.warmStarting) {
+            warmStartJoint(cache);
+        }
     }
 }
 
-void JointManager::solveSingleJoint(JointSlot& slot, const IslandFrame& frame, float h, bool useBias) {
-    auto& bodies = world_.bodies();
-    const uint32_t iA = slot.desc.bodyA.index;
-    const uint32_t iB = slot.desc.bodyB.index;
+void JointManager::solveIslandVelocity(const IslandSolveContext& ctx, bool useBias) {
+    for (uint32_t ci : ctx.island->constraintIndices) {
+        if (ci >= activePairToSlot_.size()) continue;
+        JointCache& cache = caches_[activePairToSlot_[ci]];
+        if (!cache.prepared) continue;
+        solveJoint(cache, ctx.invH, useBias);
+    }
+}
+
+void JointManager::refreshIsland(const IslandSolveContext& ctx) {
+    for (uint32_t ci : ctx.island->constraintIndices) {
+        if (ci >= activePairToSlot_.size()) continue;
+        const uint32_t si = activePairToSlot_[ci];
+        JointCache& cache = caches_[si];
+        if (!cache.prepared) continue;
+        // Called right after the biased iterations of a substep: record the substep load for break evaluation.
+        accumulateJointLoad(cache, ctx.invH);
+        refreshJoint(slots_[si], cache);
+    }
+}
+
+void JointManager::accumulateJointLoad(JointCache& cache, float invH) noexcept {
+    Vec3 lin = cache.pointImpulse;
+    Vec3 ang = cache.angImpulse + cache.driveFrame * cache.driveImpulse;
+    for (uint32_t r = 0; r < kRowCount; ++r) {
+        if ((cache.rowMask & (1u << r)) == 0) continue;
+        const Row& row = cache.rows[r];
+        if (r < kRowAng) {
+            lin += row.n * row.impulse;
+        } else {
+            ang += row.jB * row.impulse;
+        }
+    }
+    cache.maxForce = math::max(cache.maxForce, lin.length() * invH);
+    cache.maxTorque = math::max(cache.maxTorque, ang.length() * invH);
+}
+
+void JointManager::finalizeIsland(const IslandSolveContext& ctx) {
+    for (uint32_t ci : ctx.island->constraintIndices) {
+        if (ci >= activePairToSlot_.size()) continue;
+        const uint32_t si = activePairToSlot_[ci];
+        JointCache& cache = caches_[si];
+        if (!cache.prepared) continue;
+        JointSlot& s = slots_[si];
+        cache.prevH = ctx.h;
+        s.lastForce = cache.maxForce;
+        s.lastTorque = cache.maxTorque;
+        if ((s.desc.breakForce > 0.0f && s.lastForce > s.desc.breakForce)
+            || (s.desc.breakTorque > 0.0f && s.lastTorque > s.desc.breakTorque)) {
+            s.broken = true;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const IslandSolveContext& ctx) {
+    const BodyStorage& bodies = *ctx.storage;
+    const JointDesc& desc = slot.desc;
+    const uint32_t iA = desc.bodyA.index;
+    const uint32_t iB = desc.bodyB.index;
     if (!bodies.alive[iA] || !bodies.alive[iB]) return;
 
-    const Vec3 pA = frame.toLocal(bodies.positionAt(iA));
-    const Vec3 pB = frame.toLocal(bodies.positionAt(iB));
+    const bool dynA = bodies.motionType[iA] == MotionType::Dynamic;
+    const bool dynB = bodies.motionType[iB] == MotionType::Dynamic;
+    if (!dynA && !dynB) return;
+
+    auto bind = [&](uint32_t idx, bool dyn, SolverBody& proxy) -> SolverBody* {
+        if (dyn) return ctx.bodies + ctx.bodyToLocal[idx];
+        proxy = SolverBody{};
+        proxy.v = bodies.linearVelocityAt(idx); // kinematic velocity, zero for static bodies
+        proxy.w = bodies.angularVelocityAt(idx);
+        return &proxy;
+    };
+    c.a = bind(iA, dynA, c.proxyA);
+    c.b = bind(iB, dynB, c.proxyB);
+
     const Quat qA = bodies.rotationAt(iA);
     const Quat qB = bodies.rotationAt(iB);
+    const Vec3 comA = dynA ? bodies.localCom[iA] : Vec3::zero();
+    const Vec3 comB = dynB ? bodies.localCom[iB] : Vec3::zero();
+    c.r0A = qA.rotate(desc.localFrameA.position - comA);
+    c.r0B = qB.rotate(desc.localFrameB.position - comB);
+    const Vec3d centerA = bodies.positionAt(iA) + Vec3d(qA.rotate(comA));
+    const Vec3d centerB = bodies.positionAt(iB) + Vec3d(qB.rotate(comB));
+    c.deltaCenter = (centerB - centerA).toFloat();
+    c.qFA0 = (qA * desc.localFrameA.rotation).normalized();
+    c.qFB0 = (qB * desc.localFrameB.rotation).normalized();
+    c.sumInvI = c.a->invI + c.b->invI;
 
-    const Vec3 rA = qA.rotate(slot.desc.localFrameA.position);
-    const Vec3 rB = qB.rotate(slot.desc.localFrameB.position);
-    const Vec3 anchorA = pA + rA;
-    const Vec3 anchorB = pB + rB;
-    const Vec3 anchorDelta = anchorB - anchorA;
+    const float h = ctx.h;
+    const float maxHertz = 0.25f * ctx.invH;
+    const float hertz = (desc.stiffnessHertz > 0.0f) ? math::min(desc.stiffnessHertz, maxHertz) : maxHertz;
+    c.soft = makeSoftness(hertz, math::max(desc.dampingRatio, 0.0f), h);
 
-    const Quat qFrameA = (qA * slot.desc.localFrameA.rotation).normalized();
-    const Quat qFrameB = (qB * slot.desc.localFrameB.rotation).normalized();
-    const Mat3 rotFrameA = qFrameA.toMat3();
+    // Active rows (depend on the description only).
+    uint32_t mask = 0;
+    c.usePoint = false;
+    c.angBlock = 0;
+    auto setRow = [&](uint32_t r, RowKind kind, float target = 0.0f, float maxImpulse = 0.0f) {
+        mask |= 1u << r;
+        c.rows[r].kind = kind;
+        c.rows[r].target = target;
+        c.rows[r].maxImpulse = maxImpulse;
+    };
 
-    constexpr float kInf = 1e12f;
-
-    switch (slot.desc.type) {
-    case JointType::Point: {
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitX(), anchorDelta.x, 0.0f, h, -kInf, kInf, slot.linearImpulse.x, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitY(), anchorDelta.y, 0.0f, h, -kInf, kInf, slot.linearImpulse.y, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitZ(), anchorDelta.z, 0.0f, h, -kInf, kInf, slot.linearImpulse.z, useBias);
+    switch (desc.type) {
+    case JointType::Point:
+        c.usePoint = true;
         break;
-    }
-
-    case JointType::Fixed: {
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitX(), anchorDelta.x, 0.0f, h, -kInf, kInf, slot.linearImpulse.x, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitY(), anchorDelta.y, 0.0f, h, -kInf, kInf, slot.linearImpulse.y, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitZ(), anchorDelta.z, 0.0f, h, -kInf, kInf, slot.linearImpulse.z, useBias);
-        const Vec3 angErrLocal = computeRelativeAngles(qFrameA, qFrameB);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c0, angErrLocal.x, 0.0f, h, -kInf, kInf, slot.angularImpulse.x, useBias);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c1, angErrLocal.y, 0.0f, h, -kInf, kInf, slot.angularImpulse.y, useBias);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c2, angErrLocal.z, 0.0f, h, -kInf, kInf, slot.angularImpulse.z, useBias);
+    case JointType::Fixed:
+        c.usePoint = true;
+        c.angBlock = 3;
         break;
-    }
-
-    case JointType::Distance: {
-        const float dist = anchorDelta.length();
-        const Vec3 dir = (dist > math::kEpsilon) ? (anchorDelta * (1.0f / dist)) : Vec3::unitY();
-        if (slot.desc.minDistance >= slot.desc.maxDistance - 1e-5f) {
-            solveLinear1D(bodies, iA, iB, rA, rB, dir, dist - slot.desc.maxDistance, 0.0f, h, -kInf, kInf, slot.distImpulse, useBias);
-        } else if (dist > slot.desc.maxDistance) {
-            solveLinear1D(bodies, iA, iB, rA, rB, dir, dist - slot.desc.maxDistance, 0.0f, h, -kInf, 0.0f, slot.distImpulse, useBias);
-        } else if (dist < slot.desc.minDistance) {
-            solveLinear1D(bodies, iA, iB, rA, rB, dir, dist - slot.desc.minDistance, 0.0f, h, 0.0f, kInf, slot.distImpulse, useBias);
-        }
-        slot.linearImpulse = dir * slot.distImpulse;
-        break;
-    }
-
-    case JointType::Hinge: {
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitX(), anchorDelta.x, 0.0f, h, -kInf, kInf, slot.linearImpulse.x, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitY(), anchorDelta.y, 0.0f, h, -kInf, kInf, slot.linearImpulse.y, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitZ(), anchorDelta.z, 0.0f, h, -kInf, kInf, slot.linearImpulse.z, useBias);
-
-        // Lock rotation around perpendicular axes Y and Z; free/limited/motored around X
-        const Vec3 angErrLocal = computeRelativeAngles(qFrameA, qFrameB);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c1, angErrLocal.y, 0.0f, h, -kInf, kInf, slot.angularImpulse.y, useBias);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c2, angErrLocal.z, 0.0f, h, -kInf, kInf, slot.angularImpulse.z, useBias);
-
-        if (slot.desc.enableMotor) {
-            const float maxImp = slot.desc.maxMotorForceOrTorque * h;
-            solveAngular1D(bodies, iA, iB, rotFrameA.c0, 0.0f, slot.desc.motorTargetVelocity, h, -maxImp, maxImp, slot.motorImpulse, false);
-        }
-        if (slot.desc.enableLimits) {
-            const float angle = angErrLocal.x;
-            if (angle < slot.desc.lowerLimit) {
-                solveAngular1D(bodies, iA, iB, rotFrameA.c0, angle - slot.desc.lowerLimit, 0.0f, h, 0.0f, kInf, slot.limitImpulse, useBias);
-            } else if (angle > slot.desc.upperLimit) {
-                solveAngular1D(bodies, iA, iB, rotFrameA.c0, angle - slot.desc.upperLimit, 0.0f, h, -kInf, 0.0f, slot.limitImpulse, useBias);
-            }
-        }
-        slot.angularImpulse.x = slot.motorImpulse + slot.limitImpulse;
-        break;
-    }
-
-    case JointType::Slider: {
-        // Lock perpendicular linear axes Y and Z; slide along X
-        const float errY = anchorDelta.dot(rotFrameA.c1);
-        const float errZ = anchorDelta.dot(rotFrameA.c2);
-        solveLinear1D(bodies, iA, iB, rA, rB, rotFrameA.c1, errY, 0.0f, h, -kInf, kInf, slot.linearImpulse.y, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, rotFrameA.c2, errZ, 0.0f, h, -kInf, kInf, slot.linearImpulse.z, useBias);
-
-        // Lock all 3 rotational axes
-        const Vec3 angErrLocal = computeRelativeAngles(qFrameA, qFrameB);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c0, angErrLocal.x, 0.0f, h, -kInf, kInf, slot.angularImpulse.x, useBias);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c1, angErrLocal.y, 0.0f, h, -kInf, kInf, slot.angularImpulse.y, useBias);
-        solveAngular1D(bodies, iA, iB, rotFrameA.c2, angErrLocal.z, 0.0f, h, -kInf, kInf, slot.angularImpulse.z, useBias);
-
-        const float slidePos = anchorDelta.dot(rotFrameA.c0);
-        if (slot.desc.enableMotor) {
-            const float maxImp = slot.desc.maxMotorForceOrTorque * h;
-            solveLinear1D(bodies, iA, iB, rA, rB, rotFrameA.c0, 0.0f, slot.desc.motorTargetVelocity, h, -maxImp, maxImp, slot.motorImpulse, false);
-        }
-        if (slot.desc.enableLimits) {
-            if (slidePos < slot.desc.lowerLimit) {
-                solveLinear1D(bodies, iA, iB, rA, rB, rotFrameA.c0, slidePos - slot.desc.lowerLimit, 0.0f, h, 0.0f, kInf, slot.limitImpulse, useBias);
-            } else if (slidePos > slot.desc.upperLimit) {
-                solveLinear1D(bodies, iA, iB, rA, rB, rotFrameA.c0, slidePos - slot.desc.upperLimit, 0.0f, h, -kInf, 0.0f, slot.limitImpulse, useBias);
-            }
-        }
-        slot.linearImpulse.x = slot.motorImpulse + slot.limitImpulse;
-        break;
-    }
-
-    case JointType::ConeTwist: {
-        // 3 linear ball-socket constraints
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitX(), anchorDelta.x, 0.0f, h, -kInf, kInf, slot.linearImpulse.x, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitY(), anchorDelta.y, 0.0f, h, -kInf, kInf, slot.linearImpulse.y, useBias);
-        solveLinear1D(bodies, iA, iB, rA, rB, Vec3::unitZ(), anchorDelta.z, 0.0f, h, -kInf, kInf, slot.linearImpulse.z, useBias);
-
-        // Swing-Twist decomposition around local X axis
-        Quat qRel = (qFrameA.conjugate() * qFrameB).normalized();
-        if (qRel.w < 0.0f) qRel = -qRel;
-        Quat qSwing, qTwist;
-        qRel.swingTwistDecomposition(Vec3::unitX(), qSwing, qTwist);
-
-        // Twist angle around X
-        float twistAngle = 2.0f * math::detAtan2(qTwist.x, qTwist.w);
-        if (twistAngle < slot.desc.twistLowerLimit) {
-            solveAngular1D(bodies, iA, iB, rotFrameA.c0, twistAngle - slot.desc.twistLowerLimit, 0.0f, h, 0.0f, kInf, slot.angularImpulse.x, useBias);
-        } else if (twistAngle > slot.desc.twistUpperLimit) {
-            solveAngular1D(bodies, iA, iB, rotFrameA.c0, twistAngle - slot.desc.twistUpperLimit, 0.0f, h, -kInf, 0.0f, slot.angularImpulse.x, useBias);
-        }
-
-        // Swing angles around Y and Z
-        const Vec3 swingVec = computeRelativeAngles(Quat::identity(), qSwing);
-        const float limY = math::max(slot.desc.swingLimitY, 1e-3f);
-        const float limZ = math::max(slot.desc.swingLimitZ, 1e-3f);
-        const float ell = (swingVec.y / limY) * (swingVec.y / limY) + (swingVec.z / limZ) * (swingVec.z / limZ);
-        if (ell > 1.0f) {
-            const float invRoot = 1.0f / std::sqrt(ell);
-            const float errY = swingVec.y * (1.0f - invRoot);
-            const float errZ = swingVec.z * (1.0f - invRoot);
-            solveAngular1D(bodies, iA, iB, rotFrameA.c1, errY, 0.0f, h, -kInf, kInf, slot.angularImpulse.y, useBias);
-            solveAngular1D(bodies, iA, iB, rotFrameA.c2, errZ, 0.0f, h, -kInf, kInf, slot.angularImpulse.z, useBias);
-        }
-
-        // Optional angular motor drive toward animation pose (used by Ragdoll!)
-        if (slot.desc.enableAngularDrive && slot.desc.maxDriveTorque > 0.0f) {
-            const Quat targetWorld = (qFrameA * slot.desc.targetRelativeRotation).normalized();
-            const Vec3 driveErr = computeRelativeAngles(targetWorld, qFrameB);
-            const float maxImp = slot.desc.maxDriveTorque * h;
-            for (int ax = 0; ax < 3; ++ax) {
-                const Vec3 wAxis = rotFrameA.column(ax);
-                const float relW = (bodies.angularVelocityAt(iB) - bodies.angularVelocityAt(iA)).dot(wAxis);
-                const float desiredTau = -slot.desc.driveStiffness * driveErr[ax] - slot.desc.driveDamping * relW;
-                const float imp = math::clamp(desiredTau * h, -maxImp, maxImp);
-                applyAngularImpulsePair(bodies, iA, iB, wAxis * imp);
-            }
+    case JointType::Distance:
+        if (desc.minDistance >= desc.maxDistance - 1e-5f) {
+            setRow(kRowLin, RowKind::Equality);
+        } else {
+            setRow(kRowLin, RowKind::Lower);
+            setRow(kRowLinUpper, RowKind::Lower);
         }
         break;
-    }
-
-    case JointType::SixDof: {
-        const Vec3 angErrLocal = computeRelativeAngles(qFrameA, qFrameB);
-        for (int ax = 0; ax < 3; ++ax) {
-            const Vec3 wAxis = rotFrameA.column(ax);
-            const auto& lin = slot.desc.linearAxes[ax];
-            const float linErr = anchorDelta.dot(wAxis);
+    case JointType::Hinge:
+        c.usePoint = true;
+        c.angBlock = 2;
+        if (desc.enableLimits) {
+            setRow(kRowAng, RowKind::Lower);
+            setRow(kRowAngUpper, RowKind::Lower);
+        }
+        if (desc.enableMotor) {
+            setRow(kRowAngMotor, RowKind::Motor, desc.motorTargetVelocity, math::max(desc.maxMotorForceOrTorque, 0.0f) * h);
+        }
+        break;
+    case JointType::Slider:
+        setRow(kRowLin + 1, RowKind::Equality);
+        setRow(kRowLin + 2, RowKind::Equality);
+        c.angBlock = 3;
+        if (desc.enableLimits) {
+            setRow(kRowLin, RowKind::Lower);
+            setRow(kRowLinUpper, RowKind::Lower);
+        }
+        if (desc.enableMotor) {
+            setRow(kRowLinMotor, RowKind::Motor, desc.motorTargetVelocity, math::max(desc.maxMotorForceOrTorque, 0.0f) * h);
+        }
+        break;
+    case JointType::ConeTwist:
+        c.usePoint = true;
+        setRow(kRowAng, RowKind::Lower);
+        setRow(kRowAngUpper, RowKind::Lower);
+        setRow(kRowSwing, RowKind::Lower);
+        break;
+    case JointType::SixDof:
+        for (uint32_t ax = 0; ax < 3; ++ax) {
+            const AxisLimitMotor& lin = desc.linearAxes[ax];
             if (lin.motion == AxisMotion::Locked) {
-                solveLinear1D(bodies, iA, iB, rA, rB, wAxis, linErr, 0.0f, h, -kInf, kInf, slot.linearImpulse[ax], useBias);
-            } else if (lin.motion == AxisMotion::Limited) {
-                if (linErr < lin.lowerLimit) {
-                    solveLinear1D(bodies, iA, iB, rA, rB, wAxis, linErr - lin.lowerLimit, 0.0f, h, 0.0f, kInf, slot.linearImpulse[ax], useBias);
-                } else if (linErr > lin.upperLimit) {
-                    solveLinear1D(bodies, iA, iB, rA, rB, wAxis, linErr - lin.upperLimit, 0.0f, h, -kInf, 0.0f, slot.linearImpulse[ax], useBias);
+                setRow(kRowLin + ax, RowKind::Equality);
+            } else {
+                if (lin.motion == AxisMotion::Limited) {
+                    setRow(kRowLin + ax, RowKind::Lower);
+                    setRow(kRowLinUpper + ax, RowKind::Lower);
+                }
+                if (lin.enableMotor) {
+                    setRow(kRowLinMotor + ax, RowKind::Motor, lin.motorTargetVelocity, math::max(lin.maxMotorForceOrTorque, 0.0f) * h);
                 }
             }
-            if (lin.enableMotor && lin.motion != AxisMotion::Locked) {
-                const float maxImp = lin.maxMotorForceOrTorque * h;
-                float mImp = 0.0f;
-                solveLinear1D(bodies, iA, iB, rA, rB, wAxis, 0.0f, lin.motorTargetVelocity, h, -maxImp, maxImp, mImp, false);
-            }
-
-            const auto& ang = slot.desc.angularAxes[ax];
+            const AxisLimitMotor& ang = desc.angularAxes[ax];
             if (ang.motion == AxisMotion::Locked) {
-                solveAngular1D(bodies, iA, iB, wAxis, angErrLocal[ax], 0.0f, h, -kInf, kInf, slot.angularImpulse[ax], useBias);
-            } else if (ang.motion == AxisMotion::Limited) {
-                if (angErrLocal[ax] < ang.lowerLimit) {
-                    solveAngular1D(bodies, iA, iB, wAxis, angErrLocal[ax] - ang.lowerLimit, 0.0f, h, 0.0f, kInf, slot.angularImpulse[ax], useBias);
-                } else if (angErrLocal[ax] > ang.upperLimit) {
-                    solveAngular1D(bodies, iA, iB, wAxis, angErrLocal[ax] - ang.upperLimit, 0.0f, h, -kInf, 0.0f, slot.angularImpulse[ax], useBias);
+                setRow(kRowAng + ax, RowKind::Equality);
+            } else {
+                if (ang.motion == AxisMotion::Limited) {
+                    setRow(kRowAng + ax, RowKind::Lower);
+                    setRow(kRowAngUpper + ax, RowKind::Lower);
                 }
-            }
-            if (ang.enableMotor && ang.motion != AxisMotion::Locked) {
-                const float maxImp = ang.maxMotorForceOrTorque * h;
-                float mImp = 0.0f;
-                solveAngular1D(bodies, iA, iB, wAxis, 0.0f, ang.motorTargetVelocity, h, -maxImp, maxImp, mImp, false);
+                if (ang.enableMotor) {
+                    setRow(kRowAngMotor + ax, RowKind::Motor, ang.motorTargetVelocity, math::max(ang.maxMotorForceOrTorque, 0.0f) * h);
+                }
             }
         }
         break;
     }
+
+    c.useDrive = desc.type == JointType::ConeTwist && desc.enableAngularDrive && desc.maxDriveTorque > 0.0f;
+    if (c.useDrive) {
+        // Implicit spring-damper (soft constraint with stiffness k and damping c, Catto GDC 2011).
+        const float k = math::max(desc.driveStiffness, 0.0f);
+        const float damp = math::max(desc.driveDamping, 0.0f);
+        const float g = h * (damp + h * k);
+        c.driveGamma = (g > 0.0f) ? (1.0f / g) : 0.0f;
+        c.driveBiasCoeff = h * k * c.driveGamma;
+        c.driveMaxImpulse = desc.maxDriveTorque * h;
+    }
+    if (c.angBlock == 3) {
+        c.angKinv = c.sumInvI.inverse();
     }
 
-    // Evaluate breakForce / breakTorque deterministically (only during main biased velocity phase)
-    if (useBias && h > math::kSmallEpsilon) {
-        slot.lastForce = slot.linearImpulse.length() / h;
-        slot.lastTorque = slot.angularImpulse.length() / h;
-        if ((slot.desc.breakForce > 0.0f && slot.lastForce > slot.desc.breakForce)
-            || (slot.desc.breakTorque > 0.0f && slot.lastTorque > slot.desc.breakTorque)) {
-            slot.broken = true;
+    // Warm start: rescale the accumulated impulses to the new substep length (impulse = force * h).
+    const float ratio = (ctx.warmStarting && c.prevH > 0.0f) ? (h / c.prevH) : 0.0f;
+    for (uint32_t r = 0; r < kRowCount; ++r) {
+        Row& row = c.rows[r];
+        if ((mask & (1u << r)) == 0) {
+            row.impulse = 0.0f;
+            continue;
         }
+        row.impulse *= ratio;
+        if (row.kind == RowKind::Motor) {
+            row.impulse = math::clamp(row.impulse, -row.maxImpulse, row.maxImpulse);
+        }
+    }
+    c.rowMask = mask;
+    c.pointImpulse = c.usePoint ? c.pointImpulse * ratio : Vec3::zero();
+    c.angImpulse = (c.angBlock != 0) ? c.angImpulse * ratio : Vec3::zero();
+    if (c.useDrive) {
+        c.driveImpulse = c.driveImpulse * ratio;
+        c.driveImpulse = Vec3{
+            math::clamp(c.driveImpulse.x, -c.driveMaxImpulse, c.driveMaxImpulse),
+            math::clamp(c.driveImpulse.y, -c.driveMaxImpulse, c.driveMaxImpulse),
+            math::clamp(c.driveImpulse.z, -c.driveMaxImpulse, c.driveMaxImpulse),
+        };
+    } else {
+        c.driveImpulse = Vec3::zero();
+    }
+    c.maxForce = 0.0f;
+    c.maxTorque = 0.0f;
+    c.prepared = true;
+}
+
+void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noexcept {
+    const JointDesc& desc = slot.desc;
+    const SolverBody& A = *c.a;
+    const SolverBody& B = *c.b;
+
+    c.rA = A.dq.rotate(c.r0A);
+    c.rB = B.dq.rotate(c.r0B);
+    c.d = c.deltaCenter + (B.dp - A.dp) + (c.rB - c.rA);
+
+    if (c.usePoint) {
+        c.pointKinv = pointMatrix(A, B, c.rA, c.rB).inverse();
+    }
+
+    // Linear row with the exact prismatic Jacobian: Cdot = n·(vB - vA) + (rB x n)·wB - ((rA + d) x n)·wA.
+    auto setLinRow = [&](uint32_t r, const Vec3& axis, float C, float sign) noexcept {
+        Row& row = c.rows[r];
+        row.n = axis * sign;
+        row.jA = (c.rA + c.d).cross(axis) * sign;
+        row.jB = c.rB.cross(axis) * sign;
+        row.C = C;
+        row.mass = rowEffectiveMass(A, B, row.n, row.jA, row.jB);
+    };
+    auto setAngRow = [&](uint32_t r, const Vec3& axis, float C, float sign) noexcept {
+        Row& row = c.rows[r];
+        row.n = Vec3::zero();
+        row.jA = axis * sign;
+        row.jB = axis * sign;
+        row.C = C;
+        row.mass = rowEffectiveMass(A, B, row.n, row.jA, row.jB);
+    };
+    auto has = [&](uint32_t r) noexcept { return (c.rowMask & (1u << r)) != 0; };
+
+    if (desc.type == JointType::Point) {
+        return;
+    }
+    if (desc.type == JointType::Distance) {
+        const float len = c.d.length();
+        const Vec3 u = (len > math::kEpsilon) ? (c.d * (1.0f / len)) : Vec3::unitY();
+        if (has(kRowLinUpper)) {
+            setLinRow(kRowLin, u, len - desc.minDistance, 1.0f);
+            setLinRow(kRowLinUpper, u, desc.maxDistance - len, -1.0f);
+        } else {
+            setLinRow(kRowLin, u, len - desc.maxDistance, 1.0f);
+        }
+        return;
+    }
+
+    const Quat qFA = (A.dq * c.qFA0).normalized();
+    const Quat qFB = (B.dq * c.qFB0).normalized();
+    c.frameA = qFA.toMat3();
+    const Vec3 angles = computeRelativeAngles(qFA, qFB);
+
+    switch (desc.type) {
+    case JointType::Fixed:
+        c.angC = c.frameA * angles;
+        break;
+    case JointType::Hinge: {
+        const Vec3 b1 = c.frameA.c1;
+        const Vec3 b2 = c.frameA.c2;
+        const Vec3 Ib1 = c.sumInvI * b1;
+        const Vec3 Ib2 = c.sumInvI * b2;
+        const float k11 = b1.dot(Ib1);
+        const float k12 = b1.dot(Ib2);
+        const float k22 = b2.dot(Ib2);
+        const float det = k11 * k22 - k12 * k12;
+        const float invDet = (math::abs(det) > math::kSmallEpsilon) ? (1.0f / det) : 0.0f;
+        c.hingeK[0] = k22 * invDet;
+        c.hingeK[1] = -k12 * invDet;
+        c.hingeK[2] = k11 * invDet;
+        c.angC = Vec3{angles.y, angles.z, 0.0f};
+        const Vec3 axis = c.frameA.c0;
+        if (has(kRowAng)) {
+            setAngRow(kRowAng, axis, angles.x - desc.lowerLimit, 1.0f);
+            setAngRow(kRowAngUpper, axis, desc.upperLimit - angles.x, -1.0f);
+        }
+        if (has(kRowAngMotor)) {
+            setAngRow(kRowAngMotor, axis, 0.0f, 1.0f);
+        }
+        break;
+    }
+    case JointType::Slider: {
+        setLinRow(kRowLin + 1, c.frameA.c1, c.d.dot(c.frameA.c1), 1.0f);
+        setLinRow(kRowLin + 2, c.frameA.c2, c.d.dot(c.frameA.c2), 1.0f);
+        c.angC = c.frameA * angles;
+        const Vec3 axis = c.frameA.c0;
+        const float slide = c.d.dot(axis);
+        if (has(kRowLinUpper)) {
+            setLinRow(kRowLin, axis, slide - desc.lowerLimit, 1.0f);
+            setLinRow(kRowLinUpper, axis, desc.upperLimit - slide, -1.0f);
+        }
+        if (has(kRowLinMotor)) {
+            setLinRow(kRowLinMotor, axis, 0.0f, 1.0f);
+        }
+        break;
+    }
+    case JointType::ConeTwist: {
+        Quat qRel = (qFA.conjugate() * qFB).normalized();
+        if (qRel.w < 0.0f) qRel = -qRel;
+        Quat qSwing;
+        Quat qTwist;
+        qRel.swingTwistDecomposition(Vec3::unitX(), qSwing, qTwist);
+        if (qTwist.w < 0.0f) qTwist = -qTwist;
+        const float twist = 2.0f * math::detAtan2(qTwist.x, qTwist.w);
+        const Vec3 twistAxis = c.frameA.c0;
+        setAngRow(kRowAng, twistAxis, twist - desc.twistLowerLimit, 1.0f);
+        setAngRow(kRowAngUpper, twistAxis, desc.twistUpperLimit - twist, -1.0f);
+
+        // Elliptical swing cone: one inequality row along the radial swing direction.
+        const Vec3 swing = computeRelativeAngles(Quat::identity(), qSwing);
+        const float sy = swing.y;
+        const float sz = swing.z;
+        const float r = math::safeSqrt(sy * sy + sz * sz);
+        Row& swingRow = c.rows[kRowSwing];
+        if (r > 1e-4f) {
+            const float limY = math::max(desc.swingLimitY, 1e-3f);
+            const float limZ = math::max(desc.swingLimitZ, 1e-3f);
+            const float ell = (sy / limY) * (sy / limY) + (sz / limZ) * (sz / limZ);
+            const float boundary = r / std::sqrt(ell);
+            const Vec3 dirLocal{0.0f, sy / r, sz / r};
+            setAngRow(kRowSwing, c.frameA * dirLocal, boundary - r, -1.0f);
+        } else {
+            swingRow.n = swingRow.jA = swingRow.jB = Vec3::zero();
+            swingRow.mass = 0.0f;
+            swingRow.C = 1.0f;
+        }
+
+        if (c.useDrive) {
+            const Quat qTarget = (qFA * desc.targetRelativeRotation).normalized();
+            c.driveFrame = qTarget.toMat3();
+            const Vec3 err = computeRelativeAngles(qTarget, qFB);
+            for (int ax = 0; ax < 3; ++ax) {
+                const Vec3 axis = c.driveFrame.column(ax);
+                const float k = axis.dot(c.sumInvI * axis) + c.driveGamma;
+                c.driveMass[ax] = (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
+                c.driveBias[ax] = err[ax] * c.driveBiasCoeff;
+            }
+        }
+        break;
+    }
+    case JointType::SixDof:
+        for (uint32_t ax = 0; ax < 3; ++ax) {
+            const Vec3 axis = c.frameA.column(static_cast<int>(ax));
+            const AxisLimitMotor& lin = desc.linearAxes[ax];
+            const float linPos = c.d.dot(axis);
+            if (has(kRowLin + ax)) {
+                if (lin.motion == AxisMotion::Locked) {
+                    setLinRow(kRowLin + ax, axis, linPos, 1.0f);
+                } else {
+                    setLinRow(kRowLin + ax, axis, linPos - lin.lowerLimit, 1.0f);
+                    setLinRow(kRowLinUpper + ax, axis, lin.upperLimit - linPos, -1.0f);
+                }
+            }
+            if (has(kRowLinMotor + ax)) {
+                setLinRow(kRowLinMotor + ax, axis, 0.0f, 1.0f);
+            }
+            const AxisLimitMotor& ang = desc.angularAxes[ax];
+            const float angPos = angles[static_cast<int>(ax)];
+            if (has(kRowAng + ax)) {
+                if (ang.motion == AxisMotion::Locked) {
+                    setAngRow(kRowAng + ax, axis, angPos, 1.0f);
+                } else {
+                    setAngRow(kRowAng + ax, axis, angPos - ang.lowerLimit, 1.0f);
+                    setAngRow(kRowAngUpper + ax, axis, ang.upperLimit - angPos, -1.0f);
+                }
+            }
+            if (has(kRowAngMotor + ax)) {
+                setAngRow(kRowAngMotor + ax, axis, 0.0f, 1.0f);
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void JointManager::warmStartJoint(JointCache& c) noexcept {
+    SolverBody& A = *c.a;
+    SolverBody& B = *c.b;
+    if (c.usePoint) {
+        applyLinearImpulse(A, B, c.rA, c.rB, c.pointImpulse);
+    }
+    if (c.angBlock != 0) {
+        applyAngularImpulse(A, B, c.angImpulse);
+    }
+    if (c.useDrive) {
+        applyAngularImpulse(A, B, c.driveFrame * c.driveImpulse);
+    }
+    for (uint32_t r = 0; r < kRowCount; ++r) {
+        if ((c.rowMask & (1u << r)) == 0) continue;
+        const Row& row = c.rows[r];
+        if (row.impulse == 0.0f) continue;
+        A.v -= row.n * (A.invMass * row.impulse);
+        A.w -= A.invI * (row.jA * row.impulse);
+        B.v += row.n * (B.invMass * row.impulse);
+        B.w += B.invI * (row.jB * row.impulse);
+    }
+}
+
+void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept {
+    SolverBody& A = *c.a;
+    SolverBody& B = *c.b;
+    const Softness& soft = c.soft;
+
+    auto solveRow = [&](Row& row) noexcept {
+        if (row.mass == 0.0f) return;
+        const float cdot = row.n.dot(B.v - A.v) + row.jB.dot(B.w) - row.jA.dot(A.w);
+        float lambda = 0.0f;
+        if (row.kind == RowKind::Motor) {
+            lambda = -row.mass * (cdot - row.target);
+            const float newImpulse = math::clamp(row.impulse + lambda, -row.maxImpulse, row.maxImpulse);
+            lambda = newImpulse - row.impulse;
+            row.impulse = newImpulse;
+        } else {
+            float bias = 0.0f;
+            float mScale = 1.0f;
+            float iScale = 0.0f;
+            if (row.kind == RowKind::Lower && row.C > 0.0f) {
+                bias = row.C * invH; // speculative limit
+            } else if (useBias) {
+                bias = soft.biasRate * row.C;
+                mScale = soft.massScale;
+                iScale = soft.impulseScale;
+            }
+            lambda = -row.mass * mScale * (cdot + bias) - iScale * row.impulse;
+            float newImpulse = row.impulse + lambda;
+            if (row.kind == RowKind::Lower) {
+                newImpulse = math::max(newImpulse, 0.0f);
+            }
+            lambda = newImpulse - row.impulse;
+            row.impulse = newImpulse;
+        }
+        if (lambda != 0.0f) {
+            A.v -= row.n * (A.invMass * lambda);
+            A.w -= A.invI * (row.jA * lambda);
+            B.v += row.n * (B.invMass * lambda);
+            B.w += B.invI * (row.jB * lambda);
+        }
+    };
+
+    // 1. Angular drive (spring-damper toward the animation pose), clamped to maxDriveTorque * h per axis.
+    if (c.useDrive && useBias) {
+        for (int ax = 0; ax < 3; ++ax) {
+            const Vec3 axis = c.driveFrame.column(ax);
+            const float cdot = (B.w - A.w).dot(axis);
+            const float lambda = -c.driveMass[ax] * (cdot + c.driveBias[ax] + c.driveGamma * c.driveImpulse[ax]);
+            const float newImpulse = math::clamp(c.driveImpulse[ax] + lambda, -c.driveMaxImpulse, c.driveMaxImpulse);
+            const float applied = newImpulse - c.driveImpulse[ax];
+            c.driveImpulse[ax] = newImpulse;
+            if (applied != 0.0f) {
+                applyAngularImpulse(A, B, axis * applied);
+            }
+        }
+    }
+
+    // 2. Motors, then limits / locked rows.
+    uint32_t motors = c.rowMask & kMotorRowMask;
+    while (motors != 0) {
+        const uint32_t r = static_cast<uint32_t>(std::countr_zero(motors));
+        motors &= motors - 1;
+        solveRow(c.rows[r]);
+    }
+    uint32_t others = c.rowMask & ~kMotorRowMask;
+    while (others != 0) {
+        const uint32_t r = static_cast<uint32_t>(std::countr_zero(others));
+        others &= others - 1;
+        solveRow(c.rows[r]);
+    }
+
+    float mScale = 1.0f;
+    float iScale = 0.0f;
+    float biasRate = 0.0f;
+    if (useBias) {
+        mScale = soft.massScale;
+        iScale = soft.impulseScale;
+        biasRate = soft.biasRate;
+    }
+
+    // 3. Angular lock block.
+    if (c.angBlock == 3) {
+        const Vec3 cdot = B.w - A.w;
+        const Vec3 rhs = cdot + c.angC * biasRate;
+        const Vec3 L = (c.angKinv * rhs) * (-mScale) - c.angImpulse * iScale;
+        c.angImpulse += L;
+        applyAngularImpulse(A, B, L);
+    } else if (c.angBlock == 2) {
+        const Vec3 b1 = c.frameA.c1;
+        const Vec3 b2 = c.frameA.c2;
+        const Vec3 dw = B.w - A.w;
+        const float r1 = dw.dot(b1) + biasRate * c.angC.x;
+        const float r2 = dw.dot(b2) + biasRate * c.angC.y;
+        const float l1 = -mScale * (c.hingeK[0] * r1 + c.hingeK[1] * r2) - iScale * c.angImpulse.dot(b1);
+        const float l2 = -mScale * (c.hingeK[1] * r1 + c.hingeK[2] * r2) - iScale * c.angImpulse.dot(b2);
+        const Vec3 L = b1 * l1 + b2 * l2;
+        c.angImpulse += L;
+        applyAngularImpulse(A, B, L);
+    }
+
+    // 4. Point block last (most important constraint).
+    if (c.usePoint) {
+        const Vec3 cdot = (B.v + B.w.cross(c.rB)) - (A.v + A.w.cross(c.rA));
+        const Vec3 rhs = cdot + c.d * biasRate;
+        const Vec3 P = (c.pointKinv * rhs) * (-mScale) - c.pointImpulse * iScale;
+        c.pointImpulse += P;
+        applyLinearImpulse(A, B, c.rA, c.rB, P);
     }
 }
 

@@ -41,6 +41,7 @@
 #include "cyphys/systems/CharacterController.h"
 #include "cyphys/systems/Destruction.h"
 #include "cyphys/systems/Ragdoll.h"
+#include "cyphys/systems/SkeletalPhysics.h"
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/systems/XpbdSoftBody.h"
 

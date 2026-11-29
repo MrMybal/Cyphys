@@ -1,4 +1,6 @@
+#include "cyphys/collision/CompoundShape.h"
 #include "cyphys/collision/Primitives.h"
+#include "cyphys/constraints/Joints.h"
 #include "cyphys/core/JobSystem.h"
 #include "cyphys/world/PhysicsWorld.h"
 
@@ -76,6 +78,84 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
     return hashes;
 }
 
+// Joints (soft, warm-started, motors, limits), off-centre COM bodies, a kinematic platform and CCD bodies spread over
+// several islands, stepped with a variable dt.
+uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
+    cyphys::PhysicsWorldConfig cfg;
+    cfg.jobSystem = jobSystem;
+    cfg.solver.substeps = 4;
+    cfg.solver.velocityIterations = 6;
+    cyphys::PhysicsWorld world(cfg);
+    cyphys::JointManager joints(world);
+
+    cyphys::BodyDesc floorDesc;
+    floorDesc.motionType = cyphys::MotionType::Static;
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{60.0f, 1.0f, 60.0f});
+    floorDesc.transform.position = {0.0, -1.0, 0.0};
+    (void)world.createBody(floorDesc);
+
+    auto link = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.1f, 0.25f, 0.1f});
+    for (int chain = 0; chain < 4; ++chain) {
+        cyphys::BodyDesc anchor;
+        anchor.motionType = (chain % 2 == 0) ? cyphys::MotionType::Static : cyphys::MotionType::Kinematic;
+        anchor.shape = link;
+        anchor.transform.position = {static_cast<double>(chain) * 4.0 - 6.0, 8.0, 0.0};
+        if (chain % 2 == 1) anchor.linearVelocity = {0.3f, 0.0f, 0.0f};
+        cyphys::BodyId prev = world.createBody(anchor);
+        for (int i = 1; i <= 6; ++i) {
+            cyphys::BodyDesc bd;
+            bd.shape = link;
+            bd.transform.position = {static_cast<double>(chain) * 4.0 - 6.0 + 0.05 * i, 8.0 - 0.6 * i, 0.0};
+            bd.angularVelocity = {0.0f, 0.0f, 0.3f * static_cast<float>(chain)};
+            const cyphys::BodyId cur = world.createBody(bd);
+            cyphys::JointDesc jd;
+            jd.type = (i % 3 == 0) ? cyphys::JointType::ConeTwist
+                    : (i % 3 == 1) ? cyphys::JointType::Point : cyphys::JointType::Hinge;
+            jd.bodyA = prev;
+            jd.bodyB = cur;
+            jd.localFrameA.position = {0.0f, -0.3f, 0.0f};
+            jd.localFrameB.position = {0.0f, 0.3f, 0.0f};
+            jd.enableLimits = true;
+            jd.lowerLimit = -0.5f;
+            jd.upperLimit = 0.7f;
+            jd.enableMotor = (i == 2);
+            jd.motorTargetVelocity = 2.0f;
+            jd.maxMotorForceOrTorque = 5.0f;
+            jd.enableAngularDrive = (i == 3);
+            jd.targetRelativeRotation = cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitZ(), 0.4f);
+            jd.maxDriveTorque = 20.0f;
+            (void)joints.createJoint(jd);
+            prev = cur;
+        }
+    }
+
+    // Off-centre compound bodies and fast CCD spheres.
+    std::vector<cyphys::SubShape> children;
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.4f, 0.1f, 0.4f}), cyphys::Transform::identity(), 0});
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::SphereShape>(0.3f), cyphys::Transform{{0.5f, 0.4f, 0.0f}, cyphys::Quat::identity()}, 1});
+    auto compound = std::make_shared<cyphys::CompoundShape>(std::move(children));
+    for (int k = 0; k < 6; ++k) {
+        cyphys::BodyDesc bd;
+        bd.shape = compound;
+        bd.transform.position = {static_cast<double>(k) * 1.5 - 4.0, 1.0 + 0.2 * k, 6.0};
+        bd.material.restitution = 0.4f;
+        (void)world.createBody(bd);
+        cyphys::BodyDesc ball;
+        ball.shape = std::make_shared<cyphys::SphereShape>(0.1f);
+        ball.transform.position = {static_cast<double>(k) * 1.5 - 4.0, 0.5, -6.0};
+        ball.linearVelocity = {25.0f * static_cast<float>(k % 2 == 0 ? 1 : -1), 0.0f, 3.0f};
+        ball.enableCcd = true;
+        ball.material.restitution = 0.6f;
+        (void)world.createBody(ball);
+    }
+
+    const float dts[] = {1.0f / 60.0f, 1.0f / 90.0f, 1.0f / 45.0f};
+    for (int frame = 0; frame < 400; ++frame) {
+        world.step(dts[frame % 3]);
+    }
+    return world.stateHash64();
+}
+
 } // namespace
 
 int main() {
@@ -101,6 +181,14 @@ int main() {
     CHECK(r1a.h100 == r8.h100);
     CHECK(r1a.h500 == r8.h500);
     CHECK(r1a.h1000 == r8.h1000);
+
+    const uint64_t j1a = runJointScene(&serial);
+    const uint64_t j1b = runJointScene(&serial);
+    const uint64_t j4 = runJointScene(&pool4);
+    const uint64_t j8 = runJointScene(&pool8);
+    CHECK(j1a == j1b);
+    CHECK(j1a == j4);
+    CHECK(j1a == j8);
 
     if (gFailures == 0) {
         std::cout << "[PASS] DeterminismRegression (1T == 4T == 8T bit-exact over 1000 frames, hash=0x"

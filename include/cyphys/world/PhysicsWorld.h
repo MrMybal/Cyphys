@@ -61,10 +61,22 @@ public:
     [[nodiscard]] bool isBodySleeping(BodyId id) const noexcept;
     void wakeBody(BodyId id);
 
+    /// Transitions a body between Static, Kinematic, and Dynamic (recomputing mass/inertia and broad-phase layer).
+    void setBodyMotionType(BodyId id, MotionType newType, float massOverride = 0.0f);
+
+    /// Refreshes broad-phase and scene-query bounds after in-place deformable shape mutation (e.g. BVH refit).
+    void notifyShapeBoundsChanged(BodyId id);
+
     void setGravity(const Vec3& g) noexcept { gravity_ = g; }
     [[nodiscard]] const Vec3& gravity() const noexcept { return gravity_; }
 
     void setContactListener(IContactListener* listener) noexcept { contactListener_ = listener; }
+
+    /// Disables contact generation between two bodies (reference-counted; used by joints with
+    /// collideConnected == false and by ragdolls). Each add must be paired with a remove.
+    void addCollisionExclusion(BodyId a, BodyId b);
+    void removeCollisionExclusion(BodyId a, BodyId b);
+    [[nodiscard]] bool isCollisionExcluded(BodyId a, BodyId b) const noexcept;
 
     /// Advances the entire physics world by dt seconds (strictly deterministic, zero steady-state heap allocs).
     void step(float dt);
@@ -91,7 +103,11 @@ public:
     void debugDraw(IDebugRenderer& renderer) const;
 
 private:
-    void syncBodyToBroadPhase(uint32_t idx);
+    /// Caller must hold queries_.lockForWrite().
+    void syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisplacement = Vec3d::zero(),
+                              bool shapesUnchanged = false);
+    [[nodiscard]] Aabb3f bodyLocalBounds(uint32_t idx) const noexcept;
+    [[nodiscard]] bool isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept;
     void dispatchContactEvents();
 
     Vec3 gravity_{0.0f, -9.81f, 0.0f};
@@ -113,13 +129,34 @@ private:
 
     // Preallocated scratch buffers reused every step (steady-state zero allocation)
     std::vector<BroadPhasePair> broadPhasePairs_;
-    std::vector<std::vector<ContactManifold>> threadManifolds_;
+    /// Narrow-phase output per fixed-size pair chunk (chunk layout is independent of the worker
+    /// count, so concatenating chunks in order is deterministic for any thread count).
+    static constexpr size_t kNarrowPhaseGrain = 16;
+    std::vector<std::vector<ContactManifold>> chunkManifolds_;
     std::vector<ContactManifold> manifolds_;
+    std::vector<uint8_t> broadPhaseActive_; // last active flag pushed to broadPhase_ per slot
     std::vector<Island> islands_;
     std::vector<std::pair<uint32_t, uint32_t>> constraintPairs_;
 
-    std::vector<uint64_t> prevContactPairKeys_;
-    std::vector<uint64_t> curContactPairKeys_;
+    struct ContactPairKey {
+        uint64_t lo = 0;
+        uint64_t hi = 0;
+        BodyId a = BodyId::invalid();
+        BodyId b = BodyId::invalid();
+        [[nodiscard]] bool operator<(const ContactPairKey& o) const noexcept {
+            return lo != o.lo ? lo < o.lo : hi < o.hi;
+        }
+        [[nodiscard]] bool operator==(const ContactPairKey& o) const noexcept { return lo == o.lo && hi == o.hi; }
+    };
+    std::vector<ContactPairKey> prevContactPairKeys_;
+    std::vector<ContactPairKey> curContactPairKeys_;
+
+    struct CollisionExclusion {
+        uint64_t lo = 0;
+        uint64_t hi = 0;
+        uint32_t refCount = 0;
+    };
+    std::vector<CollisionExclusion> collisionExclusions_; // sorted by (lo, hi)
 
     std::function<void(std::vector<std::pair<uint32_t, uint32_t>>&)> collectConstraintPairs_;
     SubstepConstraintHooks constraintHooks_{};

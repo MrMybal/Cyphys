@@ -4,6 +4,8 @@
 
 #include <limits>
 
+#include "cyphys/math/FpStrictBegin.h"
+
 namespace cyphys {
 
 struct Aabb3f {
@@ -227,3 +229,5 @@ struct Aabb3d {
 };
 
 } // namespace cyphys
+
+#include "cyphys/math/FpStrictEnd.h"

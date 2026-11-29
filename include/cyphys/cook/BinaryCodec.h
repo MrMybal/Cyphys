@@ -12,13 +12,24 @@ namespace cyphys::cook {
 inline constexpr uint32_t kCyphysMagic = 0x48505943u; // "CYPH" little-endian
 inline constexpr uint32_t kCyphysFormatVersion = 1;
 
+/// Maximum CompoundShape nesting accepted by the codec (root shape = depth 0). Deeper inputs are
+/// rejected by both serializeShape (InvalidArgument) and deserializeShape (CorruptData) so a
+/// hostile file can never drive the recursive decoder into a stack overflow.
+inline constexpr uint32_t kCyphysMaxCompoundDepth = 16;
+
 /// Serializes any Cyphys Shape into a deterministic, portable little-endian .cyphys binary blob.
-[[nodiscard]] Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes);
+/// Never throws: allocation failure is reported as StatusCode::OutOfMemory.
+[[nodiscard]] Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexcept;
 
-/// Deserializes a .cyphys binary blob back into a Shape (verifies magic, version, and Hash64 checksum).
-[[nodiscard]] Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size);
+/// Deserializes a .cyphys binary blob back into a Shape.
+/// Verifies magic, version and the Hash64 checksum, bounds every element count by the remaining
+/// input size (no allocation larger than the input can be requested), then semantically validates
+/// the decoded geometry (indices vs vertex counts, face ranges, BVH topology/depth, HeightField
+/// dimensions, finite floats, Compound depth <= kCyphysMaxCompoundDepth, no trailing bytes).
+/// Malformed input yields StatusCode::CorruptData; it never throws and never crashes.
+[[nodiscard]] Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size) noexcept;
 
-[[nodiscard]] inline Result<std::shared_ptr<Shape>> deserializeShape(const std::vector<uint8_t>& bytes) {
+[[nodiscard]] inline Result<std::shared_ptr<Shape>> deserializeShape(const std::vector<uint8_t>& bytes) noexcept {
     return deserializeShape(bytes.data(), bytes.size());
 }
 

@@ -16,9 +16,9 @@
 2. Run `CcdSystem::resolveFastBodies` (TOI shape casts for fast `ccdEnabled` bodies).
 3. Advance kinematic bodies and refresh dynamic DBVT proxies (`Aabb3d`).
 4. Compute deterministically sorted overlapping pairs (`MultiLayerBroadPhase`).
-5. Parallel narrow-phase (`IJobSystem::parallelFor`) into per-worker buffers, merged and canonically sorted by `(bodyA, bodyB, featureId)`.
+5. Parallel narrow-phase (`IJobSystem::parallelFor`) into fixed-size per-chunk buffers, concatenated in pair order (deterministic for any thread count, no sort). Pairs excluded with `addCollisionExclusion` (e.g. joints with `collideConnected = false`) are skipped.
 6. Build deterministic disjoint islands (`IslandBuilder` union-find with canonical min-index roots and `IslandFrame`).
 7. Parallel TGS Soft island solve (`TgsSoftSolver::solveIslands`) with substepping, warm-starting, contacts, and `JointManager` hooks.
 8. Sync moved dynamic bodies back to broad-phase and `SceneQueries`.
 9. Dispatch `IContactListener` events (`onContactAdded` / `Persisted` / `Removed`).
-10. Publish lock-free double-buffered `ReadSnapshot` for `Cyveyl`.
+10. Publish the lock-free triple-buffered `ReadSnapshot` for `Cyveyl` (once per step; `createBody` does not publish).

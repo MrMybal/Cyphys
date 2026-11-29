@@ -1,10 +1,10 @@
 #pragma once
 
+#include "cyphys/collision/FunctionRef.h"
 #include "cyphys/collision/Shape.h"
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <vector>
 
 namespace cyphys {
@@ -88,7 +88,18 @@ public:
         std::vector<Vec2> uvs,
         std::vector<Bvh8Node> bvh8Nodes,
         std::vector<Bvh4Node> bvh4Nodes,
-        Aabb3f bounds) noexcept;
+        Aabb3f bounds);
+
+    /// Maximum traversal stack depth supported by the fixed-size BVH stacks. The constructor validates both
+    /// trees (child ranges, pre-order layout, depth); a tree that could overflow the stack is never traversed
+    /// with it: queries fall back to the exact brute-force path instead of silently dropping subtrees.
+    static constexpr int kTraversalStackSize = 256;
+
+    /// True when the BVH8 / BVH4 passed validation and is used by queries.
+    [[nodiscard]] bool bvh8Usable() const noexcept { return bvh8Usable_; }
+    [[nodiscard]] bool bvh4Usable() const noexcept { return bvh4Usable_; }
+    /// Depth (in internal nodes, root = 1) of the validated BVH8, 0 if unusable.
+    [[nodiscard]] uint32_t bvh8Depth() const noexcept { return bvh8Depth_; }
 
     [[nodiscard]] const std::vector<Vec3>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] const std::vector<MeshTriangle>& triangles() const noexcept { return triangles_; }
@@ -127,10 +138,12 @@ public:
         LocalRayHit& outHit,
         const LocalAlphaTestFn& alphaTest = {}) const;
 
-    /// Enumerates triangles whose AABBs overlap queryBox (sorted by triangle index for determinism).
+    /// Enumerates triangles whose leaf AABBs overlap queryBox, in deterministic BVH traversal order (a pure
+    /// function of the tree and the box; identical on every SIMD backend). Never allocates.
     void queryAabbLocal(
         const Aabb3f& queryBox,
-        const std::function<void(uint32_t triIndex)>& callback) const;
+        FunctionRef<void(uint32_t triIndex)> callback,
+        CpuBackend simdBackend = CpuBackend::automatic) const;
 
     [[nodiscard]] bool intersectTriangleRay(
         uint32_t triIndex,
@@ -140,13 +153,41 @@ public:
         LocalRayHit& outHit,
         const LocalAlphaTestFn& alphaTest) const;
 
+    /// Real-time zero-allocation in-place BVH4 & BVH8 refit for deformable meshes (Skinning / Morph Targets).
+    /// Expects `vertexCount == vertices().size()`. Returns true on success.
+    /// The anti-ghost active-edge masks are recomputed from the deformed geometry (dihedral test with the
+    /// cooker's default threshold) using the edge adjacency precomputed at construction; boundary and
+    /// non-manifold edges keep their current flag.
+    bool refitVertices(const Vec3* newVertices, size_t vertexCount) noexcept {
+        return refitVertices(newVertices, vertexCount, sizeof(Vec3));
+    }
+    /// Strided source: vertex i is read (unaligned-safe) at reinterpret_cast<const std::byte*>(base) + i * strideBytes
+    /// (strideBytes >= sizeof(Vec3)), e.g. the position member of an interleaved particle array.
+    bool refitVertices(const Vec3* base, size_t vertexCount, size_t strideBytes) noexcept;
+    bool refitVertices(const std::vector<Vec3>& newVertices) noexcept {
+        return refitVertices(newVertices.data(), newVertices.size());
+    }
+
+    /// Recomputes every interior edge's active flag from the current vertices (zero allocation).
+    void recomputeActiveEdges() noexcept;
+
 private:
+    void validateBvhs();
+    void buildEdgeAdjacency();
+    template <typename Fn>
+    void bruteForceAabb(const Aabb3f& queryBox, Fn&& fn) const;
+
     std::vector<Vec3> vertices_;
     std::vector<MeshTriangle> triangles_;
     std::vector<Vec2> uvs_;
     std::vector<Bvh8Node> bvh8Nodes_;
     std::vector<Bvh4Node> bvh4Nodes_;
+    /// Per triangle edge (3 * tri + localEdge): neighbour (3 * tri + localEdge) or 0xFFFFFFFF (boundary).
+    std::vector<uint32_t> edgeNeighbors_;
     Aabb3f bounds_ = Aabb3f::empty();
+    bool bvh8Usable_ = false;
+    bool bvh4Usable_ = false;
+    uint32_t bvh8Depth_ = 0;
 };
 
 } // namespace cyphys

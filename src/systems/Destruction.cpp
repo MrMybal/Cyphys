@@ -9,6 +9,26 @@ namespace cyphys {
 FractureCluster::FractureCluster(PhysicsWorld& world, JointManager& joints)
     : world_(world), joints_(joints) {}
 
+FractureCluster::~FractureCluster() {
+    destroy();
+}
+
+void FractureCluster::destroy() {
+    // Joints first (they reference the chunk bodies). Broken joints are still owned slots: destroy them too.
+    for (const auto& b : bonds_) {
+        if (joints_.isValid(b.jointId)) {
+            joints_.destroyJoint(b.jointId);
+        }
+    }
+    for (BodyId id : chunks_) {
+        if (world_.isBodyValid(id)) {
+            world_.destroyBody(id);
+        }
+    }
+    bonds_.clear();
+    chunks_.clear();
+}
+
 void FractureCluster::buildBoxGrid(
     const WorldPos& origin,
     uint32_t nx,
@@ -18,8 +38,7 @@ void FractureCluster::buildBoxGrid(
     float chunkMass,
     float bondBreakForce,
     float bondBreakTorque) {
-    chunks_.clear();
-    bonds_.clear();
+    destroy();
     if (nx == 0 || ny == 0 || nz == 0) return;
 
     auto shape = std::make_shared<BoxShape>(chunkHalfExtents);

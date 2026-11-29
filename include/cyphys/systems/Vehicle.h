@@ -33,10 +33,16 @@ struct WheelState {
     float angularVelocity = 0.0f;
     WorldPos contactPoint = WorldPos::zero();
     Vec3 contactNormal = Vec3::unitY();
+    /// Steered wheel forward axis projected on the contact plane (brake constraint axis).
+    Vec3 longitudinalAxis = Vec3::unitZ();
+    /// Brake impulse bound for this update: min(brake torque / radius, longitudinal grip * load) * dt.
+    float brakeImpulseLimit = 0.0f;
+    /// Accumulated brake impulse applied during the last update (N*s, signed along longitudinalAxis).
+    float brakeImpulse = 0.0f;
 };
 
 struct VehicleInput {
-    float throttle = 0.0f;   // [0..1]
+    float throttle = 0.0f;   // [-1..1] (negative = reverse, using VehicleDesc::reverseGearRatio)
     float brake = 0.0f;      // [0..1]
     float steerAngle = 0.0f; // radians
     bool handbrake = false;
@@ -50,9 +56,13 @@ struct VehicleDesc {
     float antiRollStiffness = 5000.0f;
     float finalDriveRatio = 3.6f;
     std::vector<float> gearRatios = {3.2f, 2.1f, 1.45f, 1.05f, 0.82f};
+    /// Gear ratio used when throttle < 0 (multiplied by finalDriveRatio like the forward gears).
+    float reverseGearRatio = 3.2f;
 };
 
-/// Raycast-suspension wheeled vehicle controller with multi-gear transmission, tire friction circle, and anti-roll bars.
+/// Raycast-suspension wheeled vehicle controller with multi-gear transmission, reverse, tire friction circle,
+/// anti-roll bars and velocity-constraint brakes (exact stop and static hold on slopes, limited by brake
+/// torque and tire grip).
 class VehicleController {
 public:
     VehicleController(PhysicsWorld& world, const VehicleDesc& desc);

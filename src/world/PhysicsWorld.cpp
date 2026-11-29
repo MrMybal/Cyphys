@@ -8,10 +8,14 @@ namespace cyphys {
 
 namespace {
 
-inline uint64_t makePairKey(BodyId a, BodyId b) noexcept {
-    const uint64_t lo = (a.packed() < b.packed()) ? a.packed() : b.packed();
-    const uint64_t hi = (a.packed() < b.packed()) ? b.packed() : a.packed();
-    return lo ^ (hi * 0x9E3779B97F4A7C15ull);
+inline void orderedPair(BodyId a, BodyId b, uint64_t& lo, uint64_t& hi) noexcept {
+    lo = (a.packed() < b.packed()) ? a.packed() : b.packed();
+    hi = (a.packed() < b.packed()) ? b.packed() : a.packed();
+}
+
+template <typename T>
+inline bool lessLoHi(const T& x, const T& y) noexcept {
+    return x.lo != y.lo ? x.lo < y.lo : x.hi < y.hi;
 }
 
 inline BroadPhaseLayer motionToLayer(MotionType mt) noexcept {
@@ -33,10 +37,9 @@ PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& config)
         jobSystem_ = ownedJobSystem_.get();
     }
 
-    const size_t workers = jobSystem_->workerCount();
-    threadManifolds_.resize(workers);
-    for (auto& tm : threadManifolds_) {
-        tm.reserve(256);
+    chunkManifolds_.resize(64);
+    for (auto& cm : chunkManifolds_) {
+        cm.reserve(2 * kNarrowPhaseGrain);
     }
     broadPhasePairs_.reserve(1024);
     manifolds_.reserve(1024);
@@ -44,14 +47,26 @@ PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& config)
     constraintPairs_.reserve(256);
     prevContactPairKeys_.reserve(1024);
     curContactPairKeys_.reserve(1024);
+
+    ccdSettings_.pairExclusionUser = this;
+    ccdSettings_.isPairExcluded = [](const void* user, BodyId a, BodyId b) {
+        return static_cast<const PhysicsWorld*>(user)->isCollisionExcluded(a, b);
+    };
 }
 
 PhysicsWorld::~PhysicsWorld() = default;
 
 BodyId PhysicsWorld::createBody(const BodyDesc& desc) {
     const BodyId id = bodies_.allocate(desc);
-    syncBodyToBroadPhase(id.index);
-    bodies_.publishSnapshot(stepCount_);
+    if (broadPhaseActive_.size() < bodies_.slotCount()) {
+        broadPhaseActive_.resize(bodies_.slotCount(), 1);
+    }
+    broadPhaseActive_[id.index] = 1;
+    {
+        const auto lock = queries_.lockForWrite();
+        syncBodyToBroadPhase(id.index);
+    }
+    // The read snapshot is published once per step() (publishing per creation made bulk loading O(N^2)).
     return id;
 }
 
@@ -61,9 +76,48 @@ bool PhysicsWorld::destroyBody(BodyId id) {
     }
     const BroadPhaseLayer layer = motionToLayer(bodies_.motionType[id.index]);
     broadPhase_.remove(layer, id);
-    queries_.removeBody(id);
+    {
+        const auto lock = queries_.lockForWrite();
+        queries_.removeBody(id);
+    }
     bodies_.destroy(id);
     return true;
+}
+
+void PhysicsWorld::addCollisionExclusion(BodyId a, BodyId b) {
+    if (!a.valid() || !b.valid() || a == b) return;
+    CollisionExclusion key{};
+    orderedPair(a, b, key.lo, key.hi);
+    auto it = std::lower_bound(collisionExclusions_.begin(), collisionExclusions_.end(), key, lessLoHi<CollisionExclusion>);
+    if (it != collisionExclusions_.end() && it->lo == key.lo && it->hi == key.hi) {
+        ++it->refCount;
+        return;
+    }
+    key.refCount = 1;
+    collisionExclusions_.insert(it, key);
+}
+
+void PhysicsWorld::removeCollisionExclusion(BodyId a, BodyId b) {
+    if (!a.valid() || !b.valid()) return;
+    CollisionExclusion key{};
+    orderedPair(a, b, key.lo, key.hi);
+    auto it = std::lower_bound(collisionExclusions_.begin(), collisionExclusions_.end(), key, lessLoHi<CollisionExclusion>);
+    if (it == collisionExclusions_.end() || it->lo != key.lo || it->hi != key.hi) return;
+    if (--it->refCount == 0) {
+        collisionExclusions_.erase(it);
+    }
+}
+
+bool PhysicsWorld::isCollisionExcluded(BodyId a, BodyId b) const noexcept {
+    if (collisionExclusions_.empty()) return false;
+    CollisionExclusion key{};
+    orderedPair(a, b, key.lo, key.hi);
+    auto it = std::lower_bound(collisionExclusions_.begin(), collisionExclusions_.end(), key, lessLoHi<CollisionExclusion>);
+    return it != collisionExclusions_.end() && it->lo == key.lo && it->hi == key.hi;
+}
+
+bool PhysicsWorld::isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept {
+    return isCollisionExcluded(bodies_.idAt(idxA), bodies_.idAt(idxB));
 }
 
 bool PhysicsWorld::isBodyValid(BodyId id) const noexcept {
@@ -84,6 +138,7 @@ void PhysicsWorld::setBodyTransform(BodyId id, const WorldTransform& tf) {
         bodies_.sleeping[id.index] = 0;
         bodies_.sleepTimer[id.index] = 0.0f;
     }
+    const auto lock = queries_.lockForWrite();
     syncBodyToBroadPhase(id.index);
 }
 
@@ -143,7 +198,9 @@ void PhysicsWorld::applyImpulse(BodyId id, const Vec3& impulse) {
 void PhysicsWorld::applyImpulseAtPoint(BodyId id, const Vec3& impulse, const WorldPos& worldPoint) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     applyImpulse(id, impulse);
-    const Vec3 r = (worldPoint - bodies_.positionAt(id.index)).toFloat();
+    const uint32_t idx = id.index;
+    const WorldPos com = bodies_.positionAt(idx) + Vec3d(bodies_.rotationAt(idx).rotate(bodies_.localCom[idx]));
+    const Vec3 r = (worldPoint - com).toFloat();
     const Vec3 dw = bodies_.worldInvInertia[id.index] * r.cross(impulse);
     bodies_.angVelX[id.index] += dw.x;
     bodies_.angVelY[id.index] += dw.y;
@@ -161,6 +218,46 @@ void PhysicsWorld::wakeBody(BodyId id) {
     bodies_.sleepTimer[id.index] = 0.0f;
 }
 
+void PhysicsWorld::setBodyMotionType(BodyId id, MotionType newType, float massOverride) {
+    if (!bodies_.isValid(id)) return;
+    const uint32_t idx = id.index;
+    const MotionType oldType = bodies_.motionType[idx];
+    if (oldType == newType && massOverride <= 0.0f) return;
+
+    const BroadPhaseLayer oldLayer = motionToLayer(oldType);
+    const BroadPhaseLayer newLayer = motionToLayer(newType);
+    if (oldLayer != newLayer) {
+        broadPhase_.remove(oldLayer, id);
+    }
+
+    bodies_.motionType[idx] = newType;
+    bodies_.computeMassProperties(idx, massOverride);
+    if (newType == MotionType::Dynamic) {
+        bodies_.sleeping[idx] = 0;
+        bodies_.sleepTimer[idx] = 0.0f;
+    } else {
+        // Accumulated forces must not resurface if the body later becomes dynamic again.
+        bodies_.forceX[idx] = bodies_.forceY[idx] = bodies_.forceZ[idx] = 0.0f;
+        bodies_.torqueX[idx] = bodies_.torqueY[idx] = bodies_.torqueZ[idx] = 0.0f;
+        if (newType == MotionType::Static) {
+            bodies_.setLinearVelocityAt(idx, Vec3::zero());
+            bodies_.setAngularVelocityAt(idx, Vec3::zero());
+            bodies_.sleeping[idx] = 1;
+        } else {
+            bodies_.sleeping[idx] = 0;
+        }
+    }
+    bodies_.updateWorldInertia(idx);
+    const auto lock = queries_.lockForWrite();
+    syncBodyToBroadPhase(idx);
+}
+
+void PhysicsWorld::notifyShapeBoundsChanged(BodyId id) {
+    if (!bodies_.isValid(id)) return;
+    const auto lock = queries_.lockForWrite();
+    syncBodyToBroadPhase(id.index);
+}
+
 void PhysicsWorld::setConstraintHooks(
     std::function<void(std::vector<std::pair<uint32_t, uint32_t>>&)> collectPairs,
     SubstepConstraintHooks hooks) {
@@ -169,19 +266,29 @@ void PhysicsWorld::setConstraintHooks(
     hasConstraintHooks_ = true;
 }
 
-void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx) {
+Aabb3f PhysicsWorld::bodyLocalBounds(uint32_t idx) const noexcept {
+    if (bodies_.shapes[idx]) {
+        return bodies_.shapes[idx]->localBounds();
+    }
+    if (bodies_.complexShapes[idx]) {
+        return bodies_.complexShapes[idx]->localBounds();
+    }
+    return Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+}
+
+void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisplacement, bool shapesUnchanged) {
     if (!bodies_.alive[idx]) return;
     const BodyId id = bodies_.idAt(idx);
     const WorldTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
-    Aabb3f localBox = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
-    if (bodies_.shapes[idx]) {
-        localBox = bodies_.shapes[idx]->localBounds();
-    } else if (bodies_.complexShapes[idx]) {
-        localBox = bodies_.complexShapes[idx]->localBounds();
-    }
-    const Aabb3d worldBox = tf.transformAabb(localBox).expanded(static_cast<double>(solverSettings_.speculativeDistance));
+    const Aabb3d worldBox = tf.transformAabb(bodyLocalBounds(idx)).expanded(static_cast<double>(solverSettings_.speculativeDistance));
     const BroadPhaseLayer layer = motionToLayer(bodies_.motionType[idx]);
-    broadPhase_.update(layer, id, worldBox);
+    broadPhase_.update(layer, id, worldBox, predictedDisplacement);
+
+    // Per-step moves: shapes / filter / layer are unchanged, so skip building a QueryBodyEntry
+    // (three shared_ptr copies = six atomic operations per body per step).
+    if (shapesUnchanged && queries_.updateBodyTransform(id, tf)) {
+        return;
+    }
 
     QueryBodyEntry qEntry{};
     qEntry.bodyId = id;
@@ -191,11 +298,13 @@ void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx) {
     qEntry.simpleShape = bodies_.shapes[idx];
     qEntry.complexShape = bodies_.complexShapes[idx];
     qEntry.visibilityShape = bodies_.visibilityShapes[idx];
+    qEntry.isTrigger = bodies_.isTrigger[idx] != 0;
     queries_.upsertBody(qEntry);
 }
 
 void PhysicsWorld::step(float dt) {
-    if (dt <= math::kSmallEpsilon) {
+    // Rejects zero, negative, NaN and infinite timesteps (NaN would poison the whole state).
+    if (!(dt > math::kSmallEpsilon) || !std::isfinite(dt)) {
         return;
     }
 
@@ -209,8 +318,11 @@ void PhysicsWorld::step(float dt) {
     // 0. Continuous Collision Detection (TOI cast for fast CCD-enabled bodies)
     ccd_.resolveFastBodies(bodies_, queries_, dt, ccdSettings_);
 
-    // 1. Advance kinematic bodies directly & update dynamic/kinematic broad-phase proxies
+    // 1. Advance kinematic bodies. Dynamic proxies were refreshed (with predicted displacement) at the end
+    //    of the previous step; only CCD bodies, whose pose may just have moved to their TOI, need a resync.
     const uint32_t n = bodies_.slotCount();
+    {
+    const auto queryLock = queries_.lockForWrite();
     for (uint32_t i = 0; i < n; ++i) {
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
@@ -222,92 +334,107 @@ void PhysicsWorld::step(float dt) {
             if (w.lengthSq() > 0.0f) {
                 bodies_.setRotationAt(i, bodies_.rotationAt(i).integrate(w, dt));
             }
-            syncBodyToBroadPhase(i);
-        } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i]) {
-            const WorldTransform tf{bodies_.positionAt(i), bodies_.rotationAt(i)};
-            Aabb3f localBox = bodies_.shapes[i] ? bodies_.shapes[i]->localBounds()
-                                                : Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
-            const Aabb3d worldBox = tf.transformAabb(localBox).expanded(static_cast<double>(solverSettings_.speculativeDistance));
-            const Vec3d disp = Vec3d(bodies_.linearVelocityAt(i)) * static_cast<double>(dt);
-            broadPhase_.update(BroadPhaseLayer::Dynamic, bodies_.idAt(i), worldBox, disp);
+            syncBodyToBroadPhase(i, Vec3d::zero(), true);
+        } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i] && bodies_.ccdEnabled[i]) {
+            syncBodyToBroadPhase(i, Vec3d(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
+        }
+    }
+    }
+
+    // Sleeping dynamic proxies are flagged inactive so sleeping-vs-sleeping / sleeping-vs-static pairs are
+    // skipped by the pair search. Synced here, right before the search, so wakes from any source
+    // (wakeBody, setters, islands of the previous step) are honoured.
+    if (broadPhaseActive_.size() < n) {
+        broadPhaseActive_.resize(n, 1);
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Dynamic) continue;
+        const uint8_t active = bodies_.sleeping[i] ? 0 : 1;
+        if (broadPhaseActive_[i] != active) {
+            broadPhaseActive_[i] = active;
+            broadPhase_.setActive(bodies_.idAt(i), active != 0);
         }
     }
 
     // 2. Broad-phase overlapping pairs (deterministically sorted)
     broadPhase_.computeOverlappingPairs(broadPhasePairs_);
 
-    // 3. Parallel Narrow-Phase into per-worker buffers
-    const size_t workers = jobSystem_->workerCount();
-    if (threadManifolds_.size() < workers) {
-        threadManifolds_.resize(workers);
+    // 3. Parallel narrow-phase into per-chunk buffers. Chunks are fixed-size slices of the sorted pair list,
+    //    so concatenating them in chunk order yields the same manifold order for any worker count: no sort,
+    //    no shared per-worker buffers and no reliance on IJobSystem worker indices.
+    const size_t pairCount = broadPhasePairs_.size();
+    const size_t chunkCount = (pairCount + kNarrowPhaseGrain - 1) / kNarrowPhaseGrain;
+    if (chunkManifolds_.size() < chunkCount) {
+        chunkManifolds_.resize(chunkCount);
     }
-    for (auto& tm : threadManifolds_) {
-        tm.clear();
+    for (size_t c = 0; c < chunkCount; ++c) {
+        chunkManifolds_[c].clear();
     }
 
-    jobSystem_->parallelFor(broadPhasePairs_.size(), 16, [this](size_t begin, size_t end, size_t workerIdx) {
-        auto& out = threadManifolds_[workerIdx < threadManifolds_.size() ? workerIdx : 0];
-        for (size_t p = begin; p < end; ++p) {
-            const BodyId idA = broadPhasePairs_[p].a;
-            const BodyId idB = broadPhasePairs_[p].b;
-            if (!bodies_.isValid(idA) || !bodies_.isValid(idB)) continue;
-            const uint32_t iA = idA.index;
-            const uint32_t iB = idB.index;
+    // Parallelised over CHUNK indices: whatever ranges an IJobSystem hands out, each chunk (and its output
+    // buffer) is owned by exactly one invocation.
+    jobSystem_->parallelFor(chunkCount, 1, [this, pairCount](size_t chunkFirst, size_t chunkLast, size_t /*workerIdx*/) {
+        for (size_t chunk = chunkFirst; chunk < chunkLast; ++chunk) {
+            const size_t chunkBegin = chunk * kNarrowPhaseGrain;
+            const size_t chunkEnd = (std::min)(pairCount, chunkBegin + kNarrowPhaseGrain);
+            auto& out = chunkManifolds_[chunk];
+            for (size_t p = chunkBegin; p < chunkEnd; ++p) {
+                const BodyId idA = broadPhasePairs_[p].a;
+                const BodyId idB = broadPhasePairs_[p].b;
+                if (!bodies_.isValid(idA) || !bodies_.isValid(idB)) continue;
+                const uint32_t iA = idA.index;
+                const uint32_t iB = idB.index;
 
-            if (bodies_.sleeping[iA] && bodies_.sleeping[iB]) continue;
-            if (bodies_.motionType[iA] != MotionType::Dynamic && bodies_.motionType[iB] != MotionType::Dynamic) {
-                continue;
-            }
+                if (bodies_.sleeping[iA] && bodies_.sleeping[iB]) continue;
+                if (bodies_.motionType[iA] != MotionType::Dynamic && bodies_.motionType[iB] != MotionType::Dynamic) {
+                    continue;
+                }
 
-            const auto response = CollisionFilter::evaluatePair(bodies_.filters[iA], bodies_.filters[iB]);
-            if (response == CollisionResponse::Ignore) continue;
+                const auto response = CollisionFilter::evaluatePair(bodies_.filters[iA], bodies_.filters[iB]);
+                if (response == CollisionResponse::Ignore) continue;
+                if (isPairExcluded(iA, iB)) continue;
 
-            const Shape* sA = bodies_.shapes[iA] ? bodies_.shapes[iA].get() : bodies_.complexShapes[iA].get();
-            const Shape* sB = bodies_.shapes[iB] ? bodies_.shapes[iB].get() : bodies_.complexShapes[iB].get();
-            if (!sA || !sB) continue;
+                const Shape* sA = bodies_.shapes[iA] ? bodies_.shapes[iA].get() : bodies_.complexShapes[iA].get();
+                const Shape* sB = bodies_.shapes[iB] ? bodies_.shapes[iB].get() : bodies_.complexShapes[iB].get();
+                if (!sA || !sB) continue;
 
-            // Compute collision in pair-local LWC frame centered at body A's WorldPos!
-            const IslandFrame pairFrame{bodies_.positionAt(iA)};
-            const Transform tfA{Vec3::zero(), bodies_.rotationAt(iA)};
-            const Transform tfB{pairFrame.toLocal(bodies_.positionAt(iB)), bodies_.rotationAt(iB)};
+                // Compute collision in pair-local LWC frame centered at body A's WorldPos!
+                const IslandFrame pairFrame{bodies_.positionAt(iA)};
+                const Transform tfA{Vec3::zero(), bodies_.rotationAt(iA)};
+                const Transform tfB{pairFrame.toLocal(bodies_.positionAt(iB)), bodies_.rotationAt(iB)};
 
-            const size_t startIdx = out.size();
-            collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out);
+                const size_t startIdx = out.size();
+                collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out);
 
-            const auto& matA = bodies_.materials[iA];
-            const auto& matB = bodies_.materials[iB];
-            const float combinedFriction = math::safeSqrt(matA.friction * matB.friction);
-            const float combinedRestitution = math::max(matA.restitution, matB.restitution);
-            const float combinedThresh = math::min(matA.restitutionThreshold, matB.restitutionThreshold);
-            const bool trigger = (response == CollisionResponse::Overlap)
-                || (bodies_.isTrigger[iA] != 0) || (bodies_.isTrigger[iB] != 0);
+                const auto& matA = bodies_.materials[iA];
+                const auto& matB = bodies_.materials[iB];
+                const float combinedFriction = math::safeSqrt(matA.friction * matB.friction);
+                const float combinedRestitution = math::max(matA.restitution, matB.restitution);
+                const float combinedThresh = math::min(matA.restitutionThreshold, matB.restitutionThreshold);
+                const bool trigger = (response == CollisionResponse::Overlap)
+                    || (bodies_.isTrigger[iA] != 0) || (bodies_.isTrigger[iB] != 0);
 
-            for (size_t mi = startIdx; mi < out.size(); ++mi) {
-                auto& m = out[mi];
-                m.bodyA = idA;
-                m.bodyB = idB;
-                m.indexA = iA;
-                m.indexB = iB;
-                m.friction = combinedFriction;
-                m.restitution = combinedRestitution;
-                m.restitutionThreshold = combinedThresh;
-                m.isTrigger = trigger;
+                for (size_t mi = startIdx; mi < out.size(); ++mi) {
+                    auto& m = out[mi];
+                    m.bodyA = idA;
+                    m.bodyB = idB;
+                    m.indexA = iA;
+                    m.indexB = iB;
+                    m.friction = combinedFriction;
+                    m.restitution = combinedRestitution;
+                    m.restitutionThreshold = combinedThresh;
+                    m.isTrigger = trigger;
+                }
             }
         }
     });
 
-    // Merge & canonically sort manifolds (guarantees 1-thread == N-thread bit-exactness!)
+    // Merge chunks in order (deterministic for 1..N threads).
     manifolds_.clear();
-    for (const auto& tm : threadManifolds_) {
-        manifolds_.insert(manifolds_.end(), tm.begin(), tm.end());
+    for (size_t c = 0; c < chunkCount; ++c) {
+        const auto& cm = chunkManifolds_[c];
+        manifolds_.insert(manifolds_.end(), cm.begin(), cm.end());
     }
-    std::sort(manifolds_.begin(), manifolds_.end(), [](const ContactManifold& a, const ContactManifold& b) {
-        if (a.bodyA != b.bodyA) return a.bodyA < b.bodyA;
-        if (a.bodyB != b.bodyB) return a.bodyB < b.bodyB;
-        const uint32_t fa = a.pointCount > 0 ? a.points[0].featureId : 0u;
-        const uint32_t fb = b.pointCount > 0 ? b.points[0].featureId : 0u;
-        return fa < fb;
-    });
 
     // 4. Collect constraint pairs & build deterministic islands
     constraintPairs_.clear();
@@ -333,12 +460,16 @@ void PhysicsWorld::step(float dt) {
         postStepHook_(dt);
     }
 
-    // 6. Sync moved dynamic bodies back to BroadPhase + SceneQueries
-    for (uint32_t i = 0; i < n; ++i) {
-        if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Dynamic || bodies_.sleeping[i]) {
-            continue;
+    // 6. Sync moved dynamic bodies back to BroadPhase + SceneQueries, with the displacement predicted for the
+    //    next step so the fat AABB already covers it (this replaces a second per-step proxy update).
+    {
+        const auto queryLock = queries_.lockForWrite();
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Dynamic || bodies_.sleeping[i]) {
+                continue;
+            }
+            syncBodyToBroadPhase(i, Vec3d(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
-        syncBodyToBroadPhase(i);
     }
 
     // 7. Dispatch contact events (if listener registered)
@@ -351,42 +482,86 @@ void PhysicsWorld::step(float dt) {
 }
 
 void PhysicsWorld::dispatchContactEvents() {
+    // One event per body pair per step. Manifolds of the same pair are contiguous (chunk order follows the
+    // sorted broad-phase pair list), so compound / mesh sub-manifolds are aggregated here.
     curContactPairKeys_.clear();
-    for (const auto& m : manifolds_) {
-        if (m.pointCount == 0) continue;
-        const uint64_t key = makePairKey(m.bodyA, m.bodyB);
-        curContactPairKeys_.push_back(key);
+    const size_t mCount = manifolds_.size();
+    for (size_t first = 0; first < mCount;) {
+        size_t last = first + 1;
+        while (last < mCount && manifolds_[last].bodyA == manifolds_[first].bodyA
+               && manifolds_[last].bodyB == manifolds_[first].bodyB) {
+            ++last;
+        }
 
-        ContactEvent ev{};
-        ev.bodyA = m.bodyA;
-        ev.bodyB = m.bodyB;
-        ev.normal = m.normal;
-        ev.isTrigger = m.isTrigger;
-        ev.worldPoint = bodies_.positionAt(m.indexA) + Vec3d(bodies_.rotationAt(m.indexA).rotate(m.points[0].localPointA));
+        const ContactManifold& m0 = manifolds_[first];
+        bool touching = false;
         float totalImp = 0.0f;
-        for (uint8_t p = 0; p < m.pointCount; ++p) {
-            totalImp += m.points[p].normalImpulse;
+        float minRelVel = 0.0f;
+        float deepest = 1e30f;
+        const ContactManifold* deepestManifold = nullptr;
+        uint8_t deepestPoint = 0;
+        for (size_t mi = first; mi < last; ++mi) {
+            const ContactManifold& m = manifolds_[mi];
+            for (uint8_t p = 0; p < m.pointCount; ++p) {
+                const ContactPoint& cp = m.points[p];
+                // Speculative points (positive gap) that received no impulse are not real contacts yet.
+                if (cp.separation <= 0.0f || cp.totalNormalImpulse > 0.0f) touching = true;
+                totalImp += cp.totalNormalImpulse;
+                minRelVel = math::min(minRelVel, cp.relativeVelocity);
+                if (cp.separation < deepest) {
+                    deepest = cp.separation;
+                    deepestManifold = &m;
+                    deepestPoint = p;
+                }
+            }
         }
-        ev.normalImpulse = totalImp;
-        const Vec3 relV = bodies_.linearVelocityAt(m.indexB) - bodies_.linearVelocityAt(m.indexA);
-        ev.approachSpeed = math::abs(relV.dot(m.normal));
 
-        const bool existed = std::binary_search(prevContactPairKeys_.begin(), prevContactPairKeys_.end(), key);
-        if (existed) {
-            contactListener_->onContactPersisted(ev);
-        } else {
-            contactListener_->onContactAdded(ev);
+        if (touching && deepestManifold) {
+            ContactPairKey key{};
+            orderedPair(m0.bodyA, m0.bodyB, key.lo, key.hi);
+            key.a = m0.bodyA;
+            key.b = m0.bodyB;
+            curContactPairKeys_.push_back(key);
+
+            ContactEvent ev{};
+            ev.bodyA = m0.bodyA;
+            ev.bodyB = m0.bodyB;
+            ev.normal = deepestManifold->normal;
+            ev.isTrigger = m0.isTrigger;
+            const ContactPoint& dp = deepestManifold->points[deepestPoint];
+            ev.worldPoint = bodies_.positionAt(m0.indexA) + Vec3d(bodies_.rotationAt(m0.indexA).rotate(dp.localPointA));
+            ev.normalImpulse = totalImp;
+            ev.approachSpeed = -minRelVel; // pre-solve normal approach speed (>= 0)
+
+            const bool existed = std::binary_search(prevContactPairKeys_.begin(), prevContactPairKeys_.end(), key);
+            if (existed) {
+                contactListener_->onContactPersisted(ev);
+            } else {
+                contactListener_->onContactAdded(ev);
+            }
         }
+        first = last;
     }
 
     std::sort(curContactPairKeys_.begin(), curContactPairKeys_.end());
     curContactPairKeys_.erase(std::unique(curContactPairKeys_.begin(), curContactPairKeys_.end()), curContactPairKeys_.end());
 
-    // Detect removed pairs
-    for (uint64_t prevKey : prevContactPairKeys_) {
-        if (!std::binary_search(curContactPairKeys_.begin(), curContactPairKeys_.end(), prevKey)) {
-            contactListener_->onContactRemoved(BodyId::invalid(), BodyId::invalid());
+    // Detect removed pairs. Pairs whose bodies are both asleep produce no manifolds but are still in contact:
+    // carry them over silently instead of emitting Removed now and Added again on wake-up.
+    const auto curEnd = static_cast<std::ptrdiff_t>(curContactPairKeys_.size());
+    for (const ContactPairKey& prevKey : prevContactPairKeys_) {
+        if (std::binary_search(curContactPairKeys_.begin(), curContactPairKeys_.begin() + curEnd, prevKey)) {
+            continue;
         }
+        if (bodies_.isValid(prevKey.a) && bodies_.isValid(prevKey.b)
+            && bodies_.sleeping[prevKey.a.index] != 0 && bodies_.sleeping[prevKey.b.index] != 0) {
+            curContactPairKeys_.push_back(prevKey);
+            continue;
+        }
+        contactListener_->onContactRemoved(prevKey.a, prevKey.b);
+    }
+    if (static_cast<std::ptrdiff_t>(curContactPairKeys_.size()) != curEnd) {
+        std::sort(curContactPairKeys_.begin(), curContactPairKeys_.end());
     }
     prevContactPairKeys_.swap(curContactPairKeys_);
 }

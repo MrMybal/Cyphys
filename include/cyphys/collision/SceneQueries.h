@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -15,11 +17,21 @@ namespace cyphys {
 
 using AlphaTestCallback = std::function<bool(BodyId bodyId, uint32_t triIndex, uint16_t materialSlotId, float u, float v)>;
 
+/// Optional per-body rejection predicate for queries (return true to skip the body).
+using QueryIgnoreFn = bool (*)(const void* user, BodyId id);
+
 struct QueryFilter {
     QueryComplexity complexity = QueryComplexity::Simple;
     CollisionFilter filter{CollisionChannel::Visibility, kAllChannelsMask, kNoChannelsMask};
     BroadPhaseLayerMask layerMask = kAllBroadPhaseLayers;
     BodyId ignoreBody = BodyId::invalid();
+    /// Bodies for which ignoreFn(ignoreUser, id) returns true are skipped (evaluated under the query lock,
+    /// must not call back into SceneQueries).
+    QueryIgnoreFn ignoreFn = nullptr;
+    const void* ignoreUser = nullptr;
+    /// Raycasts and shape casts skip trigger bodies (BodyDesc::isTrigger or ShapeFlag_Trigger) unless set.
+    /// Overlap queries always report triggers.
+    bool includeTriggers = false;
     CpuBackend simdBackend = CpuBackend::automatic;
     AlphaTestCallback alphaTest;
 };
@@ -29,7 +41,10 @@ struct RaycastHit {
     WorldPos position = WorldPos::zero();
     Vec3 normal = Vec3::unitY();
     float distance = 0.0f;
+    /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
+    /// CompoundShape child index, 0xFFFFFFFF when the hit shape is not a compound.
+    uint32_t childIndex = 0xFFFFFFFFu;
     uint16_t materialSlotId = 0;
     float uvU = 0.0f;
     float uvV = 0.0f;
@@ -37,15 +52,20 @@ struct RaycastHit {
 
 struct ShapeCastHit {
     BodyId bodyId = BodyId::invalid();
+    /// Contact point on the target surface at the time of impact.
     WorldPos position = WorldPos::zero();
+    /// Target surface normal at the time of impact, pointing toward the cast shape (opposes the motion).
     Vec3 normal = Vec3::unitY();
+    /// Time of impact as a fraction of maxDistance (0 = initially overlapping / touching while approaching).
     float fraction = 1.0f;
     uint32_t subIndex = 0;
+    uint32_t childIndex = 0xFFFFFFFFu;
 };
 
 struct OverlapHit {
     BodyId bodyId = BodyId::invalid();
     uint32_t subIndex = 0;
+    uint32_t childIndex = 0xFFFFFFFFu;
 };
 
 /// Body proxy record used by SceneQueries (supports separate Simple, Complex, and Visibility shapes).
@@ -57,12 +77,39 @@ struct QueryBodyEntry {
     std::shared_ptr<const Shape> simpleShape;
     std::shared_ptr<const Shape> complexShape;
     std::shared_ptr<const Shape> visibilityShape;
+    /// Body-level trigger flag (BodyDesc::isTrigger).
+    bool isTrigger = false;
 };
 
+/// Scene query front-end (raycast / shapeCast / overlap) over a multi-layer broad phase.
+///
+/// Thread safety: every const query takes a shared (reader) lock internally, so any number of threads may
+/// query concurrently. Mutations (upsertBody / updateBodyTransform / removeBody / clear) do NOT lock: the
+/// owner must hold the exclusive lock returned by lockForWrite() around them (PhysicsWorld does so around
+/// its proxy synchronisation), e.g.
+///     { auto lock = queries.lockForWrite(); queries.upsertBody(entry); }
+/// Queries issued from inside step() while no write lock is held (CCD shape casts) are fine. Query callbacks
+/// (alpha test) must not call back into the same SceneQueries.
 class SceneQueries {
 public:
+    SceneQueries() = default;
+    SceneQueries(const SceneQueries&) = delete;
+    SceneQueries& operator=(const SceneQueries&) = delete;
+
+    /// Exclusive lock to hold while mutating this object (see class comment).
+    [[nodiscard]] std::unique_lock<std::shared_mutex> lockForWrite() const {
+        return std::unique_lock<std::shared_mutex>(mutex_);
+    }
+
+    /// Inserts or updates a body. When the shapes are unchanged only transform / filter / layer / bounds are
+    /// updated (no shared_ptr copies). Caller holds lockForWrite().
     void upsertBody(const QueryBodyEntry& entry);
+    /// Fast path: moves an existing body (shapes, filter and layer unchanged). Returns false if unknown.
+    /// Caller holds lockForWrite().
+    bool updateBodyTransform(BodyId id, const WorldTransform& transform);
+    /// Caller holds lockForWrite().
     void removeBody(BodyId id);
+    /// Caller holds lockForWrite().
     void clear();
 
     [[nodiscard]] bool raycast(
@@ -79,6 +126,10 @@ public:
         const QueryFilter& queryFilter,
         std::vector<RaycastHit>& outHits) const;
 
+    /// Sweeps a convex shape (or a compound of convex shapes) along direction * maxDistance using
+    /// conservative advancement on exact GJK distances (no fixed step count: thin walls cannot be tunnelled)
+    /// and reports the earliest impact. Only Block responses are reported (Overlap responses and trigger
+    /// shapes are ignored, since CCD relies on shape casts).
     [[nodiscard]] bool shapeCast(
         const Shape& castShape,
         const WorldTransform& startTransform,
@@ -93,11 +144,17 @@ public:
         const QueryFilter& queryFilter,
         std::vector<OverlapHit>& outHits) const;
 
+    /// Broad-phase AABB candidate query under the shared (reader) lock, safe against a concurrent step().
+    /// The callback runs under the lock and must not call back into SceneQueries.
+    void queryAabb(BroadPhaseLayerMask layerMask, const Aabb3d& box, FunctionRef<void(BodyId)> callback) const;
+
+    /// Not synchronised: only use while no other thread mutates the scene (prefer queryAabb()).
     [[nodiscard]] const MultiLayerBroadPhase& broadPhase() const noexcept { return broadPhase_; }
 
 private:
     [[nodiscard]] const Shape* selectShape(const QueryBodyEntry& entry, QueryComplexity complexity) const noexcept;
 
+    mutable std::shared_mutex mutex_;
     MultiLayerBroadPhase broadPhase_;
     std::unordered_map<uint64_t, QueryBodyEntry> entries_;
 };

@@ -10,6 +10,17 @@ Version des sources : **0.1.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Systèmes de personnage, ragdoll, véhicule, tissus/cordes XPBD et fragmentation.
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
 
+## Changements de comportement et d'API dans l'arbre de travail
+
+- `readSnapshot()` est un triple tampon à consommateur unique, publié une fois par `step()` ; `createBody` ne publie plus.
+- Les événements de contact sont émis une fois par paire de corps ; `onContactRemoved` reçoit la paire ; `normalImpulse` est l'impulsion cumulée sur les sous-pas et `approachSpeed` est mesurée avant la résolution.
+- Les corps respectent le centre de masse de leur forme ; restitution, relâchement du frottement, contacts spéculatifs et articulations souples (`stiffnessHertz`, `dampingRatio`) suivent la sémantique de Box2D v3.
+- `JointDesc::collideConnected = false` désactive désormais les collisions entre les corps reliés (`PhysicsWorld::addCollisionExclusion`), jusqu'à la destruction ou la rupture de l'articulation.
+- Les callbacks de `SubstepConstraintHooks` reçoivent un `IslandSolveContext`. Les raycasts sur compound indiquent l'enfant dans `childIndex` et conservent le triangle ou la face dans `subIndex`. Les callbacks de requête maillage, heightfield et broad-phase prennent un `FunctionRef`.
+- Les véhicules acceptent `throttle` dans [-1, 1] (marche arrière). Les os squelettiques cinématiques sont pilotés uniquement par vitesse. Ragdolls et assets squelettiques ne bloquent plus leur propre canal ; deux personnages différents entrent en collision.
+- Les raycasts et les balayages de forme ignorent les corps trigger (`BodyDesc::isTrigger` ou `ShapeFlag_Trigger`) sauf si `QueryFilter::includeTriggers` est activé ; les requêtes d'overlap les signalent toujours. `QueryFilter::ignoreFn` écarte des corps dans la requête, et `SceneQueries::queryAabb` est la requête broad-phase verrouillée.
+- Un consommateur d'un build déterministe ne peut pas compiler avec `/fp:fast` ou `-ffast-math` (erreur de compilation).
+
 ## Limites connues
 
 - Windows x64 est la cible exercée localement. D'autres parcours de compilation existent ; cette documentation ne certifie pas l'exécution sous Linux, macOS ou Android.

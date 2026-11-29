@@ -1,13 +1,12 @@
 #include "cyphys/cook/ConvexCooker.h"
+#include "cyphys/core/Types.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
-#include <set>
-#include <unordered_map>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -15,51 +14,74 @@ namespace cyphys::cook {
 
 namespace {
 
-struct TriFace {
-    uint32_t v0 = 0;
-    uint32_t v1 = 0;
-    uint32_t v2 = 0;
-    Vec3 normal = Vec3::unitY();
-    float dist = 0.0f;
+constexpr uint32_t kNone = 0xFFFFFFFFu;
+
+using HullResult = Result<std::shared_ptr<ConvexHullShape>>;
+
+/// Triangle of the hull under construction. All geometry is evaluated in double precision in a
+/// local frame centred on the input bounding box (translation-invariant, cancellation-free).
+struct HullFace {
+    std::array<uint32_t, 3> v{};
+    /// adj[e] = face sharing the directed edge (v[e] -> v[(e+1)%3]) in reverse.
+    std::array<uint32_t, 3> adj{kNone, kNone, kNone};
+    Vec3d normal{0.0, 1.0, 0.0};
+    double dist = 0.0; // dot(normal, p) - dist = 0 (local frame)
     bool alive = true;
 };
 
-bool makeFace(const std::vector<Vec3>& pts, uint32_t a, uint32_t b, uint32_t c, TriFace& out) noexcept {
-    const Vec3 e1 = pts[b] - pts[a];
-    const Vec3 e2 = pts[c] - pts[a];
-    const Vec3 cr = e1.cross(e2);
-    const float lenSq = cr.lengthSq();
-    if (lenSq <= 1e-12f) {
+struct HorizonEdge {
+    uint32_t from = 0;
+    uint32_t to = 0;
+    uint32_t nbFace = 0;
+    uint32_t nbEdge = 0;
+};
+
+/// Scale-relative tolerances derived from the point cloud extent.
+struct HullTolerances {
+    double scale = 1.0;       // largest bounding-box side
+    double degenerate = 0.0;  // collinear / coplanar detection distance
+    double outside = 0.0;     // a point must be farther than this above a face to extend the hull
+    double visible = 0.0;     // BFS visibility threshold (round-off level)
+    double minCross = 0.0;    // minimum |cross| (= 2 * area) of a valid hull triangle
+    double merge = 0.0;       // max vertex distance to the seed plane when merging coplanar faces
+};
+
+[[nodiscard]] bool computePlane(
+    const std::vector<Vec3d>& pts, uint32_t a, uint32_t b, uint32_t c, double minCross,
+    Vec3d& outNormal, double& outDist) noexcept {
+    const Vec3d cr = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
+    const double len = std::sqrt(cr.lengthSq());
+    if (!(len > minCross)) {
         return false;
     }
-    out.v0 = a;
-    out.v1 = b;
-    out.v2 = c;
-    out.normal = cr * (1.0f / std::sqrt(lenSq));
-    out.dist = out.normal.dot(pts[a]);
-    out.alive = true;
+    outNormal = cr * (1.0 / len);
+    outDist = outNormal.dot(pts[a]);
     return true;
 }
 
-void computeExactMassProps(
-    const std::vector<Vec3>& verts,
-    const std::vector<TriFace>& faces,
+[[nodiscard]] double faceDistance(const HullFace& f, const Vec3d& p) noexcept {
+    return f.normal.dot(p) - f.dist;
+}
+
+/// Exact mass properties of a closed, outward-oriented triangle mesh (signed tetrahedra about the
+/// local origin). Returns false for a degenerate (zero / negative) volume.
+[[nodiscard]] bool computeExactMassProps(
+    const std::vector<Vec3d>& localVerts,
+    const std::vector<HullFace>& faces,
+    const Vec3d& origin,
+    const HullTolerances& tol,
     float& outVol,
     Vec3& outCom,
     InertiaTensor& outUnitInertia) noexcept {
-    // Signed tetrahedron divergence theorem (exact for closed CCW polyhedra).
     double totalVol6 = 0.0;
     Vec3d weightedCom{0.0, 0.0, 0.0};
-
-    // Covariance accumulator around origin (for exact inertia tensor)
     double cxx = 0.0, cyy = 0.0, czz = 0.0;
     double cxy = 0.0, cyz = 0.0, czx = 0.0;
 
     for (const auto& f : faces) {
-        if (!f.alive) continue;
-        const Vec3d p0(verts[f.v0]);
-        const Vec3d p1(verts[f.v1]);
-        const Vec3d p2(verts[f.v2]);
+        const Vec3d& p0 = localVerts[f.v[0]];
+        const Vec3d& p1 = localVerts[f.v[1]];
+        const Vec3d& p2 = localVerts[f.v[2]];
         const double det = p0.dot(p1.cross(p2)); // 6 * signed volume
         totalVol6 += det;
         weightedCom += (p0 + p1 + p2) * (det * 0.25);
@@ -84,16 +106,14 @@ void computeExactMassProps(
     }
 
     const double vol = totalVol6 / 6.0;
-    if (vol <= 1e-9) {
-        outVol = 1e-4f;
-        outCom = Vec3::zero();
-        outUnitInertia = InertiaTensor::fromDiagonal({1e-4f, 1e-4f, 1e-4f});
-        return;
+    const double minVol = tol.scale * tol.scale * tol.scale * 1e-12;
+    if (!(vol > minVol)) {
+        return false;
     }
 
     const Vec3d com = weightedCom * (1.0 / totalVol6);
 
-    // Shift covariance from origin to center of mass: C_com = C_origin - V * (com * com^T)
+    // Shift covariance from the local origin to the center of mass: C_com = C_origin - V * (com * com^T)
     cxx -= vol * com.x * com.x;
     cyy -= vol * com.y * com.y;
     czz -= vol * com.z * com.z;
@@ -101,46 +121,89 @@ void computeExactMassProps(
     cyz -= vol * com.y * com.z;
     czx -= vol * com.z * com.x;
 
-    // Inertia tensor from covariance: I = trace(C)*E - C
-    const float ixx = math::max(static_cast<float>(cyy + czz), 1e-6f);
-    const float iyy = math::max(static_cast<float>(cxx + czz), 1e-6f);
-    const float izz = math::max(static_cast<float>(cxx + cyy), 1e-6f);
+    // Inertia tensor from covariance: I = trace(C)*E - C. The floor is relative to the hull size
+    // (only guards against round-off; a 5 cm cube keeps its exact 5.2e-8 diagonal).
+    const double floorI = vol * tol.scale * tol.scale * 1e-9;
+    const float ixx = static_cast<float>((std::max)(cyy + czz, floorI));
+    const float iyy = static_cast<float>((std::max)(cxx + czz, floorI));
+    const float izz = static_cast<float>((std::max)(cxx + cyy, floorI));
     const float ixy = static_cast<float>(-cxy);
     const float iyz = static_cast<float>(-cyz);
     const float izx = static_cast<float>(-czx);
 
     outVol = static_cast<float>(vol);
-    outCom = com.toFloat();
+    outCom = (origin + com).toFloat();
     outUnitInertia = InertiaTensor{Mat3{
         {ixx, ixy, izx},
         {ixy, iyy, iyz},
         {izx, iyz, izz},
     }};
+    return true;
 }
 
-} // namespace
+/// Every directed edge must be unique and have its reverse: the hull is a closed 2-manifold.
+[[nodiscard]] bool isClosedTriangleMesh(const std::vector<HullFace>& faces) {
+    std::vector<std::pair<uint32_t, uint32_t>> edges;
+    edges.reserve(faces.size() * 3);
+    for (const auto& f : faces) {
+        for (int e = 0; e < 3; ++e) {
+            edges.emplace_back(f.v[static_cast<size_t>(e)], f.v[static_cast<size_t>((e + 1) % 3)]);
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (edges[i].first == edges[i].second) return false;
+        if (i > 0 && edges[i] == edges[i - 1]) return false;
+        if (!std::binary_search(edges.begin(), edges.end(), std::make_pair(edges[i].second, edges[i].first))) {
+            return false;
+        }
+    }
+    return !faces.empty();
+}
 
-Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
-    const std::vector<Vec3>& points,
-    const ConvexCookParams& params) {
+[[nodiscard]] uint32_t lookupSorted(const std::vector<std::pair<uint32_t, uint32_t>>& sorted, uint32_t key) noexcept {
+    const auto it = std::lower_bound(sorted.begin(), sorted.end(), std::make_pair(key, 0u));
+    return (it != sorted.end() && it->first == key) ? it->second : kNone;
+}
+
+HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookParams& params) {
     if (points.size() < 4) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InvalidArgument, "ConvexHull requires at least 4 points");
+        return HullResult::Error(StatusCode::InvalidArgument, "ConvexHull requires at least 4 points");
     }
 
-    // 1. Deterministic spatial weld (sort lexicographically then filter near-duplicates).
-    std::vector<Vec3> sorted = points;
+    // 1. Deterministic dedup + spatial weld (sort lexicographically, drop exact duplicates, then
+    //    filter near-duplicates). The weld radius never exceeds 0.1% of the cloud extent.
+    std::vector<Vec3> sorted;
+    sorted.reserve(points.size());
+    Aabb3f inputBox = Aabb3f::empty();
+    for (const Vec3& p : points) {
+        if (!p.isFinite()) continue;
+        sorted.push_back(p);
+        inputBox.expand(p);
+    }
+    if (sorted.size() < 4) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Degenerate point cloud (< 4 finite points)");
+    }
     std::sort(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) {
         if (a.x != b.x) return a.x < b.x;
         if (a.y != b.y) return a.y < b.y;
         return a.z < b.z;
     });
+    sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) {
+        return a.x == b.x && a.y == b.y && a.z == b.z;
+    }), sorted.end());
 
-    const float weldSq = params.weldEpsilon * params.weldEpsilon;
+    const Vec3 boxSize = inputBox.size();
+    const double scale = static_cast<double>((std::max)({boxSize.x, boxSize.y, boxSize.z}));
+    if (!(scale > 0.0) || !math::isFinite(scale)) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Collapsed point cloud");
+    }
+
+    const float weldEps = math::min(math::max(params.weldEpsilon, 0.0f), static_cast<float>(scale * 1e-3));
+    const float weldSq = weldEps * weldEps;
     std::vector<Vec3> uniquePts;
     uniquePts.reserve(sorted.size());
     for (const Vec3& p : sorted) {
-        if (!p.isFinite()) continue;
         bool dup = false;
         for (size_t i = uniquePts.size(); i > 0 && uniquePts.size() - i < 32; --i) {
             if ((uniquePts[i - 1] - p).lengthSq() <= weldSq) {
@@ -154,13 +217,38 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
     }
 
     if (uniquePts.size() < 4) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InvalidArgument, "Degenerate point cloud (< 4 unique points)");
+        return HullResult::Error(StatusCode::InvalidArgument, "Degenerate point cloud (< 4 unique points)");
+    }
+
+    // Local double-precision frame (bounding-box center) + scale-relative tolerances.
+    const Vec3d origin = Vec3d(inputBox.center());
+    double maxAbs = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        maxAbs = (std::max)(maxAbs, std::fabs(static_cast<double>(inputBox.min[k])));
+        maxAbs = (std::max)(maxAbs, std::fabs(static_cast<double>(inputBox.max[k])));
+    }
+    // ~1 ulp of the largest input coordinate: planar input quantized to float deviates by this much.
+    const double floatNoise = static_cast<double>(std::numeric_limits<float>::epsilon()) * maxAbs;
+
+    HullTolerances tol{};
+    tol.scale = scale;
+    tol.degenerate = (std::max)(scale * 1e-6, floatNoise);
+    tol.outside = (std::max)(
+        (std::min)(static_cast<double>(math::max(params.planeEpsilon, 0.0f)), scale * 1e-3),
+        (std::max)(scale * 1e-7, floatNoise));
+    tol.visible = scale * 1e-10;
+    tol.minCross = scale * scale * 1e-12;
+    tol.merge = 4.0 * tol.outside;
+
+    const uint32_t n = static_cast<uint32_t>(uniquePts.size());
+    std::vector<Vec3d> P(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        P[i] = Vec3d(uniquePts[i]) - origin;
     }
 
     // 2. Find initial non-degenerate simplex (tetrahedron) deterministically.
     uint32_t minX = 0, maxX = 0, minY = 0, maxY = 0, minZ = 0, maxZ = 0;
-    for (uint32_t i = 1; i < static_cast<uint32_t>(uniquePts.size()); ++i) {
+    for (uint32_t i = 1; i < n; ++i) {
         if (uniquePts[i].x < uniquePts[minX].x) minX = i;
         if (uniquePts[i].x > uniquePts[maxX].x) maxX = i;
         if (uniquePts[i].y < uniquePts[minY].y) minY = i;
@@ -171,10 +259,10 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
 
     const std::array<uint32_t, 6> ext = {minX, maxX, minY, maxY, minZ, maxZ};
     uint32_t i0 = 0, i1 = 1;
-    float bestDistSq = -1.0f;
-    for (int a = 0; a < 6; ++a) {
-        for (int b = a + 1; b < 6; ++b) {
-            const float dSq = (uniquePts[ext[a]] - uniquePts[ext[b]]).lengthSq();
+    double bestDistSq = -1.0;
+    for (size_t a = 0; a < 6; ++a) {
+        for (size_t b = a + 1; b < 6; ++b) {
+            const double dSq = (P[ext[a]] - P[ext[b]]).lengthSq();
             if (dSq > bestDistSq) {
                 bestDistSq = dSq;
                 i0 = ext[a];
@@ -182,50 +270,46 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
             }
         }
     }
-    if (bestDistSq <= 1e-10f) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InvalidArgument, "Collinear/collapsed point cloud");
+    if (!(std::sqrt(bestDistSq) > tol.degenerate)) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Collinear/collapsed point cloud");
     }
 
-    // Farthest point from line (i0, i1)
-    uint32_t i2 = 0;
-    float bestLineDistSq = -1.0f;
-    const Vec3 lineDir = (uniquePts[i1] - uniquePts[i0]).normalized();
-    for (uint32_t i = 0; i < static_cast<uint32_t>(uniquePts.size()); ++i) {
+    uint32_t i2 = kNone;
+    double bestLineDistSq = -1.0;
+    const Vec3d lineDir = (P[i1] - P[i0]).normalized();
+    for (uint32_t i = 0; i < n; ++i) {
         if (i == i0 || i == i1) continue;
-        const Vec3 v = uniquePts[i] - uniquePts[i0];
-        const Vec3 perp = v - lineDir * v.dot(lineDir);
-        const float dSq = perp.lengthSq();
+        const Vec3d v = P[i] - P[i0];
+        const Vec3d perp = v - lineDir * v.dot(lineDir);
+        const double dSq = perp.lengthSq();
         if (dSq > bestLineDistSq) {
             bestLineDistSq = dSq;
             i2 = i;
         }
     }
-    if (bestLineDistSq <= 1e-10f) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InvalidArgument, "Collinear point cloud");
+    if (i2 == kNone || !(std::sqrt(bestLineDistSq) > tol.degenerate)) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Collinear point cloud");
     }
 
-    // Farthest point from plane (i0, i1, i2)
-    const Vec3 triN = (uniquePts[i1] - uniquePts[i0]).cross(uniquePts[i2] - uniquePts[i0]).normalized();
-    uint32_t i3 = 0;
-    float bestPlaneDist = -1.0f;
-    for (uint32_t i = 0; i < static_cast<uint32_t>(uniquePts.size()); ++i) {
+    const Vec3d triN = (P[i1] - P[i0]).cross(P[i2] - P[i0]).normalized();
+    uint32_t i3 = kNone;
+    double bestPlaneDist = -1.0;
+    for (uint32_t i = 0; i < n; ++i) {
         if (i == i0 || i == i1 || i == i2) continue;
-        const float d = math::abs((uniquePts[i] - uniquePts[i0]).dot(triN));
+        const double d = std::fabs((P[i] - P[i0]).dot(triN));
         if (d > bestPlaneDist) {
             bestPlaneDist = d;
             i3 = i;
         }
     }
-    if (bestPlaneDist <= 1e-6f) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InvalidArgument, "Coplanar point cloud");
+    if (i3 == kNone || !(bestPlaneDist > tol.degenerate)) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Coplanar point cloud");
     }
 
-    // Ensure consistent outward orientation for initial tetrahedron
-    const Vec3 tetCenter = (uniquePts[i0] + uniquePts[i1] + uniquePts[i2] + uniquePts[i3]) * 0.25f;
-    std::vector<TriFace> faces;
+    // Strictly interior reference point (tetrahedron centroid) used for orientation checks.
+    const Vec3d interior = (P[i0] + P[i1] + P[i2] + P[i3]) * 0.25;
+
+    std::vector<HullFace> faces;
     faces.reserve(64);
     const std::array<std::array<uint32_t, 3>, 4> initTris = {{
         {i0, i1, i2},
@@ -234,134 +318,369 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
         {i1, i3, i2},
     }};
     for (const auto& t : initTris) {
-        TriFace f{};
-        if (makeFace(uniquePts, t[0], t[1], t[2], f)) {
-            if (f.normal.dot(tetCenter) - f.dist > 0.0f) {
-                makeFace(uniquePts, t[0], t[2], t[1], f);
+        HullFace f{};
+        f.v = t;
+        if (!computePlane(P, f.v[0], f.v[1], f.v[2], tol.minCross, f.normal, f.dist)) {
+            return HullResult::Error(StatusCode::InvalidArgument, "Degenerate initial simplex");
+        }
+        if (faceDistance(f, interior) > 0.0) {
+            std::swap(f.v[1], f.v[2]);
+            f.normal = -f.normal;
+            f.dist = -f.dist;
+        }
+        faces.push_back(f);
+    }
+    for (uint32_t fi = 0; fi < 4; ++fi) {
+        for (uint32_t e = 0; e < 3; ++e) {
+            const uint32_t a = faces[fi].v[e];
+            const uint32_t b = faces[fi].v[(e + 1) % 3];
+            for (uint32_t gi = 0; gi < 4 && faces[fi].adj[e] == kNone; ++gi) {
+                if (gi == fi) continue;
+                for (uint32_t k = 0; k < 3; ++k) {
+                    if (faces[gi].v[k] == b && faces[gi].v[(k + 1) % 3] == a) {
+                        faces[fi].adj[e] = gi;
+                        break;
+                    }
+                }
             }
-            faces.push_back(f);
+            if (faces[fi].adj[e] == kNone) {
+                return HullResult::Error(StatusCode::InternalError, "Inconsistent initial simplex");
+            }
         }
     }
 
-    // 3. Deterministic Incremental Quickhull expansion.
-    std::vector<uint8_t> used(uniquePts.size(), 0);
-    used[i0] = used[i1] = used[i2] = used[i3] = 1;
-    uint32_t hullVertCount = 4;
+    // 3. Incremental Quickhull with per-point conflict assignment (each outside point remembers the
+    //    face it is farthest above). Selection order: globally farthest point, ties -> lowest index.
+    std::vector<uint32_t> faceStamp(faces.size(), 0u);
+    std::vector<uint32_t> pointFace(n, kNone);
+    std::vector<double> pointDist(n, 0.0);
+    std::vector<uint32_t> outside;
+    outside.reserve(n);
+    for (uint32_t p = 0; p < n; ++p) {
+        if (p == i0 || p == i1 || p == i2 || p == i3) continue;
+        double best = tol.outside;
+        for (uint32_t fi = 0; fi < 4; ++fi) {
+            const double d = faceDistance(faces[fi], P[p]);
+            if (d > best) {
+                best = d;
+                pointFace[p] = fi;
+            }
+        }
+        if (pointFace[p] != kNone) {
+            pointDist[p] = best;
+            outside.push_back(p);
+        }
+    }
 
-    const float planeEps = math::max(params.planeEpsilon, 1e-5f);
-    while (hullVertCount < params.maxVertices) {
-        // Select the farthest outside vertex across all alive faces (deterministic tie-break by index).
-        int32_t bestPoint = -1;
-        float bestDist = planeEps;
-        for (uint32_t p = 0; p < static_cast<uint32_t>(uniquePts.size()); ++p) {
-            if (used[p]) continue;
-            float maxFaceDist = -std::numeric_limits<float>::max();
-            for (const auto& f : faces) {
-                if (!f.alive) continue;
-                const float d = f.normal.dot(uniquePts[p]) - f.dist;
-                if (d > maxFaceDist) {
-                    maxFaceDist = d;
+    std::vector<uint32_t> visibleList;
+    std::vector<HorizonEdge> horizon;
+    std::vector<std::pair<uint32_t, uint32_t>> byStart;
+    std::vector<std::pair<uint32_t, uint32_t>> byEnd;
+    std::vector<HullFace> newFaces;
+    uint32_t stamp = 0;
+    uint32_t hullVertCount = 4;
+    const uint32_t maxVertices = (std::max)(4u, params.maxVertices);
+
+    while (hullVertCount < maxVertices && !outside.empty()) {
+        uint32_t apex = kNone;
+        double bestDist = -1.0;
+        for (uint32_t p : outside) {
+            if (pointDist[p] > bestDist || (pointDist[p] == bestDist && p < apex)) {
+                bestDist = pointDist[p];
+                apex = p;
+            }
+        }
+        const uint32_t startFace = pointFace[apex];
+        pointFace[apex] = kNone; // consumed: either becomes a hull vertex or is skipped
+        ++stamp;
+
+        // Visible region: connected BFS from the face the apex was assigned to.
+        visibleList.clear();
+        visibleList.push_back(startFace);
+        faceStamp[startFace] = stamp;
+        for (size_t qi = 0; qi < visibleList.size(); ++qi) {
+            const HullFace& f = faces[visibleList[qi]];
+            for (uint32_t e = 0; e < 3; ++e) {
+                const uint32_t nb = f.adj[e];
+                if (faceStamp[nb] == stamp) continue;
+                if (faceDistance(faces[nb], P[apex]) > tol.visible) {
+                    faceStamp[nb] = stamp;
+                    visibleList.push_back(nb);
                 }
             }
-            if (maxFaceDist > bestDist) {
-                bestDist = maxFaceDist;
-                bestPoint = static_cast<int32_t>(p);
+        }
+
+        // Horizon: edges of visible faces whose neighbour is not visible.
+        horizon.clear();
+        for (uint32_t fi : visibleList) {
+            const HullFace& f = faces[fi];
+            for (uint32_t e = 0; e < 3; ++e) {
+                const uint32_t nb = f.adj[e];
+                if (faceStamp[nb] == stamp) continue;
+                HorizonEdge h{};
+                h.from = f.v[e];
+                h.to = f.v[(e + 1) % 3];
+                h.nbFace = nb;
+                h.nbEdge = kNone;
+                for (uint32_t k = 0; k < 3; ++k) {
+                    if (faces[nb].v[k] == h.to && faces[nb].v[(k + 1) % 3] == h.from) {
+                        h.nbEdge = k;
+                        break;
+                    }
+                }
+                horizon.push_back(h);
             }
         }
 
-        if (bestPoint < 0) {
-            break; // All points are inside or on the hull!
+        // Validate: the horizon must be a single simple loop and every new face non-degenerate and
+        // outward-facing. Otherwise the apex is skipped (it lies within bestDist of the hull) and the
+        // current hull stays closed.
+        bool ok = horizon.size() >= 3;
+        byStart.clear();
+        byEnd.clear();
+        for (uint32_t h = 0; ok && h < static_cast<uint32_t>(horizon.size()); ++h) {
+            if (horizon[h].nbEdge == kNone) ok = false;
+            byStart.emplace_back(horizon[h].from, h);
+            byEnd.emplace_back(horizon[h].to, h);
         }
-
-        const uint32_t apex = static_cast<uint32_t>(bestPoint);
-        used[apex] = 1;
-        ++hullVertCount;
-
-        // Collect all faces visible from apex (strictly positive signed distance).
-        std::vector<uint8_t> visible(faces.size(), 0);
-        for (size_t fi = 0; fi < faces.size(); ++fi) {
-            if (!faces[fi].alive) continue;
-            if (faces[fi].normal.dot(uniquePts[apex]) - faces[fi].dist > 1e-6f) {
-                visible[fi] = 1;
+        if (ok) {
+            std::sort(byStart.begin(), byStart.end());
+            std::sort(byEnd.begin(), byEnd.end());
+            for (size_t i = 1; ok && i < byStart.size(); ++i) {
+                if (byStart[i].first == byStart[i - 1].first || byEnd[i].first == byEnd[i - 1].first) ok = false;
             }
         }
-
-        // Horizon edges: directed edges (u -> v) appearing on a visible face whose reverse (v -> u) is NOT on a visible face.
-        std::map<std::pair<uint32_t, uint32_t>, int> edgeCount;
-        for (size_t fi = 0; fi < faces.size(); ++fi) {
-            if (!visible[fi]) continue;
-            const auto& f = faces[fi];
-            const std::array<std::pair<uint32_t, uint32_t>, 3> edges = {{
-                {f.v0, f.v1},
-                {f.v1, f.v2},
-                {f.v2, f.v0},
-            }};
-            for (const auto& e : edges) {
-                edgeCount[e] += 1;
+        if (ok) {
+            uint32_t cur = 0;
+            size_t steps = 0;
+            do {
+                cur = lookupSorted(byStart, horizon[cur].to);
+                ++steps;
+            } while (cur != kNone && cur != 0 && steps <= horizon.size());
+            ok = (cur == 0 && steps == horizon.size());
+        }
+        newFaces.clear();
+        for (size_t h = 0; ok && h < horizon.size(); ++h) {
+            HullFace nf{};
+            nf.v = {horizon[h].from, horizon[h].to, apex};
+            if (!computePlane(P, nf.v[0], nf.v[1], nf.v[2], tol.minCross, nf.normal, nf.dist)
+                || !(faceDistance(nf, interior) < -tol.visible)) {
+                ok = false;
+                break;
             }
+            newFaces.push_back(nf);
+        }
+        if (!ok) {
+            outside.erase(std::remove(outside.begin(), outside.end(), apex), outside.end());
+            continue;
+        }
+
+        // Commit: stitch new faces to the horizon neighbours and to each other.
+        const uint32_t base = static_cast<uint32_t>(faces.size());
+        const uint32_t hCount = static_cast<uint32_t>(horizon.size());
+        for (uint32_t h = 0; h < hCount; ++h) {
+            HullFace nf = newFaces[h];
+            nf.adj[0] = horizon[h].nbFace;
+            nf.adj[1] = base + lookupSorted(byStart, horizon[h].to);   // edge (to -> apex)
+            nf.adj[2] = base + lookupSorted(byEnd, horizon[h].from);   // edge (apex -> from)
+            faces[horizon[h].nbFace].adj[horizon[h].nbEdge] = base + h;
+            faces.push_back(nf);
+            faceStamp.push_back(0u);
+        }
+        for (uint32_t fi : visibleList) {
             faces[fi].alive = false;
         }
 
-        for (const auto& [edge, count] : edgeCount) {
-            if (count == 1 && edgeCount.find({edge.second, edge.first}) == edgeCount.end()) {
-                TriFace nf{};
-                if (makeFace(uniquePts, edge.first, edge.second, apex, nf)) {
-                    if (nf.normal.dot(tetCenter) - nf.dist > 0.0f) {
-                        makeFace(uniquePts, edge.second, edge.first, apex, nf);
-                    }
-                    faces.push_back(nf);
+        // Reassign the conflict points of the deleted faces to the new faces.
+        for (uint32_t p : outside) {
+            const uint32_t pf = pointFace[p];
+            if (pf == kNone || faceStamp[pf] != stamp) continue;
+            double best = tol.outside;
+            uint32_t bestFace = kNone;
+            for (uint32_t h = 0; h < hCount; ++h) {
+                const double d = faceDistance(faces[base + h], P[p]);
+                if (d > best) {
+                    best = d;
+                    bestFace = base + h;
                 }
             }
+            pointFace[p] = bestFace;
+            pointDist[p] = best;
         }
+        outside.erase(std::remove_if(outside.begin(), outside.end(),
+            [&](uint32_t p) { return pointFace[p] == kNone; }), outside.end());
+        ++hullVertCount;
     }
 
-    // 4. Compact only vertices referenced by alive faces.
-    std::vector<int32_t> remap(uniquePts.size(), -1);
+    // 4. Compact alive faces / referenced vertices (first-use order) and verify closure.
+    std::vector<uint32_t> vertRemap(n, kNone);
+    std::vector<uint32_t> faceRemap(faces.size(), kNone);
     std::vector<Vec3> compactVerts;
-    std::vector<TriFace> aliveFaces;
-    for (const auto& f : faces) {
-        if (!f.alive) continue;
-        TriFace cf = f;
-        const uint32_t idx[3] = {f.v0, f.v1, f.v2};
-        uint32_t mapped[3] = {};
-        for (int k = 0; k < 3; ++k) {
-            if (remap[idx[k]] < 0) {
-                remap[idx[k]] = static_cast<int32_t>(compactVerts.size());
-                compactVerts.push_back(uniquePts[idx[k]]);
-            }
-            mapped[k] = static_cast<uint32_t>(remap[idx[k]]);
+    std::vector<Vec3d> compactLocal;
+    std::vector<HullFace> aliveFaces;
+    for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
+        if (faces[fi].alive) {
+            faceRemap[fi] = static_cast<uint32_t>(aliveFaces.size());
+            aliveFaces.push_back(faces[fi]);
         }
-        cf.v0 = mapped[0];
-        cf.v1 = mapped[1];
-        cf.v2 = mapped[2];
-        aliveFaces.push_back(cf);
+    }
+    for (auto& f : aliveFaces) {
+        for (size_t k = 0; k < 3; ++k) {
+            const uint32_t src = f.v[k];
+            if (vertRemap[src] == kNone) {
+                vertRemap[src] = static_cast<uint32_t>(compactVerts.size());
+                compactVerts.push_back(uniquePts[src]);
+                compactLocal.push_back(P[src]);
+            }
+            f.v[k] = vertRemap[src];
+            f.adj[k] = (f.adj[k] < faceRemap.size()) ? faceRemap[f.adj[k]] : kNone;
+        }
     }
 
     if (aliveFaces.size() < 4 || compactVerts.size() < 4) {
-        return Result<std::shared_ptr<ConvexHullShape>>::Error(
-            StatusCode::InternalError, "Convex hull construction produced degenerate mesh");
+        return HullResult::Error(StatusCode::InternalError, "Convex hull construction produced degenerate mesh");
+    }
+    if (!isClosedTriangleMesh(aliveFaces)) {
+        return HullResult::Error(StatusCode::InternalError, "Convex hull is not closed");
     }
 
     float volume = 0.0f;
     Vec3 com = Vec3::zero();
     InertiaTensor unitInertia;
-    computeExactMassProps(compactVerts, aliveFaces, volume, com, unitInertia);
+    if (!computeExactMassProps(compactLocal, aliveFaces, origin, tol, volume, com, unitInertia)) {
+        return HullResult::Error(StatusCode::InvalidArgument, "Degenerate convex hull volume");
+    }
 
     std::vector<ConvexFace> outFaces;
     std::vector<uint32_t> outIndices;
-    outFaces.reserve(aliveFaces.size());
-    outIndices.reserve(aliveFaces.size() * 3);
-
-    for (const auto& f : aliveFaces) {
+    const auto emitTriangle = [&](const HullFace& f) {
         ConvexFace cf{};
-        cf.normal = f.normal;
-        cf.distance = f.dist;
+        cf.normal = f.normal.toFloat();
+        cf.distance = static_cast<float>(f.dist + f.normal.dot(origin));
         cf.firstIndex = static_cast<uint32_t>(outIndices.size());
         cf.indexCount = 3;
-        outIndices.push_back(f.v0);
-        outIndices.push_back(f.v1);
-        outIndices.push_back(f.v2);
+        outIndices.push_back(f.v[0]);
+        outIndices.push_back(f.v[1]);
+        outIndices.push_back(f.v[2]);
         outFaces.push_back(cf);
+    };
+
+    if (params.mergeCoplanarFaces) {
+        // Group connected coplanar triangles into convex polygons. Merge test is translation
+        // invariant: normal angle vs the seed AND every vertex of the neighbour within tol.merge of
+        // the seed plane. The merged polygon gets a refitted (area-weighted) plane.
+        const uint32_t fCount = static_cast<uint32_t>(aliveFaces.size());
+        std::vector<uint32_t> groupOf(fCount, kNone);
+        std::vector<uint32_t> group;
+        std::vector<std::pair<uint32_t, uint32_t>> boundary;
+        std::vector<uint32_t> poly;
+        std::vector<uint32_t> cleanPoly;
+        const double cosThresh = static_cast<double>(params.coplanarNormalCos);
+
+        for (uint32_t seed = 0; seed < fCount; ++seed) {
+            if (groupOf[seed] != kNone) continue;
+            groupOf[seed] = seed;
+            group.assign(1, seed);
+            const Vec3d seedN = aliveFaces[seed].normal;
+            const double seedD = aliveFaces[seed].dist;
+
+            for (size_t qi = 0; qi < group.size(); ++qi) {
+                const HullFace& cur = aliveFaces[group[qi]];
+                for (size_t e = 0; e < 3; ++e) {
+                    const uint32_t nb = cur.adj[e];
+                    if (nb == kNone || groupOf[nb] != kNone) continue;
+                    const HullFace& nf = aliveFaces[nb];
+                    if (nf.normal.dot(seedN) < cosThresh) continue;
+                    bool onPlane = true;
+                    for (size_t k = 0; k < 3 && onPlane; ++k) {
+                        onPlane = std::fabs(seedN.dot(compactLocal[nf.v[k]]) - seedD) <= tol.merge;
+                    }
+                    if (onPlane) {
+                        groupOf[nb] = seed;
+                        group.push_back(nb);
+                    }
+                }
+            }
+
+            if (group.size() == 1) {
+                emitTriangle(aliveFaces[seed]);
+                continue;
+            }
+
+            // Boundary directed edges (neighbour outside this group), walked into a single loop.
+            boundary.clear();
+            Vec3d areaNormal{0.0, 0.0, 0.0};
+            for (uint32_t fi : group) {
+                const HullFace& f = aliveFaces[fi];
+                areaNormal += (compactLocal[f.v[1]] - compactLocal[f.v[0]]).cross(compactLocal[f.v[2]] - compactLocal[f.v[0]]);
+                for (size_t e = 0; e < 3; ++e) {
+                    if (f.adj[e] == kNone || groupOf[f.adj[e]] != seed) {
+                        boundary.emplace_back(f.v[e], f.v[(e + 1) % 3]);
+                    }
+                }
+            }
+            std::sort(boundary.begin(), boundary.end());
+            bool simple = boundary.size() >= 3;
+            for (size_t i = 1; simple && i < boundary.size(); ++i) {
+                if (boundary[i].first == boundary[i - 1].first) simple = false;
+            }
+            poly.clear();
+            if (simple) {
+                const uint32_t startV = boundary.front().first;
+                uint32_t curV = startV;
+                for (size_t guard = 0; guard <= boundary.size(); ++guard) {
+                    poly.push_back(curV);
+                    const uint32_t next = lookupSorted(boundary, curV);
+                    if (next == kNone) { simple = false; break; }
+                    if (next == startV) break;
+                    curV = next;
+                }
+                simple = simple && poly.size() == boundary.size();
+            }
+
+            const Vec3d fitN = areaNormal.normalized(seedN);
+            if (simple && poly.size() >= 3 && fitN.dot(seedN) > 0.0) {
+                // Remove collinear intermediate vertices along polygon boundary
+                cleanPoly.clear();
+                for (size_t i = 0; i < poly.size(); ++i) {
+                    const Vec3& pPrev = compactVerts[poly[(i + poly.size() - 1) % poly.size()]];
+                    const Vec3& pCur = compactVerts[poly[i]];
+                    const Vec3& pNext = compactVerts[poly[(i + 1) % poly.size()]];
+                    const Vec3 e1 = (pCur - pPrev).normalized();
+                    const Vec3 e2 = (pNext - pCur).normalized();
+                    if (e1.dot(e2) < 0.9999f) {
+                        cleanPoly.push_back(poly[i]);
+                    }
+                }
+                if (cleanPoly.size() < 3) cleanPoly = poly;
+
+                // Refit: area-weighted normal, supporting distance (all group vertices behind the plane).
+                double fitD = -std::numeric_limits<double>::max();
+                for (uint32_t fi : group) {
+                    for (size_t k = 0; k < 3; ++k) {
+                        fitD = (std::max)(fitD, fitN.dot(compactLocal[aliveFaces[fi].v[k]]));
+                    }
+                }
+                ConvexFace cf{};
+                cf.normal = fitN.toFloat();
+                cf.distance = static_cast<float>(fitD + fitN.dot(origin));
+                cf.firstIndex = static_cast<uint32_t>(outIndices.size());
+                cf.indexCount = static_cast<uint32_t>(cleanPoly.size());
+                for (uint32_t vi : cleanPoly) outIndices.push_back(vi);
+                outFaces.push_back(cf);
+            } else {
+                // Fallback to original triangles if boundary loop was non-simple
+                for (uint32_t fi : group) {
+                    emitTriangle(aliveFaces[fi]);
+                }
+            }
+        }
+    } else {
+        outFaces.reserve(aliveFaces.size());
+        outIndices.reserve(aliveFaces.size() * 3);
+        for (const auto& f : aliveFaces) {
+            emitTriangle(f);
+        }
     }
 
     auto hull = std::make_shared<ConvexHullShape>(
@@ -371,21 +690,39 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
         volume,
         com,
         unitInertia);
-    return Result<std::shared_ptr<ConvexHullShape>>::Ok(std::move(hull));
+    return HullResult::Ok(std::move(hull));
 }
 
-Result<std::shared_ptr<CompoundShape>> decomposeConvex(
+using CompoundResult = Result<std::shared_ptr<CompoundShape>>;
+
+CompoundResult decomposeConvexImpl(
     const std::vector<Vec3>& vertices,
     const std::vector<uint32_t>& triangleIndices,
     const ConvexDecompositionParams& params) {
     if (vertices.size() < 4 || triangleIndices.size() < 12 || (triangleIndices.size() % 3) != 0) {
-        return Result<std::shared_ptr<CompoundShape>>::Error(
-            StatusCode::InvalidArgument, "Invalid mesh for convex decomposition");
+        return CompoundResult::Error(StatusCode::InvalidArgument, "Invalid mesh for convex decomposition");
+    }
+    if (triangleIndices.size() / 3 > static_cast<size_t>(std::numeric_limits<uint32_t>::max())) {
+        return CompoundResult::Error(StatusCode::CapacityExceeded, "Too many triangles for convex decomposition");
+    }
+    for (uint32_t idx : triangleIndices) {
+        if (idx >= vertices.size()) {
+            return CompoundResult::Error(StatusCode::InvalidArgument, "Triangle index out of bounds in convex decomposition");
+        }
+        if (!vertices[idx].isFinite()) {
+            return CompoundResult::Error(StatusCode::InvalidArgument, "Non-finite vertex in convex decomposition");
+        }
     }
 
-    // Deterministic binary spatial partitioning of triangle centroids up to maxHulls leaves.
+    // Concavity-driven convex decomposition (V-HACD style): splits only clusters whose
+    // measured concavity against their convex hull exceeds params.maxConcavity!
     struct TriCluster {
         std::vector<uint32_t> tris;
+        float concavity = 0.0f;
+        Vec3 deepestPoint = Vec3::zero();
+        bool evaluated = false;
+        bool hullCooked = false;
+        std::shared_ptr<ConvexHullShape> hull; // cached between evaluation and final emission
     };
 
     const uint32_t triCount = static_cast<uint32_t>(triangleIndices.size() / 3);
@@ -396,6 +733,99 @@ Result<std::shared_ptr<CompoundShape>> decomposeConvex(
             + vertices[triangleIndices[t * 3 + 2]]) * (1.0f / 3.0f);
     }
 
+    ConvexCookParams cookParams{};
+    cookParams.maxVertices = params.maxVerticesPerHull;
+    const float planarHalfThickness = math::max(params.planarClusterHalfThickness, 0.0f);
+
+    std::vector<Vec3> pts;
+    // Cooks (once) the hull of a cluster. Planar clusters (hull fails as coplanar) are extruded by
+    // +-planarHalfThickness * diagonal along their area-weighted normal instead of being dropped.
+    auto cookClusterHull = [&](TriCluster& c) {
+        if (c.hullCooked) return;
+        c.hullCooked = true;
+        c.hull.reset();
+        pts.clear();
+        pts.reserve(c.tris.size() * 3);
+        Aabb3f box = Aabb3f::empty();
+        Vec3d areaNormal{0.0, 0.0, 0.0};
+        for (uint32_t t : c.tris) {
+            const Vec3& p0 = vertices[triangleIndices[t * 3 + 0]];
+            const Vec3& p1 = vertices[triangleIndices[t * 3 + 1]];
+            const Vec3& p2 = vertices[triangleIndices[t * 3 + 2]];
+            pts.push_back(p0);
+            pts.push_back(p1);
+            pts.push_back(p2);
+            box.expand(p0);
+            box.expand(p1);
+            box.expand(p2);
+            areaNormal += (Vec3d(p1) - Vec3d(p0)).cross(Vec3d(p2) - Vec3d(p0));
+        }
+        auto hullRes = cookConvexHullImpl(pts, cookParams);
+        if (hullRes.ok()) {
+            c.hull = std::move(hullRes.value);
+            return;
+        }
+        const float diag = box.size().length();
+        const double areaLen = std::sqrt(areaNormal.lengthSq());
+        if (planarHalfThickness <= 0.0f || !(diag > 0.0f) || !(areaLen > 0.0)) {
+            return; // zero-area (collinear) cluster: nothing to collide with
+        }
+        const Vec3 nrm = (areaNormal * (1.0 / areaLen)).toFloat();
+        const Vec3 offset = nrm * (diag * planarHalfThickness);
+        const size_t baseCount = pts.size();
+        for (size_t i = 0; i < baseCount; ++i) {
+            const Vec3 p = pts[i];
+            pts[i] = p + offset;
+            pts.push_back(p - offset);
+        }
+        auto thickRes = cookConvexHullImpl(pts, cookParams);
+        if (thickRes.ok()) {
+            c.hull = std::move(thickRes.value);
+        }
+    };
+
+    auto evaluateConcavity = [&](TriCluster& c) {
+        if (c.evaluated) return;
+        c.evaluated = true;
+        c.concavity = 0.0f;
+        if (c.tris.size() < 4) return;
+
+        Aabb3f box = Aabb3f::empty();
+        for (uint32_t t : c.tris) {
+            box.expand(vertices[triangleIndices[t * 3 + 0]]);
+            box.expand(vertices[triangleIndices[t * 3 + 1]]);
+            box.expand(vertices[triangleIndices[t * 3 + 2]]);
+        }
+        const float diag = math::max(box.size().length(), 1e-4f);
+        cookClusterHull(c);
+        if (!c.hull) return;
+
+        const auto& hull = *c.hull;
+        // Measure concavity: for every triangle vertex & centroid, compute its minimum inward depth
+        // to the convex hull boundary (0 if on hull surface; > 0 if inside a concave pocket!).
+        float maxDepth = 0.0f;
+        Vec3 bestPt = box.center();
+        auto checkPt = [&](const Vec3& p) {
+            float minDistToFace = std::numeric_limits<float>::max();
+            for (const auto& f : hull.faces()) {
+                const float d = f.distance - f.normal.dot(p);
+                if (d < minDistToFace) minDistToFace = d;
+            }
+            if (minDistToFace > maxDepth) {
+                maxDepth = minDistToFace;
+                bestPt = p;
+            }
+        };
+        for (uint32_t t : c.tris) {
+            checkPt(centroids[t]);
+            checkPt(vertices[triangleIndices[t * 3 + 0]]);
+            checkPt(vertices[triangleIndices[t * 3 + 1]]);
+            checkPt(vertices[triangleIndices[t * 3 + 2]]);
+        }
+        c.concavity = maxDepth / diag;
+        c.deepestPoint = bestPt;
+    };
+
     std::vector<TriCluster> clusters(1);
     clusters[0].tris.resize(triCount);
     for (uint32_t t = 0; t < triCount; ++t) {
@@ -404,13 +834,24 @@ Result<std::shared_ptr<CompoundShape>> decomposeConvex(
 
     const uint32_t targetHulls = (std::max)(1u, params.maxHulls);
     while (clusters.size() < targetHulls) {
-        // Pick largest cluster with >= 8 triangles
         size_t bestIdx = clusters.size();
-        size_t bestSize = 7;
-        for (size_t i = 0; i < clusters.size(); ++i) {
-            if (clusters[i].tris.size() > bestSize) {
-                bestSize = clusters[i].tris.size();
-                bestIdx = i;
+        if (params.splitByConcavity) {
+            float worstConcavity = params.maxConcavity;
+            for (size_t i = 0; i < clusters.size(); ++i) {
+                if (clusters[i].tris.size() < 8) continue;
+                evaluateConcavity(clusters[i]);
+                if (clusters[i].concavity > worstConcavity) {
+                    worstConcavity = clusters[i].concavity;
+                    bestIdx = i;
+                }
+            }
+        } else {
+            size_t bestSize = 7;
+            for (size_t i = 0; i < clusters.size(); ++i) {
+                if (clusters[i].tris.size() > bestSize) {
+                    bestSize = clusters[i].tris.size();
+                    bestIdx = i;
+                }
             }
         }
         if (bestIdx == clusters.size()) {
@@ -427,36 +868,45 @@ Result<std::shared_ptr<CompoundShape>> decomposeConvex(
         if (sz.y > sz.x && sz.y >= sz.z) axis = 1;
         else if (sz.z > sz.x && sz.z > sz.y) axis = 2;
 
-        std::sort(c.tris.begin(), c.tris.end(), [&](uint32_t a, uint32_t b) {
-            if (centroids[a][axis] != centroids[b][axis]) {
-                return centroids[a][axis] < centroids[b][axis];
+        // Partition around the deepest concave pocket point if it yields a valid split, else median
+        size_t mid = c.tris.size() / 2;
+        if (params.splitByConcavity) {
+            const float pivot = c.deepestPoint[axis];
+            auto it = std::stable_partition(c.tris.begin(), c.tris.end(), [&](uint32_t t) {
+                return centroids[t][axis] < pivot;
+            });
+            const size_t part = static_cast<size_t>(it - c.tris.begin());
+            if (part >= 4 && c.tris.size() - part >= 4) {
+                mid = part;
+            } else {
+                std::sort(c.tris.begin(), c.tris.end(), [&](uint32_t a, uint32_t b) {
+                    if (centroids[a][axis] != centroids[b][axis]) return centroids[a][axis] < centroids[b][axis];
+                    return a < b;
+                });
             }
-            return a < b;
-        });
+        } else {
+            std::sort(c.tris.begin(), c.tris.end(), [&](uint32_t a, uint32_t b) {
+                if (centroids[a][axis] != centroids[b][axis]) return centroids[a][axis] < centroids[b][axis];
+                return a < b;
+            });
+        }
 
-        const size_t mid = c.tris.size() / 2;
         TriCluster right;
         right.tris.assign(c.tris.begin() + static_cast<ptrdiff_t>(mid), c.tris.end());
         c.tris.resize(mid);
+        c.evaluated = false;
+        c.hullCooked = false;
+        c.hull.reset();
         clusters.push_back(std::move(right));
     }
 
     std::vector<SubShape> subShapes;
-    ConvexCookParams cookParams{};
-    cookParams.maxVertices = params.maxVerticesPerHull;
-
+    subShapes.reserve(clusters.size());
     for (size_t i = 0; i < clusters.size(); ++i) {
-        std::vector<Vec3> pts;
-        pts.reserve(clusters[i].tris.size() * 3);
-        for (uint32_t t : clusters[i].tris) {
-            pts.push_back(vertices[triangleIndices[t * 3 + 0]]);
-            pts.push_back(vertices[triangleIndices[t * 3 + 1]]);
-            pts.push_back(vertices[triangleIndices[t * 3 + 2]]);
-        }
-        auto hullRes = cookConvexHull(pts, cookParams);
-        if (hullRes.ok()) {
+        cookClusterHull(clusters[i]);
+        if (clusters[i].hull) {
             SubShape sub{};
-            sub.shape = hullRes.value;
+            sub.shape = clusters[i].hull;
             sub.localTransform = Transform::identity();
             sub.userTag = static_cast<uint32_t>(i);
             subShapes.push_back(std::move(sub));
@@ -464,12 +914,33 @@ Result<std::shared_ptr<CompoundShape>> decomposeConvex(
     }
 
     if (subShapes.empty()) {
-        return Result<std::shared_ptr<CompoundShape>>::Error(
-            StatusCode::InternalError, "Convex decomposition produced zero valid hulls");
+        return CompoundResult::Error(StatusCode::InvalidArgument, "Convex decomposition produced zero valid hulls");
     }
 
-    return Result<std::shared_ptr<CompoundShape>>::Ok(
-        std::make_shared<CompoundShape>(std::move(subShapes)));
+    return CompoundResult::Ok(std::make_shared<CompoundShape>(std::move(subShapes)));
+}
+
+} // namespace
+
+Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
+    const std::vector<Vec3>& points,
+    const ConvexCookParams& params) {
+    try {
+        return cookConvexHullImpl(points, params);
+    } catch (const std::bad_alloc&) {
+        return HullResult::Error(StatusCode::OutOfMemory, "Out of memory");
+    }
+}
+
+Result<std::shared_ptr<CompoundShape>> decomposeConvex(
+    const std::vector<Vec3>& vertices,
+    const std::vector<uint32_t>& triangleIndices,
+    const ConvexDecompositionParams& params) {
+    try {
+        return decomposeConvexImpl(vertices, triangleIndices, params);
+    } catch (const std::bad_alloc&) {
+        return CompoundResult::Error(StatusCode::OutOfMemory, "Out of memory");
+    }
 }
 
 } // namespace cyphys::cook

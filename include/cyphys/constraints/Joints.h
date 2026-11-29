@@ -13,15 +13,28 @@ namespace cyphys {
 class PhysicsWorld;
 
 /// Manages all rigid-body joints and integrates directly with PhysicsWorld's TGS Soft solver.
+///
+/// Joints are soft constraints (Box2D v3 soft step driven by JointDesc::stiffnessHertz / dampingRatio, clamped to a
+/// quarter of the substep rate; stiffnessHertz <= 0 selects that maximum stiffness). Accumulated impulses are
+/// warm-started across substeps and steps (rescaled when the substep length changes). Limits are speculative
+/// inequality rows, motors and drives are clamped per substep (|impulse| <= maxForceOrTorque * h).
+/// When JointDesc::collideConnected is false, contacts between the two bodies are disabled for the joint lifetime
+/// (until destroyJoint, also while broken).
 class JointManager {
 public:
     explicit JointManager(PhysicsWorld& world);
+    ~JointManager();
+
+    JointManager(const JointManager&) = delete;
+    JointManager& operator=(const JointManager&) = delete;
 
     [[nodiscard]] ConstraintId createJoint(const JointDesc& desc);
     bool destroyJoint(ConstraintId id);
     [[nodiscard]] bool isValid(ConstraintId id) const noexcept;
     [[nodiscard]] bool isBroken(ConstraintId id) const noexcept;
 
+    /// Largest constraint force / torque over the substeps of the last step (N, N·m); breakForce / breakTorque are
+    /// compared against these values.
     [[nodiscard]] float lastLinearForce(ConstraintId id) const noexcept;
     [[nodiscard]] float lastAngularTorque(ConstraintId id) const noexcept;
 
@@ -32,30 +45,107 @@ public:
     [[nodiscard]] size_t activeJointCount() const noexcept { return activeCount_; }
 
 private:
+    enum class RowKind : uint8_t { Equality = 0, Lower = 1, Motor = 2 };
+
+    /// Generic 1D row: Cdot = n·(vB - vA) + jB·wB - jA·wA (angular rows have n = 0, jA = jB = axis).
+    struct Row {
+        Vec3 n = Vec3::zero();
+        Vec3 jA = Vec3::zero();
+        Vec3 jB = Vec3::zero();
+        float mass = 0.0f;
+        float C = 0.0f;
+        float impulse = 0.0f;
+        float target = 0.0f;
+        float maxImpulse = 0.0f;
+        RowKind kind = RowKind::Equality;
+    };
+
+    // Row slots (stable per joint so accumulated impulses can be warm-started).
+    static constexpr uint32_t kRowLin = 0;       // 0..2  linear axis: equality or lower limit
+    static constexpr uint32_t kRowLinUpper = 3;  // 3..5  linear upper limit
+    static constexpr uint32_t kRowLinMotor = 6;  // 6..8  linear motor
+    static constexpr uint32_t kRowAng = 9;       // 9..11 angular axis: equality or lower limit
+    static constexpr uint32_t kRowAngUpper = 12; // 12..14 angular upper limit
+    static constexpr uint32_t kRowAngMotor = 15; // 15..17 angular motor
+    static constexpr uint32_t kRowSwing = 18;    // cone swing limit
+    static constexpr uint32_t kRowCount = 19;
+
+    /// Compact per-joint solver cache, prepared once per step and refreshed once per substep phase.
+    struct JointCache {
+        SolverBody* a = nullptr;
+        SolverBody* b = nullptr;
+        SolverBody proxyA{};
+        SolverBody proxyB{};
+        Vec3 r0A = Vec3::zero();
+        Vec3 r0B = Vec3::zero();
+        Vec3 deltaCenter = Vec3::zero();
+        Quat qFA0 = Quat::identity();
+        Quat qFB0 = Quat::identity();
+        Softness soft{};
+        Mat3 sumInvI = Mat3::zero();
+
+        // Pose dependent data (constant during the iterations of a substep phase).
+        Vec3 rA = Vec3::zero();
+        Vec3 rB = Vec3::zero();
+        Vec3 d = Vec3::zero();
+        Mat3 frameA = Mat3::identity();
+
+        // Point (ball-socket) block.
+        Mat3 pointKinv = Mat3::zero();
+        Vec3 pointImpulse = Vec3::zero();
+        // Angular lock block: 3 = full (Fixed / Slider), 2 = hinge perpendicular axes.
+        Mat3 angKinv = Mat3::zero();
+        Vec3 angC = Vec3::zero();
+        Vec3 angImpulse = Vec3::zero();
+        float hingeK[3] = {0.0f, 0.0f, 0.0f}; // inverse 2x2: [k11 k12; k12 k22]
+        // ConeTwist angular drive (spring-damper, implicit soft constraint).
+        Mat3 driveFrame = Mat3::identity();
+        Vec3 driveBias = Vec3::zero();
+        Vec3 driveMass = Vec3::zero();
+        Vec3 driveImpulse = Vec3::zero();
+        float driveGamma = 0.0f;
+        float driveBiasCoeff = 0.0f;
+        float driveMaxImpulse = 0.0f;
+
+        Row rows[kRowCount]{};
+        uint32_t rowMask = 0;
+        uint8_t angBlock = 0;
+        bool usePoint = false;
+        bool useDrive = false;
+        bool prepared = false;
+        float prevH = 0.0f;
+        /// Largest constraint force / torque over the substeps of the current step (break evaluation).
+        float maxForce = 0.0f;
+        float maxTorque = 0.0f;
+    };
+
     struct JointSlot {
         JointDesc desc{};
         uint32_t generation = 1;
         bool alive = false;
         bool broken = false;
-
-        // Cached per-substep impulses for warm-starting & break evaluation
-        Vec3 linearImpulse = Vec3::zero();
-        Vec3 angularImpulse = Vec3::zero();
-        float distImpulse = 0.0f;
-        float motorImpulse = 0.0f;
-        float limitImpulse = 0.0f;
+        bool exclusionAdded = false;
         float lastForce = 0.0f;
         float lastTorque = 0.0f;
     };
 
     void collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& outPairs);
-    void prepareIsland(const Island& island, float h, bool warmStart);
-    void solveIslandVelocity(const Island& island, float h, bool useBias);
+    void prepareIsland(const IslandSolveContext& ctx);
+    void warmStartIsland(const IslandSolveContext& ctx);
+    void solveIslandVelocity(const IslandSolveContext& ctx, bool useBias);
+    void refreshIsland(const IslandSolveContext& ctx);
+    void finalizeIsland(const IslandSolveContext& ctx);
 
-    void solveSingleJoint(JointSlot& slot, const IslandFrame& frame, float h, bool useBias);
+    void prepareJoint(const JointSlot& slot, JointCache& cache, const IslandSolveContext& ctx);
+    void refreshJoint(const JointSlot& slot, JointCache& cache) const noexcept;
+    static void warmStartJoint(JointCache& cache) noexcept;
+    static void accumulateJointLoad(JointCache& cache, float invH) noexcept;
+    static void solveJoint(JointCache& cache, float invH, bool useBias) noexcept;
+    void wakeJointBodies(const JointSlot& slot);
 
     PhysicsWorld& world_;
     std::vector<JointSlot> slots_;
+    std::vector<JointCache> caches_;
     std::vector<uint32_t> freeSlots_;
     std::vector<uint32_t> activePairToSlot_;
     size_t activeCount_ = 0;

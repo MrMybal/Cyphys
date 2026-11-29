@@ -5,6 +5,8 @@
 #include <array>
 #include <cstdint>
 
+#include "cyphys/math/FpStrictBegin.h"
+
 namespace cyphys {
 
 struct Vec3 {
@@ -271,16 +273,42 @@ struct Mat3 {
         return c0.dot(c1.cross(c2));
     }
 
+    /// Inverse computed in double precision with a scale-relative singularity test, so that tiny but
+    /// well-conditioned matrices (e.g. the inertia tensor of a 1 cm pebble) are inverted correctly.
+    /// Returns zero for singular or non-finite input.
     [[nodiscard]] Mat3 inverse() const noexcept {
-        const Vec3 r0 = c1.cross(c2);
-        const Vec3 r1 = c2.cross(c0);
-        const Vec3 r2 = c0.cross(c1);
-        const float det = c0.dot(r0);
-        if (math::abs(det) <= math::kSmallEpsilon) {
+        const double a00 = c0.x, a10 = c0.y, a20 = c0.z;
+        const double a01 = c1.x, a11 = c1.y, a21 = c1.z;
+        const double a02 = c2.x, a12 = c2.y, a22 = c2.z;
+        const double elems[9] = {a00, a10, a20, a01, a11, a21, a02, a12, a22};
+        double scale = 0.0;
+        for (double e : elems) {
+            const double ae = e < 0.0 ? -e : e;
+            if (!(ae <= 1.0e300)) return Mat3::zero(); // NaN / inf
+            scale = ae > scale ? ae : scale;
+        }
+        if (scale == 0.0) return Mat3::zero();
+        // Adjugate (row-major inverse = adj / det).
+        const double i00 = a11 * a22 - a12 * a21;
+        const double i01 = a02 * a21 - a01 * a22;
+        const double i02 = a01 * a12 - a02 * a11;
+        const double i10 = a12 * a20 - a10 * a22;
+        const double i11 = a00 * a22 - a02 * a20;
+        const double i12 = a02 * a10 - a00 * a12;
+        const double i20 = a10 * a21 - a11 * a20;
+        const double i21 = a01 * a20 - a00 * a21;
+        const double i22 = a00 * a11 - a01 * a10;
+        const double det = a00 * i00 + a01 * i10 + a02 * i20;
+        const double detAbs = det < 0.0 ? -det : det;
+        if (!(detAbs > 1.0e-10 * scale * scale * scale)) {
             return Mat3::zero();
         }
-        const float invDet = 1.0f / det;
-        return Mat3{r0 * invDet, r1 * invDet, r2 * invDet}.transposed();
+        const double invDet = 1.0 / det;
+        return Mat3{
+            Vec3{static_cast<float>(i00 * invDet), static_cast<float>(i10 * invDet), static_cast<float>(i20 * invDet)},
+            Vec3{static_cast<float>(i01 * invDet), static_cast<float>(i11 * invDet), static_cast<float>(i21 * invDet)},
+            Vec3{static_cast<float>(i02 * invDet), static_cast<float>(i12 * invDet), static_cast<float>(i22 * invDet)},
+        };
     }
 
     [[nodiscard]] bool isFinite() const noexcept {
@@ -371,3 +399,5 @@ struct InertiaTensor {
 };
 
 } // namespace cyphys
+
+#include "cyphys/math/FpStrictEnd.h"

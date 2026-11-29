@@ -20,6 +20,8 @@ public:
     explicit CompoundShape(std::vector<SubShape> children);
 
     [[nodiscard]] const std::vector<SubShape>& children() const noexcept { return children_; }
+    /// Bounds of child i in the compound frame (precomputed; used to cull children before narrow phase).
+    [[nodiscard]] const Aabb3f& childBounds(size_t i) const noexcept { return childBounds_[i]; }
 
     [[nodiscard]] ShapeType type() const noexcept override { return ShapeType::Compound; }
     [[nodiscard]] bool isConvex() const noexcept override { return false; }
@@ -37,6 +39,7 @@ public:
 
 private:
     std::vector<SubShape> children_;
+    std::vector<Aabb3f> childBounds_;
     Aabb3f bounds_ = Aabb3f::empty();
 };
 

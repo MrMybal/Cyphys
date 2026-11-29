@@ -24,7 +24,12 @@ public:
         std::vector<uint32_t> faceIndices,
         float volume,
         Vec3 centerOfMass,
-        InertiaTensor unitInertia) noexcept;
+        InertiaTensor unitInertia);
+
+    /// Hulls with at least this many vertices answer support() by hill-climbing on the vertex adjacency
+    /// graph (built from the face polygons) instead of a linear scan. Same result as the linear scan: the
+    /// lowest-index vertex among those with the maximal dot product.
+    static constexpr size_t kHillClimbMinVertices = 24;
 
     [[nodiscard]] const std::vector<Vec3>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] const std::vector<ConvexFace>& faces() const noexcept { return faces_; }
@@ -52,6 +57,9 @@ private:
     std::vector<Vec3> vertices_;
     std::vector<ConvexFace> faces_;
     std::vector<uint32_t> faceIndices_;
+    /// CSR vertex adjacency (neighbours of vertex v: adjacency_[adjacencyOffsets_[v] .. adjacencyOffsets_[v+1])).
+    std::vector<uint32_t> adjacencyOffsets_;
+    std::vector<uint32_t> adjacency_;
     Aabb3f bounds_ = Aabb3f::empty();
     float volume_ = 1.0f;
     Vec3 centerOfMass_ = Vec3::zero();

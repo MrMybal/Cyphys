@@ -20,6 +20,12 @@ struct ContactPoint {
     float normalImpulse = 0.0f;
     float tangentImpulse1 = 0.0f;
     float tangentImpulse2 = 0.0f;
+    /// Normal relative velocity (vB - vA)·n sampled before the solve (negative = approaching). Written by the solver.
+    float relativeVelocity = 0.0f;
+    /// Largest accumulated normal impulse seen during the step (restitution gate). Written by the solver.
+    float maxNormalImpulse = 0.0f;
+    /// Total normal impulse (N·s) delivered over all substeps of the step. Written by the solver.
+    float totalNormalImpulse = 0.0f;
 };
 
 struct ContactManifold {

@@ -28,13 +28,20 @@ public:
     [[nodiscard]] const Vec3& gridLinearVelocity() const noexcept { return linearVelocity_; }
     [[nodiscard]] const Vec3& gridAngularVelocity() const noexcept { return angularVelocity_; }
     [[nodiscard]] const Vec3& gridLinearAcceleration() const noexcept { return linearAcceleration_; }
+    [[nodiscard]] const Vec3& gridAngularAcceleration() const noexcept { return angularAcceleration_; }
 
     void setGridTransform(const WorldTransform& tf) noexcept { transform_ = tf; }
     void setGridLinearVelocity(const Vec3& v) noexcept { linearVelocity_ = v; }
+    /// Angular velocity of the grid, in world axes (rad/s).
     void setGridAngularVelocity(const Vec3& w) noexcept { angularVelocity_ = w; }
     void setGridLinearAcceleration(const Vec3& a) noexcept { linearAcceleration_ = a; }
+    /// Angular acceleration of the grid, in world axes (rad/s^2); integrated into the angular velocity by step().
+    void setGridAngularAcceleration(const Vec3& a) noexcept { angularAcceleration_ = a; }
 
     /// Advances the grid's global LWC transform and steps its internal local PhysicsWorld.
+    /// Inside the grid every awake dynamic body receives the fictitious forces of the non-inertial frame
+    /// (scaled by inertialTransferFactor): -m [a_grid + w x (w x r) + 2 w x v + alpha x r], r being the center of
+    /// mass relative to the grid pivot (local origin) and v the grid-relative velocity, all in grid axes.
     void step(float dt);
 
     [[nodiscard]] PhysicsWorld& localWorld() noexcept { return localWorld_; }
@@ -57,6 +64,7 @@ private:
     Vec3 linearVelocity_ = Vec3::zero();
     Vec3 angularVelocity_ = Vec3::zero();
     Vec3 linearAcceleration_ = Vec3::zero();
+    Vec3 angularAcceleration_ = Vec3::zero();
     Vec3 localGravity_{0.0f, -9.81f, 0.0f};
     float inertialTransferFactor_ = 1.0f;
     PhysicsWorld localWorld_;

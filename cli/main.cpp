@@ -1,9 +1,11 @@
 #include "cyphys/Cyphys.h"
 
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -24,25 +26,76 @@ void printUsage() {
         << "  cyphys_cli verify-determinism [--frames=300] [--threads=4]\n";
 }
 
-bool loadSimpleObj(const std::string& path, cyphys::cook::MeshInput& out) {
+/// Parses a whole decimal integer in [minValue, maxValue]; prints a clear error and returns false otherwise.
+bool parseIntArg(const std::string& text, const char* what, int minValue, int maxValue, int& out) {
+    int value = 0;
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    const auto res = std::from_chars(first, last, value);
+    if (res.ec == std::errc::result_out_of_range && res.ptr == last) {
+        std::cerr << "Out-of-range value for " << what << ": " << text
+                  << " (expected " << minValue << ".." << maxValue << ")\n";
+        return false;
+    }
+    if (text.empty() || res.ec != std::errc{} || res.ptr != last) {
+        std::cerr << "Invalid value for " << what << ": '" << text << "' (expected an integer)\n";
+        return false;
+    }
+    if (value < minValue || value > maxValue) {
+        std::cerr << "Out-of-range value for " << what << ": " << value
+                  << " (expected " << minValue << ".." << maxValue << ")\n";
+        return false;
+    }
+    out = value;
+    return true;
+}
+
+constexpr int kMaxThreads = 256;
+constexpr int kMaxBodies = 100000;
+constexpr int kMaxFrames = 10000000;
+
+/// Minimal OBJ loader (v / f records, polygon fans, 1-based or negative relative indices).
+/// Returns false with a message in `error` on malformed input.
+bool loadSimpleObj(const std::string& path, cyphys::cook::MeshInput& out, std::string& error) {
     std::ifstream in(path);
-    if (!in) return false;
+    if (!in) {
+        error = "cannot open file";
+        return false;
+    }
     std::string line;
+    size_t lineNo = 0;
+    std::vector<uint32_t> face;
     while (std::getline(in, line)) {
+        ++lineNo;
         std::istringstream ss(line);
         std::string tok;
         ss >> tok;
         if (tok == "v") {
             float x = 0, y = 0, z = 0;
-            ss >> x >> y >> z;
+            if (!(ss >> x >> y >> z) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+                error = "malformed vertex at line " + std::to_string(lineNo);
+                return false;
+            }
             out.vertices.push_back({x, y, z});
         } else if (tok == "f") {
-            std::vector<uint32_t> face;
+            face.clear();
             std::string item;
             while (ss >> item) {
                 const size_t slash = item.find('/');
-                const int idx = std::stoi(item.substr(0, slash));
-                if (idx > 0) face.push_back(static_cast<uint32_t>(idx - 1));
+                const std::string idxText = item.substr(0, slash);
+                long long idx = 0;
+                const auto res = std::from_chars(idxText.data(), idxText.data() + idxText.size(), idx);
+                if (idxText.empty() || res.ec != std::errc{} || res.ptr != idxText.data() + idxText.size()) {
+                    error = "malformed face index '" + item + "' at line " + std::to_string(lineNo);
+                    return false;
+                }
+                const long long vCount = static_cast<long long>(out.vertices.size());
+                const long long resolved = (idx > 0) ? (idx - 1) : (vCount + idx); // negative = relative
+                if (idx == 0 || resolved < 0 || resolved >= vCount) {
+                    error = "face index " + std::to_string(idx) + " out of range at line " + std::to_string(lineNo);
+                    return false;
+                }
+                face.push_back(static_cast<uint32_t>(resolved));
             }
             for (size_t i = 1; i + 1 < face.size(); ++i) {
                 out.indices.push_back(face[0]);
@@ -51,7 +104,11 @@ bool loadSimpleObj(const std::string& path, cyphys::cook::MeshInput& out) {
             }
         }
     }
-    return !out.vertices.empty() && !out.indices.empty();
+    if (out.vertices.empty() || out.indices.empty()) {
+        error = "no vertices or faces";
+        return false;
+    }
+    return true;
 }
 
 cyphys::cook::MeshInput makeDemoGrid(int n) {
@@ -60,7 +117,8 @@ cyphys::cook::MeshInput makeDemoGrid(int n) {
         for (int x = 0; x <= n; ++x) {
             input.vertices.push_back({
                 static_cast<float>(x) - static_cast<float>(n) * 0.5f,
-                0.2f * std::sin(static_cast<float>(x) * 0.5f) * std::cos(static_cast<float>(z) * 0.5f),
+                0.2f * cyphys::math::detSin(static_cast<float>(x) * 0.5f)
+                    * cyphys::math::detCos(static_cast<float>(z) * 0.5f),
                 static_cast<float>(z) - static_cast<float>(n) * 0.5f,
             });
         }
@@ -88,7 +146,16 @@ int cmdCook(int argc, char** argv) {
     std::string mode = "mesh";
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg.rfind("--mode=", 0) == 0) mode = arg.substr(7);
+        if (arg.rfind("--mode=", 0) == 0) {
+            mode = arg.substr(7);
+        } else {
+            std::cerr << "Unknown cook option: " << arg << "\n";
+            return 2;
+        }
+    }
+    if (mode != "mesh" && mode != "convex") {
+        std::cerr << "Invalid --mode: '" << mode << "' (expected mesh or convex)\n";
+        return 2;
     }
 
     std::shared_ptr<cyphys::Shape> shape;
@@ -98,9 +165,12 @@ int cmdCook(int argc, char** argv) {
         cyphys::cook::MeshInput input;
         if (src == "demo-grid") {
             input = makeDemoGrid(16);
-        } else if (!loadSimpleObj(src, input)) {
-            std::cerr << "Failed to load input OBJ: " << src << "\n";
-            return 1;
+        } else {
+            std::string objError;
+            if (!loadSimpleObj(src, input, objError)) {
+                std::cerr << "Failed to load input OBJ: " << src << " (" << objError << ")\n";
+                return 1;
+            }
         }
         if (mode == "convex") {
             auto res = cyphys::cook::cookConvexHull(input.vertices);
@@ -132,6 +202,11 @@ int cmdCook(int argc, char** argv) {
         return 1;
     }
     out.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+    out.close();
+    if (!out) {
+        std::cerr << "Failed to write output file: " << dst << "\n";
+        return 1;
+    }
     std::cout << "Cooked " << dst << " (" << blob.size() << " bytes)\n";
     return 0;
 }
@@ -160,10 +235,23 @@ int cmdInspect(int argc, char** argv) {
         std::cerr << "Cannot open file: " << argv[2] << "\n";
         return 1;
     }
-    const auto sz = in.tellg();
+    const std::streamoff sz = in.tellg();
+    constexpr std::streamoff kMaxInspectBytes = std::streamoff{1} << 32; // 4 GiB sanity limit
+    if (sz < 0) {
+        std::cerr << "Cannot determine size of file: " << argv[2] << "\n";
+        return 1;
+    }
+    if (sz > kMaxInspectBytes) {
+        std::cerr << "File too large to inspect: " << argv[2] << "\n";
+        return 1;
+    }
     in.seekg(0);
     std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-    in.read(reinterpret_cast<char*>(bytes.data()), sz);
+    if (sz > 0 && (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz))
+                   || in.gcount() != static_cast<std::streamsize>(sz))) {
+        std::cerr << "Failed to read file: " << argv[2] << "\n";
+        return 1;
+    }
 
     auto res = cyphys::cook::deserializeShape(bytes);
     if (!res.ok()) {
@@ -237,9 +325,12 @@ int cmdBench(int argc, char** argv) {
     int threads = 4;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg.rfind("--bodies=", 0) == 0) bodies = std::stoi(arg.substr(9));
-        else if (arg.rfind("--frames=", 0) == 0) frames = std::stoi(arg.substr(9));
-        else if (arg.rfind("--threads=", 0) == 0) threads = std::stoi(arg.substr(10));
+        bool ok = false;
+        if (arg.rfind("--bodies=", 0) == 0) ok = parseIntArg(arg.substr(9), "--bodies", 0, kMaxBodies, bodies);
+        else if (arg.rfind("--frames=", 0) == 0) ok = parseIntArg(arg.substr(9), "--frames", 1, kMaxFrames, frames);
+        else if (arg.rfind("--threads=", 0) == 0) ok = parseIntArg(arg.substr(10), "--threads", 1, kMaxThreads, threads);
+        else std::cerr << "Unknown bench option: " << arg << "\n";
+        if (!ok) return 2;
     }
 
     cyphys::WorkStealingJobSystem pool(static_cast<size_t>(threads));
@@ -258,8 +349,11 @@ int cmdVerifyDeterminism(int argc, char** argv) {
     int threads = 4;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg.rfind("--frames=", 0) == 0) frames = std::stoi(arg.substr(9));
-        else if (arg.rfind("--threads=", 0) == 0) threads = std::stoi(arg.substr(10));
+        bool ok = false;
+        if (arg.rfind("--frames=", 0) == 0) ok = parseIntArg(arg.substr(9), "--frames", 1, kMaxFrames, frames);
+        else if (arg.rfind("--threads=", 0) == 0) ok = parseIntArg(arg.substr(10), "--threads", 1, kMaxThreads, threads);
+        else std::cerr << "Unknown verify-determinism option: " << arg << "\n";
+        if (!ok) return 2;
     }
 
     cyphys::SerialJobSystem serial;

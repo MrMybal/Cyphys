@@ -42,7 +42,7 @@ endif()
 
 ### A. `Cyveyl` (Renderer — Lock-Free Transform Snapshot & Debug Draw)
 
-At the end of every `PhysicsWorld::step(dt)`, Cyphys publishes a double-buffered snapshot atomically (`memory_order_release`). `Cyveyl` reads transforms lock-free without stalling physics:
+At the end of every `PhysicsWorld::step(dt)`, Cyphys publishes a lock-free **triple-buffered** snapshot. The physics thread never writes into the buffer the reader holds, so `Cyveyl` reads transforms without tearing and without stalling physics. Contract: a single consumer thread calls `readSnapshot()`; the returned view stays valid until that consumer calls `readSnapshot()` again. Bodies created since the last step appear in the next published snapshot.
 
 ```cpp
 #include <cyphys/world/PhysicsWorld.h>
@@ -65,6 +65,9 @@ For editor/debug visualization, implement `cyphys::IDebugRenderer` and pass it t
 ### C. `CyDSP` (Physical Impact Audio & Occlusion)
 
 - Implement `cyphys::IContactListener` (`onContactAdded`, `onContactPersisted`, `onContactRemoved`) and register via `world.setContactListener(&listener)` to trigger impact synthesis from `ContactEvent::normalImpulse` and `approachSpeed`.
+  - Events are emitted once per body pair per step (compound / mesh sub-contacts are aggregated); speculative contacts that receive no impulse do not raise `onContactAdded`.
+  - `normalImpulse` is the total normal impulse (N·s) delivered over all substeps; `approachSpeed` is the normal approach speed measured before the solve (≥ 0).
+  - `onContactRemoved(bodyA, bodyB)` names the pair. Pairs that fall asleep in contact stay "in contact" (no Removed / Added churn on sleep and wake).
 - Use `world.queries().raycast(..., QueryComplexity::Visibility, ...)` for acoustic occlusion and material-slot lookup (`RaycastHit::materialSlotId`).
 
 ### D. `Cyprisme` Bridge (`<cyphys/bridge/CyprismeBridge.h>`)
@@ -83,6 +86,12 @@ auto asset = cyprisme::readCyprismeFromFile("prop.cyprisme", opts);
 // Loads pre-baked UserChunks (CPHS/CPHC/CPHV) if present, else cooks on demand:
 auto phys = cyphys::bridge::cookAssetPhysics(asset.value());
 // phys.value.simpleShape, phys.value.complexShape, phys.value.visibilityShape
+
+// Auto-generate SkeletalPhysicsAsset (FittedCapsule or PerBoneConvexHull) from CyprismeAsset::skeletal:
+auto skelAsset = cyphys::bridge::cookSkeletalPhysicsFromCyprisme(asset.value());
+// Instantiate as Kinematic animated hitboxes, switch full/partial branches to Dynamic or PhysicalAnimation!
+// Refit deformable skinned meshes in-place (zero steady-state allocs):
+cyphys::bridge::refitDeformableMeshFromCyprismePage(asset.value(), page, boneSkinMatrices, *triMesh, scratchA, scratchB);
 ```
 
 ### E. Future Unreal Engine Plugin (`CyphysUE`)

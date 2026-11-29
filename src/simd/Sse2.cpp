@@ -103,3 +103,30 @@ uint32_t intersectRayAabb8Sse2(
 }
 
 } // namespace cyphys::simd::detail
+
+namespace cyphys::simd::detail {
+
+namespace {
+
+inline __m128 overlap4Sse2(const float qMin[3], const float qMax[3], const float* minX, const float* minY,
+                           const float* minZ, const float* maxX, const float* maxY, const float* maxZ) noexcept {
+    __m128 m = _mm_and_ps(_mm_cmple_ps(_mm_loadu_ps(minX), _mm_set1_ps(qMax[0])),
+                          _mm_cmpge_ps(_mm_loadu_ps(maxX), _mm_set1_ps(qMin[0])));
+    m = _mm_and_ps(m, _mm_cmple_ps(_mm_loadu_ps(minY), _mm_set1_ps(qMax[1])));
+    m = _mm_and_ps(m, _mm_cmpge_ps(_mm_loadu_ps(maxY), _mm_set1_ps(qMin[1])));
+    m = _mm_and_ps(m, _mm_cmple_ps(_mm_loadu_ps(minZ), _mm_set1_ps(qMax[2])));
+    m = _mm_and_ps(m, _mm_cmpge_ps(_mm_loadu_ps(maxZ), _mm_set1_ps(qMin[2])));
+    return m;
+}
+
+} // namespace
+
+uint32_t overlapAabb8Sse2(const float qMin[3], const float qMax[3], const float minX[8], const float minY[8],
+                          const float minZ[8], const float maxX[8], const float maxY[8], const float maxZ[8]) noexcept {
+    const uint32_t lo = static_cast<uint32_t>(_mm_movemask_ps(overlap4Sse2(qMin, qMax, minX, minY, minZ, maxX, maxY, maxZ)));
+    const uint32_t hi = static_cast<uint32_t>(_mm_movemask_ps(
+        overlap4Sse2(qMin, qMax, minX + 4, minY + 4, minZ + 4, maxX + 4, maxY + 4, maxZ + 4)));
+    return lo | (hi << 4);
+}
+
+} // namespace cyphys::simd::detail

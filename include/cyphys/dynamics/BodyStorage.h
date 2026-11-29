@@ -118,6 +118,9 @@ class BodyStorage {
 public:
     explicit BodyStorage(size_t initialCapacity = 256);
 
+    /// Computes inverse mass, local inverse inertia and local center of mass for slot idx from its shape.
+    void computeMassProperties(uint32_t idx, float massOverride) noexcept;
+
     [[nodiscard]] BodyId allocate(const BodyDesc& desc);
     bool destroy(BodyId id);
 
@@ -173,10 +176,13 @@ public:
 
     void updateWorldInertia(uint32_t idx) noexcept;
 
-    /// Publishes current transforms to the inactive snapshot buffer and atomically swaps for lock-free readers.
+    /// Publishes current transforms into the writer-owned buffer of a lock-free triple buffer.
+    /// The buffer currently held by the consumer is never touched by the writer.
     void publishSnapshot(uint64_t stepIndex);
 
-    /// Lock-free read snapshot for Cyveyl rendering thread.
+    /// Lock-free read snapshot for a single consumer thread (e.g. the Cyveyl render thread).
+    /// The returned view stays valid until the same consumer calls readSnapshot() again.
+    /// Only one thread at a time may consume snapshots.
     [[nodiscard]] ReadSnapshotView readSnapshot() const noexcept;
 
     // Hot SoA arrays (64-byte aligned)
@@ -213,6 +219,9 @@ public:
 
     AlignedBuffer<Mat3> localInvInertia;
     AlignedBuffer<Mat3> worldInvInertia;
+    /// Center of mass in the body's local frame. positionAt() is the body origin, linear velocity is
+    /// the velocity of the center of mass, and rotations happen about the center of mass.
+    std::vector<Vec3> localCom;
 
     std::vector<MotionType> motionType;
     std::vector<uint8_t> sleeping;
@@ -233,10 +242,14 @@ private:
     std::vector<uint32_t> freeSlots_;
     size_t activeCount_ = 0;
 
-    // Lock-free double-buffered snapshots
-    std::vector<BodyTransformSnapshot> snapshots_[2];
-    uint64_t snapshotStep_[2] = {0, 0};
-    std::atomic<uint32_t> readBufferIndex_{0};
+    // Lock-free triple-buffered snapshots (single producer / single consumer).
+    static constexpr uint32_t kSnapshotFreshBit = 4u;
+    static constexpr uint32_t kSnapshotIndexMask = 3u;
+    std::vector<BodyTransformSnapshot> snapshots_[3];
+    uint64_t snapshotStep_[3] = {0, 0, 0};
+    uint32_t writerSnapshot_ = 0;                       // producer-owned
+    mutable uint32_t readerSnapshot_ = 2;               // consumer-owned
+    mutable std::atomic<uint32_t> middleSnapshot_{1};   // shared slot index | fresh bit
 };
 
 } // namespace cyphys

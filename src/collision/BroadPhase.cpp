@@ -269,10 +269,22 @@ int32_t Dbvt::balance(int32_t iA) {
     return iA;
 }
 
-void Dbvt::queryAabb(const Aabb3d& box, const std::function<void(BodyId)>& callback) const {
+// The tree is AVL-balanced (height <= 1.44 log2(n)), so a 256-entry DFS stack cannot overflow in practice;
+// should it ever, the remaining subtree is walked recursively instead of being silently dropped.
+void Dbvt::queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) const {
     if (root_ == kNullNode) {
         return;
     }
+    auto recurse = [&](auto& self, int32_t idx) -> void {
+        const Node& n = nodes_[static_cast<size_t>(idx)];
+        if (!n.bounds.overlaps(box)) return;
+        if (n.isLeaf()) {
+            callback(n.bodyId);
+            return;
+        }
+        self(self, n.left);
+        self(self, n.right);
+    };
     int32_t stack[256];
     int sp = 0;
     stack[sp++] = root_;
@@ -287,6 +299,9 @@ void Dbvt::queryAabb(const Aabb3d& box, const std::function<void(BodyId)>& callb
         } else if (sp + 2 <= 256) {
             stack[sp++] = n.left;
             stack[sp++] = n.right;
+        } else {
+            recurse(recurse, n.left);
+            recurse(recurse, n.right);
         }
     }
 }
@@ -295,7 +310,7 @@ void Dbvt::queryRay(
     const Vec3d& origin,
     const Vec3d& dir,
     double maxT,
-    const std::function<void(BodyId, double tMin)>& callback) const {
+    FunctionRef<void(BodyId, double tMin)> callback) const {
     if (root_ == kNullNode) {
         return;
     }
@@ -306,6 +321,17 @@ void Dbvt::queryRay(
         math::abs(dir.z) > 1e-300 ? 1.0 / dir.z : (dir.z < 0.0 ? -kLarge : kLarge),
     };
 
+    auto recurse = [&](auto& self, int32_t idx) -> void {
+        const Node& n = nodes_[static_cast<size_t>(idx)];
+        double tMin = 0.0;
+        if (!n.bounds.intersectRay(origin, invDir, maxT, tMin)) return;
+        if (n.isLeaf()) {
+            callback(n.bodyId, tMin);
+            return;
+        }
+        self(self, n.left);
+        self(self, n.right);
+    };
     int32_t stack[256];
     int sp = 0;
     stack[sp++] = root_;
@@ -321,6 +347,9 @@ void Dbvt::queryRay(
         } else if (sp + 2 <= 256) {
             stack[sp++] = n.left;
             stack[sp++] = n.right;
+        } else {
+            recurse(recurse, n.left);
+            recurse(recurse, n.right);
         }
     }
 }
@@ -328,9 +357,26 @@ void Dbvt::queryRay(
 void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds) {
     remove(layer, id);
     const int32_t proxy = trees_[static_cast<size_t>(layer)].insert(id, bounds);
-    proxyMap_[id.packed()] = ProxyEntry{layer, proxy};
+    ProxyEntry entry{};
+    entry.layer = layer;
+    entry.proxyId = proxy;
     if (layer == BroadPhaseLayer::Dynamic) {
+        entry.dynamicIndex = static_cast<uint32_t>(dynamicBodies_.size());
         dynamicBodies_.push_back(id);
+    }
+    proxyMap_[id.packed()] = entry;
+}
+
+void MultiLayerBroadPhase::setActive(BodyId id, bool active) noexcept {
+    const auto it = proxyMap_.find(id.packed());
+    if (it == proxyMap_.end() || it->second.layer != BroadPhaseLayer::Dynamic || it->second.active == active) {
+        return;
+    }
+    it->second.active = active;
+    if (active) {
+        --inactiveDynamicCount_;
+    } else {
+        ++inactiveDynamicCount_;
     }
 }
 
@@ -354,13 +400,22 @@ void MultiLayerBroadPhase::remove(BroadPhaseLayer, BodyId id) {
         return;
     }
     const BroadPhaseLayer actualLayer = it->second.layer;
+    const uint32_t dynIdx = it->second.dynamicIndex;
+    if (actualLayer == BroadPhaseLayer::Dynamic && !it->second.active && inactiveDynamicCount_ > 0) {
+        --inactiveDynamicCount_;
+    }
     trees_[static_cast<size_t>(actualLayer)].remove(it->second.proxyId);
     proxyMap_.erase(it);
-    if (actualLayer == BroadPhaseLayer::Dynamic) {
-        auto dit = std::find(dynamicBodies_.begin(), dynamicBodies_.end(), id);
-        if (dit != dynamicBodies_.end()) {
-            *dit = dynamicBodies_.back();
-            dynamicBodies_.pop_back();
+    if (actualLayer == BroadPhaseLayer::Dynamic && dynIdx < dynamicBodies_.size()) {
+        // O(1) swap-remove; the moved body's index is patched in its proxy entry.
+        const BodyId moved = dynamicBodies_.back();
+        dynamicBodies_[dynIdx] = moved;
+        dynamicBodies_.pop_back();
+        if (moved != id) {
+            const auto mit = proxyMap_.find(moved.packed());
+            if (mit != proxyMap_.end()) {
+                mit->second.dynamicIndex = dynIdx;
+            }
         }
     }
 }
@@ -371,12 +426,13 @@ void MultiLayerBroadPhase::clear() {
     }
     proxyMap_.clear();
     dynamicBodies_.clear();
+    inactiveDynamicCount_ = 0;
 }
 
 void MultiLayerBroadPhase::queryAabb(
     BroadPhaseLayerMask layerMask,
     const Aabb3d& box,
-    const std::function<void(BodyId)>& callback) const {
+    FunctionRef<void(BodyId)> callback) const {
     for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
         if ((layerMask & static_cast<BroadPhaseLayerMask>(1u << i)) != 0) {
             trees_[i].queryAabb(box, callback);
@@ -389,7 +445,7 @@ void MultiLayerBroadPhase::queryRay(
     const Vec3d& origin,
     const Vec3d& dir,
     double maxT,
-    const std::function<void(BodyId, double tMin)>& callback) const {
+    FunctionRef<void(BodyId, double tMin)> callback) const {
     for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
         if ((layerMask & static_cast<BroadPhaseLayerMask>(1u << i)) != 0) {
             trees_[i].queryRay(origin, dir, maxT, callback);
@@ -402,17 +458,29 @@ void MultiLayerBroadPhase::computeOverlappingPairs(std::vector<BroadPhasePair>& 
     const Dbvt& dynTree = trees_[static_cast<size_t>(BroadPhaseLayer::Dynamic)];
     const Dbvt& statTree = trees_[static_cast<size_t>(BroadPhaseLayer::Static)];
 
+    const bool anyInactive = inactiveDynamicCount_ > 0;
     for (BodyId dynId : dynamicBodies_) {
         const auto it = proxyMap_.find(dynId.packed());
         if (it == proxyMap_.end()) {
             continue;
         }
+        // Sleeping proxies never initiate queries: their pairs with awake bodies are reported by the awake
+        // side, sleeping-vs-sleeping and sleeping-vs-static pairs are skipped entirely.
+        if (!it->second.active) {
+            continue;
+        }
         const Aabb3d& box = dynTree.fatBounds(it->second.proxyId);
 
-        // Dynamic vs Dynamic (avoid duplicates using strict ordering)
+        // Dynamic vs Dynamic (avoid duplicates using strict ordering; a smaller-id partner that sleeps
+        // does not query, so the awake side reports that pair)
         dynTree.queryAabb(box, [&](BodyId other) {
             if (dynId < other) {
                 outPairs.push_back(BroadPhasePair{dynId, other});
+            } else if (anyInactive && other < dynId) {
+                const auto oit = proxyMap_.find(other.packed());
+                if (oit != proxyMap_.end() && !oit->second.active) {
+                    outPairs.push_back(BroadPhasePair{other, dynId});
+                }
             }
         });
 

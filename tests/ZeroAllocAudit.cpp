@@ -1,4 +1,6 @@
 #include "cyphys/Cyphys.h"
+#include "cyphys/cook/BvhCooker.h"
+#include "cyphys/cook/ConvexCooker.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -63,7 +65,25 @@ void operator delete(void* ptr, std::size_t, std::align_val_t align) noexcept {
     operator delete(ptr, align);
 }
 
-int main() {
+namespace {
+
+size_t measureSteps(cyphys::PhysicsWorld& world, int warmup, int frames, size_t& bytesOut) {
+    for (int f = 0; f < warmup; ++f) {
+        world.step(1.0f / 60.0f);
+    }
+    gAllocCount.store(0, std::memory_order_relaxed);
+    gAllocBytes.store(0, std::memory_order_relaxed);
+    gTrackAllocs.store(true, std::memory_order_release);
+    for (int f = 0; f < frames; ++f) {
+        world.step(1.0f / 60.0f);
+    }
+    gTrackAllocs.store(false, std::memory_order_release);
+    bytesOut = gAllocBytes.load(std::memory_order_relaxed);
+    return gAllocCount.load(std::memory_order_relaxed);
+}
+
+/// Scene 1: primitives on a box floor, serial job system.
+size_t runPrimitiveScene(size_t& bytes) {
     cyphys::SerialJobSystem serial;
     cyphys::PhysicsWorldConfig cfg;
     cfg.jobSystem = &serial;
@@ -80,7 +100,6 @@ int main() {
 
     auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 0.5f, 0.5f});
     auto sphereShape = std::make_shared<cyphys::SphereShape>(0.4f);
-
     for (int i = 0; i < 12; ++i) {
         cyphys::BodyDesc bd;
         bd.motionType = cyphys::MotionType::Dynamic;
@@ -90,31 +109,79 @@ int main() {
         bd.allowSleep = false; // keep active so solver runs every single frame!
         (void)world.createBody(bd);
     }
+    return measureSteps(world, 20, 100, bytes);
+}
 
-    // Warm-up 20 frames to reach steady-state (preallocated pools & warm-start map settled)
-    for (int f = 0; f < 20; ++f) {
-        world.step(1.0f / 60.0f);
+/// Scene 2: thread pool + triangle mesh floor + convex hulls + compounds (GJK/EPA, mesh and compound paths).
+size_t runComplexScene(size_t& bytes) {
+    cyphys::WorkStealingJobSystem pool(4);
+    cyphys::PhysicsWorldConfig cfg;
+    cfg.jobSystem = &pool;
+    cfg.initialBodyCapacity = 128;
+    cyphys::PhysicsWorld world(cfg);
+
+    cyphys::cook::MeshInput floorInput;
+    constexpr int kN = 12;
+    for (int z = 0; z <= kN; ++z) {
+        for (int x = 0; x <= kN; ++x) {
+            floorInput.vertices.push_back({static_cast<float>(x) - 6.0f, 0.0f, static_cast<float>(z) - 6.0f});
+        }
     }
-
-    // Measure allocations across 100 active steady-state simulation frames!
-    gAllocCount.store(0, std::memory_order_relaxed);
-    gAllocBytes.store(0, std::memory_order_relaxed);
-    gTrackAllocs.store(true, std::memory_order_release);
-
-    for (int f = 0; f < 100; ++f) {
-        world.step(1.0f / 60.0f);
+    for (int z = 0; z < kN; ++z) {
+        for (int x = 0; x < kN; ++x) {
+            const uint32_t i00 = static_cast<uint32_t>(z * (kN + 1) + x);
+            const uint32_t i10 = i00 + 1;
+            const uint32_t i01 = i00 + (kN + 1);
+            const uint32_t i11 = i01 + 1;
+            floorInput.indices.insert(floorInput.indices.end(), {i00, i01, i10, i10, i01, i11});
+        }
     }
+    cyphys::BodyDesc floorDesc;
+    floorDesc.motionType = cyphys::MotionType::Static;
+    floorDesc.shape = cyphys::cook::cookTriangleMesh(floorInput).value;
+    (void)world.createBody(floorDesc);
 
-    gTrackAllocs.store(false, std::memory_order_release);
-    const size_t allocs = gAllocCount.load(std::memory_order_relaxed);
-    const size_t bytes = gAllocBytes.load(std::memory_order_relaxed);
+    std::vector<cyphys::Vec3> hullPts;
+    for (int i = 0; i < 12; ++i) {
+        const float a = 0.5236f * static_cast<float>(i);
+        hullPts.push_back({0.35f * cyphys::math::detCos(a), (i % 2) ? 0.3f : -0.3f, 0.35f * cyphys::math::detSin(a)});
+    }
+    auto hull = cyphys::cook::cookConvexHull(hullPts).value;
 
-    if (allocs == 0) {
-        std::cout << "[PASS] ZeroAllocAudit (0 heap allocations across 100 active steady-state frames)\n";
+    std::vector<cyphys::SubShape> parts(2);
+    parts[0].shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.3f, 0.1f, 0.3f});
+    parts[1].shape = std::make_shared<cyphys::SphereShape>(0.2f);
+    parts[1].localTransform.position = {0.0f, 0.3f, 0.0f};
+    auto compound = std::make_shared<cyphys::CompoundShape>(std::move(parts));
+    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.3f, 0.3f, 0.3f});
+
+    for (int i = 0; i < 27; ++i) {
+        cyphys::BodyDesc bd;
+        bd.allowSleep = false;
+        if (i % 3 == 0) bd.shape = hull;
+        else if (i % 3 == 1) bd.shape = compound;
+        else bd.shape = box;
+        bd.transform.position = {static_cast<double>(i % 9) - 4.0, 0.6 + static_cast<double>(i / 9) * 0.8, 0.5 * static_cast<double>(i % 2)};
+        bd.transform.rotation = cyphys::Quat::fromEulerXYZ(0.2f * static_cast<float>(i), 0.1f * static_cast<float>(i), 0.0f);
+        (void)world.createBody(bd);
+    }
+    return measureSteps(world, 240, 100, bytes); // long warm-up: the pile must settle so buffers reach their high-water mark
+}
+
+} // namespace
+
+int main() {
+    size_t bytes1 = 0;
+    const size_t allocs1 = runPrimitiveScene(bytes1);
+    size_t bytes2 = 0;
+    const size_t allocs2 = runComplexScene(bytes2);
+
+    if (allocs1 == 0 && allocs2 == 0) {
+        std::cout << "[PASS] ZeroAllocAudit (0 heap allocations across 100 steady-state frames: primitives/serial "
+                     "and mesh+hull+compound/4 threads)\n";
         return 0;
     }
-
-    std::cerr << "[FAIL] ZeroAllocAudit: detected " << allocs << " heap allocations (" << bytes
-              << " bytes) during 100 steady-state step() frames!\n";
+    std::cerr << "[FAIL] ZeroAllocAudit: primitives/serial " << allocs1 << " allocs (" << bytes1
+              << " B), mesh+hull+compound/4 threads " << allocs2 << " allocs (" << bytes2 << " B) over 100 frames\n";
     return 1;
 }

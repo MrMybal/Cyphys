@@ -4,14 +4,19 @@
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/collision/TriangleMeshShape.h"
+#include "cyphys/cook/BvhCooker.h"
 #include "cyphys/core/Hash.h"
 
 #include <bit>
 #include <cstring>
+#include <limits>
+#include <new>
 
 namespace cyphys::cook {
 
 namespace {
+
+using ShapeResult = Result<std::shared_ptr<Shape>>;
 
 class ByteWriter {
 public:
@@ -53,21 +58,23 @@ private:
 
 class ByteReader {
 public:
-    ByteReader(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+    ByteReader(const uint8_t* data, size_t size) noexcept : data_(data), size_(size) {}
+
+    [[nodiscard]] size_t remaining() const noexcept { return size_ - pos_; }
 
     bool readU8(uint8_t& out) noexcept {
-        if (pos_ + 1 > size_) return false;
+        if (remaining() < 1) return false;
         out = data_[pos_++];
         return true;
     }
     bool readU16(uint16_t& out) noexcept {
-        if (pos_ + 2 > size_) return false;
-        out = static_cast<uint16_t>(data_[pos_]) | (static_cast<uint16_t>(data_[pos_ + 1]) << 8);
+        if (remaining() < 2) return false;
+        out = static_cast<uint16_t>(static_cast<uint16_t>(data_[pos_]) | (static_cast<uint16_t>(data_[pos_ + 1]) << 8));
         pos_ += 2;
         return true;
     }
     bool readU32(uint32_t& out) noexcept {
-        if (pos_ + 4 > size_) return false;
+        if (remaining() < 4) return false;
         out = static_cast<uint32_t>(data_[pos_])
             | (static_cast<uint32_t>(data_[pos_ + 1]) << 8)
             | (static_cast<uint32_t>(data_[pos_ + 2]) << 16)
@@ -94,13 +101,37 @@ public:
         return readFloat(out.x) && readFloat(out.y) && readFloat(out.z) && readFloat(out.w);
     }
 
+    /// Reads an element count and rejects it unless `count * minElementBytes` bytes can still follow.
+    /// This bounds every allocation by the size of the (checksummed) input buffer.
+    bool readCount(uint32_t& out, size_t minElementBytes) noexcept {
+        if (!readU32(out)) return false;
+        return minElementBytes == 0 || static_cast<size_t>(out) <= remaining() / minElementBytes;
+    }
+
 private:
     const uint8_t* data_;
     size_t size_;
     size_t pos_ = 0;
 };
 
-Status writeShapeBody(const Shape& shape, ByteWriter& w) {
+// Minimum serialized sizes (bytes) of the variable-length elements, used to bound counts.
+constexpr size_t kVec3Bytes = 12;
+constexpr size_t kConvexFaceBytes = 12 + 4 + 4 + 4;
+constexpr size_t kMeshTriangleBytes = 4 + 4 + 4 + 1 + 1 + 2;
+constexpr size_t kUvBytes = 8;
+constexpr size_t kBvh8NodeBytes = 4 + 8 * (6 * 4 + 4);
+constexpr size_t kBvh4NodeBytes = 4 + 4 * (6 * 4 + 4);
+// Child transform (12 + 16) + userTag (4) + smallest child shape (5 B header + 4 B body).
+constexpr size_t kCompoundChildMinBytes = 12 + 16 + 4 + 5 + 4;
+
+[[nodiscard]] bool fitsU32(size_t n) noexcept {
+    return n <= static_cast<size_t>(std::numeric_limits<uint32_t>::max());
+}
+
+Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
+    if (depth > kCyphysMaxCompoundDepth) {
+        return Status::Error(StatusCode::InvalidArgument, "CompoundShape nesting exceeds kCyphysMaxCompoundDepth");
+    }
     w.writeU8(static_cast<uint8_t>(shape.type()));
     w.writeU32(shape.flags());
 
@@ -129,6 +160,9 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w) {
     }
     case ShapeType::ConvexHull: {
         const auto& s = static_cast<const ConvexHullShape&>(shape);
+        if (!fitsU32(s.vertices().size()) || !fitsU32(s.faces().size()) || !fitsU32(s.faceIndices().size())) {
+            return Status::Error(StatusCode::CapacityExceeded, "ConvexHullShape too large for .cyphys");
+        }
         w.writeU32(static_cast<uint32_t>(s.vertices().size()));
         for (const Vec3& v : s.vertices()) w.writeVec3(v);
         w.writeU32(static_cast<uint32_t>(s.faces().size()));
@@ -149,6 +183,9 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w) {
     }
     case ShapeType::Compound: {
         const auto& s = static_cast<const CompoundShape&>(shape);
+        if (!fitsU32(s.children().size())) {
+            return Status::Error(StatusCode::CapacityExceeded, "CompoundShape too large for .cyphys");
+        }
         w.writeU32(static_cast<uint32_t>(s.children().size()));
         for (const auto& c : s.children()) {
             w.writeVec3(c.localTransform.position);
@@ -157,13 +194,17 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w) {
             if (!c.shape) {
                 return Status::Error(StatusCode::InvalidArgument, "Null child in CompoundShape");
             }
-            Status st = writeShapeBody(*c.shape, w);
+            Status st = writeShapeBody(*c.shape, w, depth + 1u);
             if (!st.ok()) return st;
         }
         return Status::Ok();
     }
     case ShapeType::TriangleMesh: {
         const auto& s = static_cast<const TriangleMeshShape&>(shape);
+        if (!fitsU32(s.vertices().size()) || !fitsU32(s.triangles().size()) || !fitsU32(s.uvs().size())
+            || !fitsU32(s.bvh8Nodes().size()) || !fitsU32(s.bvh4Nodes().size())) {
+            return Status::Error(StatusCode::CapacityExceeded, "TriangleMeshShape too large for .cyphys");
+        }
         w.writeVec3(s.localBounds().min);
         w.writeVec3(s.localBounds().max);
         w.writeU32(static_cast<uint32_t>(s.vertices().size()));
@@ -212,6 +253,9 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w) {
     }
     case ShapeType::HeightField: {
         const auto& s = static_cast<const HeightFieldShape&>(shape);
+        if (!fitsU32(s.samples().size())) {
+            return Status::Error(StatusCode::CapacityExceeded, "HeightFieldShape too large for .cyphys");
+        }
         w.writeU32(s.gridWidth());
         w.writeU32(s.gridHeight());
         w.writeFloat(s.cellSizeX());
@@ -224,11 +268,87 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w) {
     return Status::Error(StatusCode::UnsupportedFeature, "Unknown ShapeType");
 }
 
-Result<std::shared_ptr<Shape>> readShapeBody(ByteReader& r) {
+// ---------------------------------------------------------------------------
+// Semantic validation (run after a structurally complete decode).
+// ---------------------------------------------------------------------------
+
+[[nodiscard]] bool finiteNonNegative(float v) noexcept {
+    return math::isFinite(v) && v >= 0.0f;
+}
+
+[[nodiscard]] ShapeResult corrupt(const char* msg) {
+    return ShapeResult::Error(StatusCode::CorruptData, msg);
+}
+
+/// Validates a BVH stored in pre-order (every internal child index is strictly greater than its
+/// parent's), with each internal node referenced exactly once, leaf ranges inside the triangle
+/// array and a depth that the fixed 128-entry traversal stacks of TriangleMeshShape can hold.
+template <typename Node, uint32_t Arity>
+[[nodiscard]] bool validateWideBvh(const std::vector<Node>& nodes, uint32_t triCount, uint32_t maxDepth, const char*& err) {
+    if (nodes.empty()) {
+        return true;
+    }
+    if (triCount == 0) {
+        err = "BVH present on a mesh without triangles";
+        return false;
+    }
+    std::vector<uint32_t> depth(nodes.size(), 0u);
+    std::vector<uint8_t> referenced(nodes.size(), 0u);
+    depth[0] = 1u;
+    referenced[0] = 1u;
+    for (size_t idx = 0; idx < nodes.size(); ++idx) {
+        const Node& n = nodes[idx];
+        if (!referenced[idx]) {
+            err = "Unreachable BVH node";
+            return false;
+        }
+        if (n.childCount == 0 || n.childCount > Arity) {
+            err = "BVH node childCount out of range";
+            return false;
+        }
+        for (uint32_t c = 0; c < n.childCount; ++c) {
+            if (!math::isFinite(n.minX[c]) || !math::isFinite(n.minY[c]) || !math::isFinite(n.minZ[c])
+                || !math::isFinite(n.maxX[c]) || !math::isFinite(n.maxY[c]) || !math::isFinite(n.maxZ[c])) {
+                err = "Non-finite BVH bounds";
+                return false;
+            }
+            const uint32_t ref = n.childRef[c];
+            if (Bvh8Node::isLeaf(ref)) {
+                const uint64_t first = Bvh8Node::leafFirst(ref);
+                const uint64_t count = Bvh8Node::leafCount(ref);
+                if (count == 0 || first + count > triCount) {
+                    err = "BVH leaf triangle range out of bounds";
+                    return false;
+                }
+            } else {
+                if (ref <= idx || ref >= nodes.size()) {
+                    err = "BVH child node index out of bounds (or not in pre-order)";
+                    return false;
+                }
+                if (referenced[ref]) {
+                    err = "BVH node referenced more than once";
+                    return false;
+                }
+                referenced[ref] = 1u;
+                depth[ref] = depth[idx] + 1u;
+                if (depth[ref] > maxDepth) {
+                    err = "BVH deeper than the traversal stack supports";
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
+    if (depth > kCyphysMaxCompoundDepth) {
+        return corrupt("CompoundShape nesting too deep");
+    }
     uint8_t typeRaw = 0;
     uint32_t flags = 0;
     if (!r.readU8(typeRaw) || !r.readU32(flags)) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData, "Truncated shape header");
+        return corrupt("Truncated shape header");
     }
     const auto type = static_cast<ShapeType>(typeRaw);
     std::shared_ptr<Shape> out;
@@ -236,56 +356,74 @@ Result<std::shared_ptr<Shape>> readShapeBody(ByteReader& r) {
     switch (type) {
     case ShapeType::Sphere: {
         float rad = 0.0f;
-        if (!r.readFloat(rad)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readFloat(rad)) return corrupt("Truncated SphereShape");
+        if (!finiteNonNegative(rad)) return corrupt("Invalid SphereShape radius");
         out = std::make_shared<SphereShape>(rad);
         break;
     }
     case ShapeType::Box: {
         Vec3 he;
-        if (!r.readVec3(he)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readVec3(he)) return corrupt("Truncated BoxShape");
+        if (!finiteNonNegative(he.x) || !finiteNonNegative(he.y) || !finiteNonNegative(he.z)) {
+            return corrupt("Invalid BoxShape half extents");
+        }
         out = std::make_shared<BoxShape>(he);
         break;
     }
     case ShapeType::Capsule: {
         float rad = 0.0f, hh = 0.0f;
-        if (!r.readFloat(rad) || !r.readFloat(hh)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readFloat(rad) || !r.readFloat(hh)) return corrupt("Truncated CapsuleShape");
+        if (!finiteNonNegative(rad) || !finiteNonNegative(hh)) return corrupt("Invalid CapsuleShape dimensions");
         out = std::make_shared<CapsuleShape>(rad, hh);
         break;
     }
     case ShapeType::Cylinder: {
         float rad = 0.0f, hh = 0.0f;
-        if (!r.readFloat(rad) || !r.readFloat(hh)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readFloat(rad) || !r.readFloat(hh)) return corrupt("Truncated CylinderShape");
+        if (!finiteNonNegative(rad) || !finiteNonNegative(hh)) return corrupt("Invalid CylinderShape dimensions");
         out = std::make_shared<CylinderShape>(rad, hh);
         break;
     }
     case ShapeType::ConvexHull: {
         uint32_t vCount = 0;
-        if (!r.readU32(vCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(vCount, kVec3Bytes)) return corrupt("Truncated/oversized ConvexHull vertex count");
         std::vector<Vec3> verts(vCount);
         for (uint32_t i = 0; i < vCount; ++i) {
-            if (!r.readVec3(verts[i])) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readVec3(verts[i])) return corrupt("Truncated ConvexHull vertices");
+            if (!verts[i].isFinite()) return corrupt("Non-finite ConvexHull vertex");
         }
         uint32_t fCount = 0;
-        if (!r.readU32(fCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(fCount, kConvexFaceBytes)) return corrupt("Truncated/oversized ConvexHull face count");
         std::vector<ConvexFace> faces(fCount);
         for (uint32_t i = 0; i < fCount; ++i) {
             if (!r.readVec3(faces[i].normal) || !r.readFloat(faces[i].distance)
                 || !r.readU32(faces[i].firstIndex) || !r.readU32(faces[i].indexCount)) {
-                return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+                return corrupt("Truncated ConvexHull faces");
             }
         }
         uint32_t idxCount = 0;
-        if (!r.readU32(idxCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(idxCount, 4)) return corrupt("Truncated/oversized ConvexHull index count");
         std::vector<uint32_t> indices(idxCount);
         for (uint32_t i = 0; i < idxCount; ++i) {
-            if (!r.readU32(indices[i])) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readU32(indices[i])) return corrupt("Truncated ConvexHull indices");
+            if (indices[i] >= vCount) return corrupt("ConvexHull face index out of bounds");
+        }
+        for (const ConvexFace& f : faces) {
+            if (!f.normal.isFinite() || !math::isFinite(f.distance)) return corrupt("Non-finite ConvexHull face plane");
+            if (f.indexCount < 3
+                || static_cast<uint64_t>(f.firstIndex) + static_cast<uint64_t>(f.indexCount) > idxCount) {
+                return corrupt("ConvexHull face index range out of bounds");
+            }
         }
         float vol = 0.0f;
         Vec3 com;
         Mat3 inertiaM;
         if (!r.readFloat(vol) || !r.readVec3(com)
             || !r.readVec3(inertiaM.c0) || !r.readVec3(inertiaM.c1) || !r.readVec3(inertiaM.c2)) {
-            return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            return corrupt("Truncated ConvexHull mass properties");
+        }
+        if (!math::isFinite(vol) || vol <= 0.0f || !com.isFinite() || !inertiaM.isFinite()) {
+            return corrupt("Invalid ConvexHull volume / center of mass / inertia");
         }
         out = std::make_shared<ConvexHullShape>(
             std::move(verts), std::move(faces), std::move(indices), vol, com, InertiaTensor{inertiaM});
@@ -293,15 +431,21 @@ Result<std::shared_ptr<Shape>> readShapeBody(ByteReader& r) {
     }
     case ShapeType::Compound: {
         uint32_t cCount = 0;
-        if (!r.readU32(cCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(cCount, kCompoundChildMinBytes)) return corrupt("Truncated/oversized Compound child count");
         std::vector<SubShape> children(cCount);
         for (uint32_t i = 0; i < cCount; ++i) {
             if (!r.readVec3(children[i].localTransform.position)
                 || !r.readQuat(children[i].localTransform.rotation)
                 || !r.readU32(children[i].userTag)) {
-                return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+                return corrupt("Truncated Compound child transform");
             }
-            auto childRes = readShapeBody(r);
+            const Quat& q = children[i].localTransform.rotation;
+            const float qLenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (!children[i].localTransform.position.isFinite() || !q.isFinite()
+                || !(qLenSq > 0.9f && qLenSq < 1.1f)) {
+                return corrupt("Invalid Compound child transform");
+            }
+            auto childRes = readShapeBody(r, depth + 1u);
             if (!childRes.ok()) return childRes;
             children[i].shape = std::move(childRes.value);
         }
@@ -310,58 +454,62 @@ Result<std::shared_ptr<Shape>> readShapeBody(ByteReader& r) {
     }
     case ShapeType::TriangleMesh: {
         Aabb3f bounds;
-        if (!r.readVec3(bounds.min) || !r.readVec3(bounds.max)) {
-            return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
-        }
+        if (!r.readVec3(bounds.min) || !r.readVec3(bounds.max)) return corrupt("Truncated TriangleMesh bounds");
+        if (!bounds.min.isFinite() || !bounds.max.isFinite()) return corrupt("Non-finite TriangleMesh bounds");
         uint32_t vCount = 0;
-        if (!r.readU32(vCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(vCount, kVec3Bytes)) return corrupt("Truncated/oversized TriangleMesh vertex count");
         std::vector<Vec3> verts(vCount);
         for (uint32_t i = 0; i < vCount; ++i) {
-            if (!r.readVec3(verts[i])) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readVec3(verts[i])) return corrupt("Truncated TriangleMesh vertices");
+            if (!verts[i].isFinite()) return corrupt("Non-finite TriangleMesh vertex");
         }
         uint32_t tCount = 0;
-        if (!r.readU32(tCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(tCount, kMeshTriangleBytes)) return corrupt("Truncated/oversized TriangleMesh triangle count");
         std::vector<MeshTriangle> tris(tCount);
         for (uint32_t i = 0; i < tCount; ++i) {
             if (!r.readU32(tris[i].i0) || !r.readU32(tris[i].i1) || !r.readU32(tris[i].i2)
                 || !r.readU8(tris[i].activeEdges) || !r.readU8(tris[i].surfaceFlags) || !r.readU16(tris[i].materialSlotId)) {
-                return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+                return corrupt("Truncated TriangleMesh triangles");
+            }
+            if (tris[i].i0 >= vCount || tris[i].i1 >= vCount || tris[i].i2 >= vCount) {
+                return corrupt("TriangleMesh triangle index out of bounds");
             }
         }
         uint32_t uvCount = 0;
-        if (!r.readU32(uvCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(uvCount, kUvBytes)) return corrupt("Truncated/oversized TriangleMesh UV count");
         std::vector<Vec2> uvs(uvCount);
         for (uint32_t i = 0; i < uvCount; ++i) {
-            if (!r.readFloat(uvs[i].u) || !r.readFloat(uvs[i].v)) {
-                return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
-            }
+            if (!r.readFloat(uvs[i].u) || !r.readFloat(uvs[i].v)) return corrupt("Truncated TriangleMesh UVs");
         }
         uint32_t n8Count = 0;
-        if (!r.readU32(n8Count)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(n8Count, kBvh8NodeBytes)) return corrupt("Truncated/oversized BVH8 node count");
         std::vector<Bvh8Node> bvh8(n8Count);
         for (uint32_t i = 0; i < n8Count; ++i) {
-            if (!r.readU32(bvh8[i].childCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readU32(bvh8[i].childCount)) return corrupt("Truncated BVH8 nodes");
             for (int k = 0; k < 8; ++k) {
                 if (!r.readFloat(bvh8[i].minX[k]) || !r.readFloat(bvh8[i].minY[k]) || !r.readFloat(bvh8[i].minZ[k])
                     || !r.readFloat(bvh8[i].maxX[k]) || !r.readFloat(bvh8[i].maxY[k]) || !r.readFloat(bvh8[i].maxZ[k])
                     || !r.readU32(bvh8[i].childRef[k])) {
-                    return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+                    return corrupt("Truncated BVH8 nodes");
                 }
             }
         }
         uint32_t n4Count = 0;
-        if (!r.readU32(n4Count)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readCount(n4Count, kBvh4NodeBytes)) return corrupt("Truncated/oversized BVH4 node count");
         std::vector<Bvh4Node> bvh4(n4Count);
         for (uint32_t i = 0; i < n4Count; ++i) {
-            if (!r.readU32(bvh4[i].childCount)) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readU32(bvh4[i].childCount)) return corrupt("Truncated BVH4 nodes");
             for (int k = 0; k < 4; ++k) {
                 if (!r.readFloat(bvh4[i].minX[k]) || !r.readFloat(bvh4[i].minY[k]) || !r.readFloat(bvh4[i].minZ[k])
                     || !r.readFloat(bvh4[i].maxX[k]) || !r.readFloat(bvh4[i].maxY[k]) || !r.readFloat(bvh4[i].maxZ[k])
                     || !r.readU32(bvh4[i].childRef[k])) {
-                    return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+                    return corrupt("Truncated BVH4 nodes");
                 }
             }
         }
+        const char* err = nullptr;
+        if (!validateWideBvh<Bvh8Node, 8>(bvh8, tCount, kMaxBvh8Depth, err)) return corrupt(err);
+        if (!validateWideBvh<Bvh4Node, 4>(bvh4, tCount, kMaxBvh4Depth, err)) return corrupt(err);
         out = std::make_shared<TriangleMeshShape>(
             std::move(verts), std::move(tris), std::move(uvs), std::move(bvh8), std::move(bvh4), bounds);
         break;
@@ -369,44 +517,34 @@ Result<std::shared_ptr<Shape>> readShapeBody(ByteReader& r) {
     case ShapeType::HeightField: {
         uint32_t w = 0, h = 0, sCount = 0;
         float cx = 1.0f, cz = 1.0f;
-        if (!r.readU32(w) || !r.readU32(h) || !r.readFloat(cx) || !r.readFloat(cz) || !r.readU32(sCount)) {
-            return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        if (!r.readU32(w) || !r.readU32(h) || !r.readFloat(cx) || !r.readFloat(cz) || !r.readCount(sCount, 4)) {
+            return corrupt("Truncated/oversized HeightField header");
+        }
+        if (w < 2 || h < 2 || static_cast<uint64_t>(w) * static_cast<uint64_t>(h) != sCount) {
+            return corrupt("HeightField sample count does not match width * height (both must be >= 2)");
+        }
+        if (!math::isFinite(cx) || !math::isFinite(cz) || cx <= 0.0f || cz <= 0.0f) {
+            return corrupt("Invalid HeightField cell size");
         }
         std::vector<float> samples(sCount);
         for (uint32_t i = 0; i < sCount; ++i) {
-            if (!r.readFloat(samples[i])) return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+            if (!r.readFloat(samples[i])) return corrupt("Truncated HeightField samples");
+            if (!math::isFinite(samples[i])) return corrupt("Non-finite HeightField sample");
         }
         out = std::make_shared<HeightFieldShape>(w, h, cx, cz, std::move(samples));
         break;
     }
     default:
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData, "Unknown shape type");
+        return corrupt("Unknown shape type");
     }
 
     out->setFlags(flags);
-    return Result<std::shared_ptr<Shape>>::Ok(std::move(out));
+    return ShapeResult::Ok(std::move(out));
 }
 
-} // namespace
-
-Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) {
-    outBytes.clear();
-    ByteWriter w(outBytes);
-    w.writeU32(kCyphysMagic);
-    w.writeU32(kCyphysFormatVersion);
-    Status st = writeShapeBody(shape, w);
-    if (!st.ok()) {
-        outBytes.clear();
-        return st;
-    }
-    const uint64_t checksum = hashBytes64(outBytes.data(), outBytes.size());
-    w.writeU64(checksum);
-    return Status::Ok();
-}
-
-Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size) {
+ShapeResult deserializeShapeImpl(const uint8_t* data, size_t size) {
     if (!data || size < 16) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData, "Buffer too small for .cyphys");
+        return corrupt("Buffer too small for .cyphys");
     }
     const size_t payloadSize = size - 8;
     const uint64_t computedHash = hashBytes64(data, payloadSize);
@@ -414,21 +552,61 @@ Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size
     ByteReader tailReader(data + payloadSize, 8);
     uint64_t storedHash = 0;
     if (!tailReader.readU64(storedHash) || storedHash != computedHash) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData, "Checksum mismatch in .cyphys");
+        return corrupt("Checksum mismatch in .cyphys");
     }
 
     ByteReader r(data, payloadSize);
     uint32_t magic = 0, version = 0;
     if (!r.readU32(magic) || !r.readU32(version)) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData);
+        return corrupt("Truncated .cyphys header");
     }
     if (magic != kCyphysMagic) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::CorruptData, "Invalid .cyphys magic");
+        return corrupt("Invalid .cyphys magic");
     }
     if (version != kCyphysFormatVersion) {
-        return Result<std::shared_ptr<Shape>>::Error(StatusCode::UnsupportedVersion, "Unsupported .cyphys version");
+        return ShapeResult::Error(StatusCode::UnsupportedVersion, "Unsupported .cyphys version");
     }
-    return readShapeBody(r);
+    auto res = readShapeBody(r, 0u);
+    if (res.ok() && r.remaining() != 0) {
+        return corrupt("Trailing bytes after .cyphys shape payload");
+    }
+    return res;
+}
+
+} // namespace
+
+Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexcept {
+    try {
+        outBytes.clear();
+        ByteWriter w(outBytes);
+        w.writeU32(kCyphysMagic);
+        w.writeU32(kCyphysFormatVersion);
+        Status st = writeShapeBody(shape, w, 0u);
+        if (!st.ok()) {
+            outBytes.clear();
+            return st;
+        }
+        const uint64_t checksum = hashBytes64(outBytes.data(), outBytes.size());
+        w.writeU64(checksum);
+        return Status::Ok();
+    } catch (const std::bad_alloc&) {
+        outBytes.clear();
+        return Status::Error(StatusCode::OutOfMemory, "Out of memory");
+    } catch (...) {
+        outBytes.clear();
+        return Status::Error(StatusCode::InternalError, "Encode failed");
+    }
+}
+
+Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size) noexcept {
+    // Error messages below fit in the small-string buffer so building them cannot throw again.
+    try {
+        return deserializeShapeImpl(data, size);
+    } catch (const std::bad_alloc&) {
+        return ShapeResult::Error(StatusCode::OutOfMemory, "Out of memory");
+    } catch (...) {
+        return ShapeResult::Error(StatusCode::InternalError, "Decode failed");
+    }
 }
 
 } // namespace cyphys::cook

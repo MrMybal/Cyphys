@@ -75,6 +75,7 @@ add_library(CyphysRuntime STATIC
     src/constraints/Joints.cpp
     src/systems/CharacterController.cpp
     src/systems/Ragdoll.cpp
+    src/systems/SkeletalPhysics.cpp
     src/systems/Vehicle.cpp
     src/systems/XpbdSoftBody.cpp
     src/systems/Destruction.cpp
@@ -229,6 +230,13 @@ if(CYPHYS_BUILD_TESTS)
     cyphys_add_test(cyphys_determinism_regression tests/DeterminismRegression.cpp)
     cyphys_add_test(cyphys_jalon3_regression tests/Jalon3Regression.cpp)
     cyphys_add_test(cyphys_systems_regression tests/SystemsRegression.cpp)
+    cyphys_add_test(cyphys_skeletal_convex_regression tests/SkeletalAndConvexRegression.cpp)
+    cyphys_add_test(cyphys_softbody_deformable_regression tests/SoftBodyDeformableRegression.cpp)
+    cyphys_add_test(cyphys_audit_collision_regression tests/AuditCollisionRegression.cpp)
+    cyphys_add_test(cyphys_audit_dynamics_regression tests/AuditDynamicsRegression.cpp)
+    cyphys_add_test(cyphys_audit_systems_regression tests/AuditSystemsRegression.cpp)
+    cyphys_add_test(cyphys_audit_cook_regression tests/AuditCookRegression.cpp)
+    cyphys_add_test(cyphys_audit_core_regression tests/AuditCoreRegression.cpp)
     if(NOT CYPHYS_SANITIZE_ADDRESS)
         cyphys_add_test(cyphys_zero_alloc_audit tests/ZeroAllocAudit.cpp)
     endif()

@@ -5,7 +5,7 @@ description: Choose CMake targets and connect engine services.
 section: Manual
 order: 20
 parent: quickstart
-revision: 1
+revision: 2
 ---
 
 ## Install and consume {#cmake}
@@ -32,7 +32,7 @@ Alternatively, add the checkout with `add_subdirectory` before linking its targe
 
 Set `PhysicsWorldConfig::jobSystem` to an externally owned `IJobSystem`, or let the world create its own pool. An injected system must outlive the world. `parallelFor` must complete all work before it returns, and each worker index must fit `workerCount()`.
 
-Use `readSnapshot()` to consume published transforms and `debugDraw(IDebugRenderer&)` to feed your renderer. A snapshot is a view of double-buffered storage; do not keep it indefinitely across publications. Coordinate simulation and rendering so the producer does not reuse a buffer while the consumer still reads it.
+Use `readSnapshot()` to consume published transforms and `debugDraw(IDebugRenderer&)` to feed your renderer. Snapshots are triple-buffered: the simulation never writes into the buffer the consumer holds, so reading never tears or stalls physics. Call `readSnapshot()` from a single consumer thread; the returned view stays valid until that thread calls `readSnapshot()` again. A snapshot is published once per `step()`, so bodies created since the last step appear after the next one.
 
 Register an `IContactListener` with `setContactListener()` for added, persisted and removed contacts. Keep the listener alive while registered.
 

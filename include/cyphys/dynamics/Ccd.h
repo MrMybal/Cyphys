@@ -16,19 +16,32 @@ struct CcdImpact {
     Vec3 impactNormal = Vec3::unitY();
 };
 
+/// Optional pair predicate (e.g. PhysicsWorld::isCollisionExcluded): returns true when contacts between the two
+/// bodies are disabled, in which case CCD ignores hits on that body.
+using CcdPairExclusionFn = bool (*)(const void* user, BodyId a, BodyId b);
+
 struct CcdSettings {
     /// Minimum motion relative to body min-extent before triggering TOI sweep.
     float motionThresholdFraction = 0.5f;
-    /// Maximum bisection / conservative-advancement iterations for linear + angular TOI.
+    /// Maximum number of successive TOI sweeps per body and step: after an impact the remaining motion (with the
+    /// post-impact velocity) is swept again, so a body bouncing in a corridor cannot tunnel through the second wall.
     uint32_t maxToiIterations = 16;
     /// Small skin backoff at impact so discrete narrow-phase takes over cleanly next frame.
     float impactSkin = 0.002f;
+    CcdPairExclusionFn isPairExcluded = nullptr;
+    const void* pairExclusionUser = nullptr;
 };
 
-/// Continuous Collision Detection (Speculative + Linear/Angular TOI Cast) preventing high-speed tunneling.
+/// Continuous Collision Detection (Speculative + Linear TOI Cast) preventing high-speed tunneling.
+///
+/// Hits at fraction 0 (cast shape already overlapping a target, e.g. a ball rolling on the ground) are left to the
+/// discrete solver; in that case a ray cast from the center of mass still protects against tunneling through
+/// obstacles ahead. Triggers, non-blocking responses and excluded pairs are ignored. A TOI is only enforced when the
+/// discrete step would penetrate deeper than half the body's inner extent (shallow impacts are handled by the
+/// speculative contacts of the solver).
 class CcdSystem {
 public:
-    /// Performs linear + angular TOI sweeps for all fast CCD-enabled dynamic bodies over dt.
+    /// Performs linear TOI sweeps for all fast CCD-enabled dynamic bodies over dt.
     /// Clamps body motion to first TOI and resolves elastic/frictional impact impulses.
     void resolveFastBodies(
         BodyStorage& bodies,

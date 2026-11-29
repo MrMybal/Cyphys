@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Installer et consommer {#cmake}
@@ -32,7 +32,7 @@ Vous pouvez aussi ajouter les sources avec `add_subdirectory` avant de lier les 
 
 Affectez un `IJobSystem` détenu par l'hôte à `PhysicsWorldConfig::jobSystem`, ou laissez le monde créer son propre pool. Le système injecté doit vivre plus longtemps que le monde. `parallelFor` doit terminer tous les travaux avant son retour, et chaque indice de travailleur doit respecter `workerCount()`.
 
-Utilisez `readSnapshot()` pour lire les transformations publiées et `debugDraw(IDebugRenderer&)` pour alimenter votre rendu. Le snapshot est une vue sur un stockage à deux tampons ; ne le conservez pas indéfiniment au fil des publications. Coordonnez simulation et rendu pour empêcher le producteur de réutiliser un tampon encore lu par le consommateur.
+Utilisez `readSnapshot()` pour lire les transformations publiées et `debugDraw(IDebugRenderer&)` pour alimenter votre rendu. Les snapshots utilisent trois tampons : la simulation n'écrit jamais dans le tampon détenu par le consommateur, donc la lecture n'est jamais incohérente et ne bloque pas la physique. Appelez `readSnapshot()` depuis un seul thread consommateur ; la vue renvoyée reste valide jusqu'au prochain appel de `readSnapshot()` par ce même thread. Un snapshot est publié une fois par `step()` : un corps créé depuis le dernier pas apparaît après le suivant.
 
 Enregistrez un `IContactListener` avec `setContactListener()` pour les contacts ajoutés, persistants et supprimés. Gardez l'écouteur vivant tant qu'il est enregistré.
 

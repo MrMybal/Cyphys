@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "cyphys/math/FpStrictBegin.h"
+
 namespace cyphys::math {
 
 inline constexpr float kPi = 3.14159265358979323846f;
@@ -100,20 +102,30 @@ inline constexpr double kEpsilonD = 1e-12;
     return num / den;
 }
 
+[[nodiscard]] float detAcos(float v) noexcept;
+[[nodiscard]] float detAsin(float v) noexcept;
+
 [[nodiscard]] inline float safeAcos(float v) noexcept {
-    return std::acos(clamp(v, -1.0f, 1.0f));
+    return detAcos(clamp(v, -1.0f, 1.0f));
 }
 
 [[nodiscard]] inline float safeAsin(float v) noexcept {
-    return std::asin(clamp(v, -1.0f, 1.0f));
+    return detAsin(clamp(v, -1.0f, 1.0f));
 }
 
 /// Deterministic fixed-tree pairwise summation (matches SIMD horizontal reduction tree).
 [[nodiscard]] float deterministicSum(const float* values, size_t count) noexcept;
 
-/// Deterministic square root / trig wrappers (never use approximate rcp/rsqrt).
+/// Deterministic trigonometry. Implemented with IEEE-754 basic operations only (+, -, *, /, sqrt, floor,
+/// fmod), evaluated in double precision, so results are bit-identical across CRTs, CPUs (FMA or not) and
+/// compilers. Never forward these to the C runtime: MSVC's UCRT selects FMA3 code paths at runtime.
 [[nodiscard]] float detSin(float x) noexcept;
 [[nodiscard]] float detCos(float x) noexcept;
+[[nodiscard]] float detTan(float x) noexcept;
+[[nodiscard]] float detAtan(float x) noexcept;
 [[nodiscard]] float detAtan2(float y, float x) noexcept;
+// detAcos / detAsin are declared above (used by safeAcos / safeAsin).
 
 } // namespace cyphys::math
+
+#include "cyphys/math/FpStrictEnd.h"

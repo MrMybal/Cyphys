@@ -6,7 +6,7 @@
 
 namespace cyphys {
 
-/// Deterministic 64-bit state hasher (FNV-1a + SplitMix64 finalizer).
+/// Deterministic 64-bit state hasher (word mixing / FNV-1a bytes + SplitMix64 finalizer).
 /// Canonicalizes -0.0f / -0.0 to +0.0 so sign of zero never causes false mismatches.
 class Hasher64 {
 public:
@@ -21,11 +21,10 @@ public:
         state_ *= 0x100000001B3ull;
     }
 
+    // Word-at-a-time mixing (one multiply per word instead of one per byte). writeBytes()/hashBytes64()
+    // stay byte-wise FNV-1a, so persisted checksums (e.g. .cyphys blobs) are unaffected.
     void writeU32(uint32_t v) noexcept {
-        writeU8(static_cast<uint8_t>(v & 0xFFu));
-        writeU8(static_cast<uint8_t>((v >> 8) & 0xFFu));
-        writeU8(static_cast<uint8_t>((v >> 16) & 0xFFu));
-        writeU8(static_cast<uint8_t>((v >> 24) & 0xFFu));
+        writeU64(static_cast<uint64_t>(v) | 0x0000000100000000ull);
     }
 
     void writeI32(int32_t v) noexcept {
@@ -33,8 +32,7 @@ public:
     }
 
     void writeU64(uint64_t v) noexcept {
-        writeU32(static_cast<uint32_t>(v & 0xFFFFFFFFull));
-        writeU32(static_cast<uint32_t>(v >> 32));
+        state_ = (std::rotl(state_, 23) ^ v) * 0x9E3779B97F4A7C15ull;
     }
 
     void writeI64(int64_t v) noexcept {

@@ -24,7 +24,7 @@ void freeAligned64(std::byte* ptr) noexcept {
 } // namespace
 
 FrameAllocator::FrameAllocator(size_t capacityBytes)
-    : buffer_(allocAligned64(capacityBytes)), capacity_(capacityBytes) {}
+    : capacity_(capacityBytes) {}
 
 FrameAllocator::~FrameAllocator() {
     freeAligned64(buffer_);
@@ -57,8 +57,15 @@ FrameAllocator& FrameAllocator::operator=(FrameAllocator&& other) noexcept {
 }
 
 void* FrameAllocator::allocate(size_t size, size_t alignment) noexcept {
-    if (!buffer_ || size == 0) {
+    if (size == 0 || capacity_ == 0) {
         return nullptr;
+    }
+    if (!buffer_) {
+        try {
+            buffer_ = allocAligned64(capacity_);
+        } catch (...) {
+            return nullptr;
+        }
     }
     if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
         alignment = kCacheLineSize;
@@ -66,10 +73,12 @@ void* FrameAllocator::allocate(size_t size, size_t alignment) noexcept {
     const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(buffer_);
     const uintptr_t curAddr = baseAddr + offset_;
     const uintptr_t alignedAddr = (curAddr + (alignment - 1)) & ~(alignment - 1);
-    const size_t newOffset = static_cast<size_t>(alignedAddr - baseAddr) + size;
-    if (newOffset > capacity_) {
+    const size_t alignedOffset = static_cast<size_t>(alignedAddr - baseAddr);
+    // Overflow-safe capacity check (alignedOffset + size could wrap).
+    if (alignedAddr < curAddr || alignedOffset > capacity_ || size > capacity_ - alignedOffset) {
         return nullptr;
     }
+    const size_t newOffset = alignedOffset + size;
     offset_ = newOffset;
     if (offset_ > peak_) {
         peak_ = offset_;
@@ -77,7 +86,8 @@ void* FrameAllocator::allocate(size_t size, size_t alignment) noexcept {
     return reinterpret_cast<void*>(alignedAddr);
 }
 
-ThreadFrameAllocators::ThreadFrameAllocators(size_t threadCount, size_t bytesPerThread) {
+ThreadFrameAllocators::ThreadFrameAllocators(size_t threadCount, size_t bytesPerThread)
+    : bytesPerThread_(bytesPerThread) {
     const size_t n = threadCount > 0 ? threadCount : 1;
     allocators_.reserve(n);
     for (size_t i = 0; i < n; ++i) {
@@ -87,7 +97,11 @@ ThreadFrameAllocators::ThreadFrameAllocators(size_t threadCount, size_t bytesPer
 
 FrameAllocator& ThreadFrameAllocators::forWorker(size_t workerIndex) noexcept {
     if (workerIndex >= allocators_.size()) {
-        return allocators_[0];
+        thread_local FrameAllocator overflow(0);
+        if (overflow.capacityBytes() == 0) {
+            overflow = FrameAllocator(bytesPerThread_);
+        }
+        return overflow;
     }
     return allocators_[workerIndex];
 }

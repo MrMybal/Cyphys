@@ -6,14 +6,17 @@
 #include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/core/Status.h"
 #include "cyphys/math/Lwc.h"
+#include "cyphys/systems/SkeletalPhysics.h"
 
 #include <cyprisme/core/Types.h>
 #include <cyprisme/math/Lwc.h>
 #include <cyprisme/runtime/Asset.h>
+#include <cyprisme/runtime/DynamicRefit.h>
 #include <cyprisme/runtime/GeometryExtract.h>
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace cyphys::bridge {
 
@@ -105,5 +108,77 @@ struct CookedCyprismePhysics {
 /// Reads and deserializes `.cyphys` blobs directly from `asset.userChunks` (zero render page decoding needed!).
 [[nodiscard]] Result<CookedCyprismePhysics> readShapesFromUserChunks(
     const cyprisme::CyprismeAsset& asset);
+
+enum class SkeletalBoneShapeMode : uint8_t {
+    /// Fits an oriented CapsuleShape to each bone's weighted vertices (fast, smooth ragdoll/hitboxes).
+    FittedCapsule = 0,
+    /// Cooks a tight per-bone ConvexHullShape via Quickhull from vertices weighted to that bone.
+    PerBoneConvexHull = 1,
+};
+
+struct CyprismeSkeletalCookOptions {
+    SkeletalBoneShapeMode shapeMode = SkeletalBoneShapeMode::FittedCapsule;
+    /// Minimum normalized skin weight [0..1] for a vertex to contribute to a bone's collision hull/capsule.
+    float minBoneWeight = 0.25f;
+    float fallbackBoneRadius = 0.08f;
+    float fallbackBoneHalfHeight = 0.12f;
+    float totalCharacterMass = 75.0f;
+    float defaultSwingLimitRad = 0.7f;
+    float defaultTwistLimitRad = 0.45f;
+    /// Maximum relative spread between the three axis scales of a bind matrix (uniform scale is
+    /// supported and baked into shapes/offsets/anchors; non-uniform scale is rejected).
+    float nonUniformScaleTolerance = 1e-3f;
+    cook::ConvexCookParams convexParams{};
+};
+
+/// Automatically builds a `SkeletalPhysicsAsset` (per-bone Capsules or ConvexHulls + ConeTwist joint hierarchy)
+/// directly from `cyprisme::CyprismeAsset::skeletal` and resident skinned vertex streams.
+///
+/// Scale: bind matrices are composed exactly (full 4x4), so uniform scale anywhere in the hierarchy
+/// (e.g. a rig authored in centimetres under a 0.01 root) is supported: `bindWorldTransform`, shape
+/// dimensions, `shapeLocalOffset` and joint anchors are all expressed in world units, in the
+/// UNSCALED bone frames used by the physics bodies. Non-uniform (beyond `nonUniformScaleTolerance`),
+/// mirrored or degenerate bind matrices and cyclic parent hierarchies return InvalidArgument.
+///
+/// Joint anchor convention (must match SkeletalPhysicsInstance's drive):
+///   - `parentAnchor.position` = child pivot in the parent's bone frame at bind pose,
+///   - `parentAnchor.rotation` = R_bind = parentBind.rotation^-1 * childBind.rotation,
+///   - `childAnchor` = identity,
+/// i.e. both joint frames coincide at bind pose and the cone/twist limits are centred on the bind
+/// pose. For an animation pose with qRel = qParent^-1 * qChild, the angular drive target is
+///   target = parentAnchor.rotation^-1 * qRel * childAnchor.rotation,
+/// which is identity for the bind pose (a rig driven with its bind pose stays put).
+[[nodiscard]] Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
+    const cyprisme::CyprismeAsset& asset,
+    const CyprismeSkeletalCookOptions& options = {});
+
+/// Cooks a deformable `TriangleMeshShape` from one Cyprisme meshlet page whose vertex `i` is page
+/// vertex `i` (the layout required by `refitDeformableMeshFromCyprismePage`). Meshlet ranges and
+/// indices are validated (CorruptData on out-of-range references).
+[[nodiscard]] Result<std::shared_ptr<TriangleMeshShape>> cookDeformableMeshFromCyprismePage(
+    const cyprisme::CyprismeAsset& asset,
+    const cyprisme::MeshletPageData& page,
+    const cook::BvhCookParams& params = {});
+
+/// Evaluates CPU linear-blend skinning via `cyprisme::evaluatePageSkinning` directly into
+/// `scratchCyphys` and refits `targetMesh` BVH4/BVH8 in place (zero allocations once `scratchCyphys`
+/// is sized). `targetMesh` must come from `cookDeformableMeshFromCyprismePage` (same vertex order and
+/// count as the page); otherwise a descriptive InvalidArgument status is returned.
+[[nodiscard]] Status tryRefitDeformableMeshFromCyprismePage(
+    const cyprisme::CyprismeAsset& asset,
+    const cyprisme::MeshletPageData& page,
+    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    TriangleMeshShape& targetMesh,
+    std::vector<Vec3>& scratchCyphys);
+
+/// Boolean convenience wrapper over `tryRefitDeformableMeshFromCyprismePage`.
+/// `scratchDeformed` is no longer used (kept for source compatibility).
+[[nodiscard]] bool refitDeformableMeshFromCyprismePage(
+    const cyprisme::CyprismeAsset& asset,
+    const cyprisme::MeshletPageData& page,
+    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    TriangleMeshShape& targetMesh,
+    std::vector<cyprisme::Vec3>& scratchDeformed,
+    std::vector<Vec3>& scratchCyphys);
 
 } // namespace cyphys::bridge

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "cyphys/math/FpStrictBegin.h"
+
 namespace cyphys {
 
 using WorldPos = Vec3d;
@@ -130,3 +132,5 @@ struct IslandFrame {
 };
 
 } // namespace cyphys
+
+#include "cyphys/math/FpStrictEnd.h"

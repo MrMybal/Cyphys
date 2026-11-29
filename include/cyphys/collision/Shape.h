@@ -38,7 +38,10 @@ struct MassProperties {
 struct LocalRayHit {
     float t = 0.0f;
     Vec3 normal = Vec3::unitY();
+    /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
+    /// Index of the CompoundShape child that was hit (outermost compound), 0xFFFFFFFF when not a compound.
+    uint32_t childIndex = 0xFFFFFFFFu;
     uint16_t materialSlotId = 0;
     float uvU = 0.0f;
     float uvV = 0.0f;

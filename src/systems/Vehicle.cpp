@@ -25,10 +25,18 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const Vec3 up = chassisTf.rotation.rotate(Vec3::unitY());
     const Vec3 down = -up;
 
+    const float throttle = math::clamp(input.throttle, -1.0f, 1.0f);
+    const bool reversing = throttle < 0.0f;
+
     // 1. Update simple automatic multi-gear transmission
     const float fwdSpeed = forwardSpeed();
     const int numGears = static_cast<int>(desc_.gearRatios.size());
-    if (numGears > 0) {
+    if (reversing) {
+        currentGear_ = 1;
+        const float wheelOmega = math::abs(fwdSpeed) / math::max(desc_.wheels[0].wheelRadius, 0.1f);
+        engineRpm_ = math::clamp(900.0f + wheelOmega * desc_.reverseGearRatio * desc_.finalDriveRatio * (60.0f / math::kTwoPi),
+            900.0f, 7000.0f);
+    } else if (numGears > 0) {
         const float wheelOmega = math::abs(fwdSpeed) / math::max(desc_.wheels[0].wheelRadius, 0.1f);
         const float curRatio = desc_.gearRatios[static_cast<size_t>(math::clamp(static_cast<float>(currentGear_ - 1), 0.0f, static_cast<float>(numGears - 1)))]
                              * desc_.finalDriveRatio;
@@ -40,15 +48,18 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         }
     }
 
-    const float throttle = math::clamp(input.throttle, 0.0f, 1.0f);
     const float brake = math::clamp(input.brake, 0.0f, 1.0f);
+    const float brakeAmt = input.handbrake ? 1.0f : brake;
     int drivenCount = 0;
     for (const auto& w : desc_.wheels) {
         if (w.isDriven) ++drivenCount;
     }
-    const float gearRatio = (!desc_.gearRatios.empty())
-        ? desc_.gearRatios[static_cast<size_t>(currentGear_ - 1)] * desc_.finalDriveRatio
-        : desc_.finalDriveRatio;
+    float gearRatio = desc_.finalDriveRatio;
+    if (reversing) {
+        gearRatio = desc_.reverseGearRatio * desc_.finalDriveRatio;
+    } else if (!desc_.gearRatios.empty()) {
+        gearRatio = desc_.gearRatios[static_cast<size_t>(currentGear_ - 1)] * desc_.finalDriveRatio;
+    }
     const float driveTorquePerWheel = (drivenCount > 0)
         ? (desc_.maxEngineTorque * throttle * gearRatio / static_cast<float>(drivenCount))
         : 0.0f;
@@ -62,6 +73,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     for (size_t i = 0; i < desc_.wheels.size(); ++i) {
         const auto& wd = desc_.wheels[i];
         auto& ws = wheelStates_[i];
+        const bool wasInContact = ws.inContact;
         ws.prevCompression = ws.compression;
         ws.steerAngle = wd.isSteerable ? input.steerAngle : 0.0f;
 
@@ -74,6 +86,10 @@ void VehicleController::update(const VehicleInput& input, float dt) {
             ws.contactNormal = hit.normal.normalized(up);
             const float curLen = math::max(0.0f, hit.distance - wd.wheelRadius);
             ws.compression = math::clamp(wd.suspensionRestLength - curLen, 0.0f, wd.suspensionRestLength);
+            if (!wasInContact) {
+                // First contact: no previous compression sample, so no damping spike from (c - 0) / dt.
+                ws.prevCompression = ws.compression;
+            }
             const float compVel = (ws.compression - ws.prevCompression) / dt;
             const float rawF = wd.suspensionStiffness * ws.compression + wd.suspensionDamping * compVel;
             ws.suspensionForce = math::clamp(rawF, 0.0f, wd.maxSuspensionForce);
@@ -117,16 +133,12 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         ws.angularVelocity = vLong / math::max(wd.wheelRadius, 0.1f);
         ws.spinAngle += ws.angularVelocity * dt;
 
-        // Longitudinal force: drive torque + brake/handbrake + rolling resistance
+        // Longitudinal force: drive torque + rolling resistance (brakes are solved below as a velocity constraint)
         float fLong = 0.0f;
         if (wd.isDriven) {
             fLong += driveTorquePerWheel / math::max(wd.wheelRadius, 0.1f);
         }
-        const float brakeAmt = input.handbrake ? 1.0f : brake;
-        if (brakeAmt > 0.0f && math::abs(vLong) > 0.05f) {
-            const float sign = (vLong > 0.0f) ? -1.0f : 1.0f;
-            fLong += sign * (desc_.maxBrakeTorque * brakeAmt / math::max(wd.wheelRadius, 0.1f));
-        } else if (throttle <= 0.01f) {
+        if (brakeAmt <= 0.0f && math::abs(throttle) <= 0.01f) {
             fLong -= vLong * 35.0f; // mild rolling drag
         }
 
@@ -146,6 +158,50 @@ void VehicleController::update(const VehicleInput& input, float dt) {
 
         const Vec3 tireForce = fwdPlane * fLong + rightPlane * fLat;
         world_.applyImpulseAtPoint(desc_.chassisBody, tireForce * dt, ws.contactPoint);
+
+        ws.longitudinalAxis = fwdPlane;
+        ws.brakeImpulseLimit = (brakeAmt > 0.0f)
+            ? math::min(desc_.maxBrakeTorque * brakeAmt / math::max(wd.wheelRadius, 0.1f),
+                        wd.tireGripLongitudinal * suspF) * dt
+            : 0.0f;
+    }
+
+    // 4. Brakes as a velocity constraint (sequential impulses with accumulated clamping): each braked wheel
+    //    drives the longitudinal velocity of its contact point to zero *after* this step's gravity, so a
+    //    stopped car is held statically on a slope and a moving one decelerates without overshooting into
+    //    reverse. The impulse is bounded by the brake torque and by the tire grip (static friction).
+    for (auto& ws : wheelStates_) {
+        ws.brakeImpulse = 0.0f;
+    }
+    if (brakeAmt > 0.0f) {
+        const auto& bodies = world_.bodies();
+        const uint32_t ci = desc_.chassisBody.index;
+        const float invMass = bodies.invMass[ci];
+        if (invMass > 0.0f) {
+            const Mat3 invInertia = bodies.worldInvInertia[ci];
+            const WorldPos com = chassisTf.position + Vec3d(chassisTf.rotation.rotate(bodies.localCom[ci]));
+            const Vec3 gravityDv = world_.gravity() * dt;
+            constexpr int kBrakeIterations = 4;
+            for (int it = 0; it < kBrakeIterations; ++it) {
+                for (auto& ws : wheelStates_) {
+                    if (!ws.inContact || ws.brakeImpulseLimit <= 0.0f) continue;
+                    const Vec3 r = (ws.contactPoint - com).toFloat();
+                    const Vec3& axis = ws.longitudinalAxis;
+                    const Vec3 rxa = r.cross(axis);
+                    const float k = invMass + axis.dot((invInertia * rxa).cross(r));
+                    if (k <= math::kSmallEpsilon) continue;
+                    const Vec3 v = world_.getBodyLinearVelocity(desc_.chassisBody);
+                    const Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
+                    const float err = (v + w.cross(r) + gravityDv).dot(axis);
+                    const float oldImp = ws.brakeImpulse;
+                    ws.brakeImpulse = math::clamp(oldImp - err / k, -ws.brakeImpulseLimit, ws.brakeImpulseLimit);
+                    const float dImp = ws.brakeImpulse - oldImp;
+                    if (dImp != 0.0f) {
+                        world_.applyImpulseAtPoint(desc_.chassisBody, axis * dImp, ws.contactPoint);
+                    }
+                }
+            }
+        }
     }
 }
 

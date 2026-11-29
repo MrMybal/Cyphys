@@ -3,9 +3,43 @@
 namespace cyphys {
 
 Ragdoll::Ragdoll(PhysicsWorld& world, JointManager& joints)
-    : world_(world), joints_(joints) {}
+    : world_(&world), joints_(&joints) {}
 
-bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones) {
+Ragdoll::~Ragdoll() {
+    destroy();
+}
+
+Ragdoll::Ragdoll(Ragdoll&& other) noexcept
+    : world_(other.world_),
+      joints_(other.joints_),
+      boneBodies_(std::move(other.boneBodies_)),
+      boneJoints_(std::move(other.boneJoints_)),
+      descs_(std::move(other.descs_)),
+      exclusions_(std::move(other.exclusions_)) {
+    other.boneBodies_.clear();
+    other.boneJoints_.clear();
+    other.descs_.clear();
+    other.exclusions_.clear();
+}
+
+Ragdoll& Ragdoll::operator=(Ragdoll&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        world_ = other.world_;
+        joints_ = other.joints_;
+        boneBodies_ = std::move(other.boneBodies_);
+        boneJoints_ = std::move(other.boneJoints_);
+        descs_ = std::move(other.descs_);
+        exclusions_ = std::move(other.exclusions_);
+        other.boneBodies_.clear();
+        other.boneJoints_.clear();
+        other.descs_.clear();
+        other.exclusions_.clear();
+    }
+    return *this;
+}
+
+bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfCollision) {
     destroy();
     if (bones.empty()) {
         return false;
@@ -14,8 +48,10 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones) {
     descs_ = bones;
     boneBodies_.resize(bones.size(), BodyId::invalid());
     boneJoints_.resize(bones.size(), ConstraintId::invalid());
+    std::vector<Aabb3d> buildBounds(bones.size(), Aabb3d::empty());
 
-    // Create bone rigid bodies (disable self-collision within ragdoll via Custom0 channel)
+    // Bone rigid bodies. Custom0 blocks itself so that two ragdolls collide; intra-ragdoll pairs are
+    // filtered individually below.
     for (size_t i = 0; i < bones.size(); ++i) {
         BodyDesc bd{};
         bd.motionType = MotionType::Dynamic;
@@ -26,8 +62,23 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones) {
         bd.angularDamping = 0.12f;
         bd.allowSleep = true;
         bd.filter.channel = CollisionChannel::Custom0;
-        bd.filter.blockMask = kAllChannelsMask & ~channelBit(CollisionChannel::Custom0);
-        boneBodies_[i] = world_.createBody(bd);
+        bd.filter.blockMask = kAllChannelsMask;
+        boneBodies_[i] = world_->createBody(bd);
+        if (bd.shape) {
+            buildBounds[i] = bd.transform.transformAabb(bd.shape->localBounds());
+        }
+    }
+
+    // Parent/child pairs and pairs already interpenetrating at build time never collide.
+    for (size_t i = 0; i < bones.size(); ++i) {
+        for (size_t j = i + 1; j < bones.size(); ++j) {
+            const bool adjacent = bones[i].parentIndex == static_cast<int32_t>(j)
+                || bones[j].parentIndex == static_cast<int32_t>(i);
+            if (disableSelfCollision || adjacent || buildBounds[i].overlaps(buildBounds[j])) {
+                world_->addCollisionExclusion(boneBodies_[i], boneBodies_[j]);
+                exclusions_.emplace_back(boneBodies_[i], boneBodies_[j]);
+            }
+        }
     }
 
     // Link each non-root bone to its parent with ConeTwist or Hinge joint
@@ -42,6 +93,7 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones) {
         jd.bodyB = boneBodies_[i];
         jd.localFrameA = bones[i].parentAnchor;
         jd.localFrameB = bones[i].childAnchor;
+        jd.collideConnected = false;
         jd.swingLimitY = bones[i].swingLimitY;
         jd.swingLimitZ = bones[i].swingLimitZ;
         jd.twistLowerLimit = bones[i].twistLower;
@@ -50,23 +102,37 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones) {
         jd.lowerLimit = bones[i].twistLower;
         jd.upperLimit = bones[i].twistUpper;
         jd.enableAngularDrive = (bones[i].maxDriveTorque > 0.0f);
-        jd.targetRelativeRotation = Quat::identity();
+        // Hold the build pose.
+        const Quat qRel = bones[static_cast<size_t>(parentIdx)].initialTransform.rotation.conjugate()
+            * bones[i].initialTransform.rotation;
+        jd.targetRelativeRotation = (bones[i].parentAnchor.rotation.conjugate() * qRel
+            * bones[i].childAnchor.rotation).normalized();
         jd.driveStiffness = bones[i].driveStiffness;
         jd.driveDamping = bones[i].driveDamping;
         jd.maxDriveTorque = bones[i].maxDriveTorque;
-        boneJoints_[i] = joints_.createJoint(jd);
+        boneJoints_[i] = joints_->createJoint(jd);
     }
 
     return true;
 }
 
 void Ragdoll::destroy() {
-    for (auto j : boneJoints_) {
-        if (j.valid()) joints_.destroyJoint(j);
+    if (world_) {
+        for (const auto& [a, b] : exclusions_) {
+            world_->removeCollisionExclusion(a, b);
+        }
     }
-    for (auto b : boneBodies_) {
-        if (b.valid()) world_.destroyBody(b);
+    if (joints_) {
+        for (auto j : boneJoints_) {
+            if (j.valid()) joints_->destroyJoint(j);
+        }
     }
+    if (world_) {
+        for (auto b : boneBodies_) {
+            if (b.valid()) world_->destroyBody(b);
+        }
+    }
+    exclusions_.clear();
     boneJoints_.clear();
     boneBodies_.clear();
     descs_.clear();
@@ -77,8 +143,12 @@ void Ragdoll::driveToPose(const std::vector<Quat>& targetLocalRotations) {
         ? targetLocalRotations.size() : boneJoints_.size();
     for (size_t i = 0; i < n; ++i) {
         if (boneJoints_[i].valid()) {
-            joints_.setAngularDriveEnabled(boneJoints_[i], true);
-            joints_.setAngularDriveTarget(boneJoints_[i], targetLocalRotations[i]);
+            // Joints.cpp drives qFrameB toward qFrameA * target with qFrame = qBody * anchor.rot, so the
+            // body-relative target must be expressed in the anchor frames.
+            const Quat target = (descs_[i].parentAnchor.rotation.conjugate() * targetLocalRotations[i]
+                * descs_[i].childAnchor.rotation).normalized();
+            joints_->setAngularDriveEnabled(boneJoints_[i], true);
+            joints_->setAngularDriveTarget(boneJoints_[i], target);
         }
     }
 }
@@ -86,7 +156,7 @@ void Ragdoll::driveToPose(const std::vector<Quat>& targetLocalRotations) {
 void Ragdoll::setMotorsEnabled(bool enabled) {
     for (auto j : boneJoints_) {
         if (j.valid()) {
-            joints_.setAngularDriveEnabled(j, enabled);
+            joints_->setAngularDriveEnabled(j, enabled);
         }
     }
 }
@@ -101,14 +171,14 @@ ConstraintId Ragdoll::boneJoint(size_t idx) const noexcept {
 
 WorldTransform Ragdoll::boneTransform(size_t idx) const noexcept {
     if (idx >= boneBodies_.size()) return WorldTransform::identity();
-    return world_.getBodyTransform(boneBodies_[idx]);
+    return world_->getBodyTransform(boneBodies_[idx]);
 }
 
 bool Ragdoll::isFinite() const noexcept {
     for (auto b : boneBodies_) {
-        const auto tf = world_.getBodyTransform(b);
-        const auto v = world_.getBodyLinearVelocity(b);
-        const auto w = world_.getBodyAngularVelocity(b);
+        const auto tf = world_->getBodyTransform(b);
+        const auto v = world_->getBodyLinearVelocity(b);
+        const auto w = world_->getBodyAngularVelocity(b);
         if (!tf.position.isFinite() || !tf.rotation.isFinite() || !v.isFinite() || !w.isFinite()) {
             return false;
         }

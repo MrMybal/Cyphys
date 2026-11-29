@@ -4,6 +4,35 @@
 
 namespace cyphys {
 
+namespace {
+
+/// Cast distance below which a shape-cast hit is treated as an initial overlap (left to the discrete solver).
+constexpr float kInitialOverlapDistance = 1e-4f;
+
+struct CcdIgnoreContext {
+    const BodyStorage* bodies = nullptr;
+    const CcdSettings* settings = nullptr;
+    BodyId self = BodyId::invalid();
+};
+
+/// Rejected inside the query itself, so the cast returns the first body that can actually stop the CCD body:
+/// a trigger, a non-blocking body or an excluded pair (e.g. the joint partner) in front of a wall must not
+/// hide the wall.
+bool ccdIgnoreBody(const void* user, BodyId id) {
+    const auto& ctx = *static_cast<const CcdIgnoreContext*>(user);
+    const BodyStorage& bodies = *ctx.bodies;
+    if (!bodies.isValid(id)) return false;
+    const uint32_t idx = id.index;
+    if (bodies.isTrigger[idx] != 0) return true;
+    if (CollisionFilter::evaluatePair(bodies.filters[ctx.self.index], bodies.filters[idx]) != CollisionResponse::Block) {
+        return true;
+    }
+    return ctx.settings->isPairExcluded != nullptr
+        && ctx.settings->isPairExcluded(ctx.settings->pairExclusionUser, ctx.self, id);
+}
+
+} // namespace
+
 void CcdSystem::resolveFastBodies(
     BodyStorage& bodies,
     const SceneQueries& queries,
@@ -15,101 +44,142 @@ void CcdSystem::resolveFastBodies(
     }
 
     const uint32_t n = bodies.slotCount();
+    const uint32_t maxIterations = (settings.maxToiIterations > 0u) ? settings.maxToiIterations : 1u;
     for (uint32_t i = 0; i < n; ++i) {
         if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) continue;
-        if (bodies.sleeping[i] || !bodies.ccdEnabled[i] || !bodies.shapes[i]) continue;
+        if (bodies.sleeping[i] || !bodies.ccdEnabled[i] || !bodies.shapes[i] || bodies.isTrigger[i]) continue;
 
-        const Vec3 vel = bodies.linearVelocityAt(i);
         const Vec3 angVel = bodies.angularVelocityAt(i);
-        const Vec3 disp = vel * dt;
-        const float dispLen = disp.length();
-
         const Aabb3f localBox = bodies.shapes[i]->localBounds();
         const Vec3 ext = localBox.extents();
         const float minExt = math::max(math::min(ext.x, math::min(ext.y, ext.z)), 1e-3f);
         const float maxRadius = ext.length();
-        const float angDisp = angVel.length() * maxRadius * dt;
 
-        // Trigger CCD when linear + angular sweep exceeds fraction of inner radius
-        if (dispLen + angDisp <= minExt * settings.motionThresholdFraction) {
-            continue;
-        }
-        if (dispLen <= math::kSmallEpsilon) {
-            continue;
+        {
+            const float dispLen0 = bodies.linearVelocityAt(i).length() * dt;
+            const float angDisp = angVel.length() * maxRadius * dt;
+            // Trigger CCD when linear + angular sweep exceeds fraction of inner radius
+            if (dispLen0 + angDisp <= minExt * settings.motionThresholdFraction || dispLen0 <= math::kSmallEpsilon) {
+                continue;
+            }
         }
 
         const BodyId id = bodies.idAt(i);
-        const WorldTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
-        const Vec3 dir = disp * (1.0f / dispLen);
-
         QueryFilter qf{};
         qf.complexity = QueryComplexity::Any;
         qf.filter = bodies.filters[i];
         qf.ignoreBody = id;
+        const CcdIgnoreContext ignoreCtx{&bodies, &settings, id};
+        qf.ignoreFn = &ccdIgnoreBody;
+        qf.ignoreUser = &ignoreCtx;
 
-        ShapeCastHit hit{};
-        if (!queries.shapeCast(*bodies.shapes[i], startTf, dir, dispLen, qf, hit)) {
-            continue;
-        }
+        for (uint32_t iter = 0; iter < maxIterations; ++iter) {
+            const Vec3 vel = bodies.linearVelocityAt(i);
+            const Vec3 disp = vel * dt;
+            const float dispLen = disp.length();
+            if (dispLen <= math::kSmallEpsilon || dispLen <= minExt * settings.motionThresholdFraction * 0.5f) {
+                break;
+            }
+            const WorldTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
+            const Vec3 dir = disp * (1.0f / dispLen);
 
-        // Clamp position to TOI minus small skin backoff so body never tunnels through obstacle
-        const float skinFrac = math::clamp(settings.impactSkin / dispLen, 0.0f, hit.fraction);
-        const float safeFrac = math::max(0.0f, hit.fraction - skinFrac);
-        const WorldPos toiPos = startTf.position + Vec3d(disp) * static_cast<double>(safeFrac);
-        const Quat toiRot = startTf.rotation.integrate(angVel, dt * safeFrac);
-        bodies.setPositionAt(i, toiPos);
-        bodies.setRotationAt(i, toiRot);
-        bodies.updateWorldInertia(i);
+            bool found = false;
+            BodyId hitBody = BodyId::invalid();
+            float hitFraction = 1.0f;
+            Vec3 hitNormal = -dir;
+            WorldPos hitPoint = startTf.position;
 
-        // Compute elastic/frictional impact impulse against hit body
-        Vec3 hitVel = Vec3::zero();
-        float invMassHit = 0.0f;
-        float combinedRestitution = bodies.materials[i].restitution;
-        float combinedFriction = bodies.materials[i].friction;
-        uint32_t hitIdx = kInvalidIndex;
-
-        if (bodies.isValid(hit.bodyId)) {
-            hitIdx = hit.bodyId.index;
-            hitVel = bodies.linearVelocityAt(hitIdx);
-            invMassHit = bodies.invMass[hitIdx];
-            combinedRestitution = math::max(combinedRestitution, bodies.materials[hitIdx].restitution);
-            combinedFriction = math::safeSqrt(combinedFriction * bodies.materials[hitIdx].friction);
-        }
-
-        Vec3 normal = hit.normal.normalized(-dir);
-        if (normal.dot(dir) > 0.0f) {
-            normal = -normal; // ensure normal opposes incoming motion
-        }
-
-        const Vec3 relVel = vel - hitVel;
-        const float vn = relVel.dot(normal);
-        if (vn < 0.0f) {
-            const float invMassSum = bodies.invMass[i] + invMassHit;
-            if (invMassSum > math::kSmallEpsilon) {
-                const float jN = -(1.0f + combinedRestitution) * vn / invMassSum;
-                const Vec3 impN = normal * jN;
-
-                // Tangential friction impulse
-                const Vec3 vt = relVel - normal * vn;
-                const float vtLen = vt.length();
-                Vec3 impT = Vec3::zero();
-                if (vtLen > math::kEpsilon && combinedFriction > 0.0f) {
-                    const float jT = math::min(vtLen / invMassSum, combinedFriction * jN);
-                    impT = -(vt * (1.0f / vtLen)) * jT;
-                }
-
-                const Vec3 totalImp = impN + impT;
-                bodies.setLinearVelocityAt(i, vel + totalImp * bodies.invMass[i]);
-                if (hitIdx != kInvalidIndex && invMassHit > 0.0f) {
-                    bodies.setLinearVelocityAt(hitIdx, hitVel - totalImp * invMassHit);
-                    bodies.sleeping[hitIdx] = 0;
-                    bodies.sleepTimer[hitIdx] = 0.0f;
+            ShapeCastHit hit{};
+            const bool castHit = queries.shapeCast(*bodies.shapes[i], startTf, dir, dispLen, qf, hit);
+            if (castHit && hit.fraction * dispLen > kInitialOverlapDistance) {
+                found = true;
+                hitBody = hit.bodyId;
+                hitFraction = hit.fraction;
+                hitNormal = hit.normal;
+                hitPoint = hit.position;
+            } else if (castHit) {
+                // The cast starts overlapping a target (resting / rolling contact): that target is handled by the
+                // discrete solver. Protect against obstacles ahead with a center ray instead of trusting the
+                // degenerate fraction-0 hit (whose normal is just -dir).
+                const WorldPos center = startTf.position + Vec3d(startTf.rotation.rotate(bodies.localCom[i]));
+                RaycastHit ray{};
+                if (queries.raycast(center, dir, dispLen + minExt, qf, ray) && ray.distance > kInitialOverlapDistance) {
+                    const Vec3 rn = ray.normal.normalized(-dir);
+                    const float cosA = math::max(-rn.dot(dir), 1e-3f);
+                    const float travel = ray.distance - minExt / cosA;
+                    if (travel < dispLen) {
+                        found = true;
+                        hitBody = ray.bodyId;
+                        hitFraction = math::clamp(travel / dispLen, 0.0f, 1.0f);
+                        hitNormal = rn;
+                        hitPoint = ray.position;
+                    }
                 }
             }
-        }
+            if (!found) break;
 
-        if (outImpacts) {
-            outImpacts->push_back(CcdImpact{id, hit.bodyId, hit.fraction, hit.position, normal});
+            // Triggers, non-blocking responses and excluded pairs were already rejected by the query (ignoreFn).
+            const uint32_t hitIdx = bodies.isValid(hitBody) ? hitBody.index : kInvalidIndex;
+
+            Vec3 normal = hitNormal.normalized(-dir);
+            if (normal.dot(dir) > 0.0f) {
+                normal = -normal; // ensure normal opposes incoming motion
+            }
+
+            // Shallow impacts are left to the speculative contacts of the discrete solver (no hitch while rolling).
+            const float approach = -normal.dot(dir);
+            const float depthWithoutCcd = (1.0f - hitFraction) * dispLen * approach;
+            if (depthWithoutCcd < 0.5f * minExt) break;
+
+            // Clamp translation to TOI minus small skin backoff so body never tunnels through obstacle.
+            const float skinFrac = math::clamp(settings.impactSkin / dispLen, 0.0f, hitFraction);
+            const float safeFrac = math::max(0.0f, hitFraction - skinFrac);
+            bodies.setPositionAt(i, startTf.position + Vec3d(disp) * static_cast<double>(safeFrac));
+
+            // Elastic/frictional impact impulse against the hit body (linear, at the center of mass).
+            Vec3 hitVel = Vec3::zero();
+            float invMassHit = 0.0f;
+            float restitution = bodies.materials[i].restitution;
+            float friction = bodies.materials[i].friction;
+            float threshold = bodies.materials[i].restitutionThreshold;
+            if (hitIdx != kInvalidIndex) {
+                hitVel = bodies.linearVelocityAt(hitIdx);
+                invMassHit = bodies.invMass[hitIdx];
+                restitution = math::max(restitution, bodies.materials[hitIdx].restitution);
+                friction = math::safeSqrt(friction * bodies.materials[hitIdx].friction);
+                threshold = math::min(threshold, bodies.materials[hitIdx].restitutionThreshold);
+            }
+
+            const Vec3 relVel = vel - hitVel;
+            const float vn = relVel.dot(normal);
+            if (vn < 0.0f) {
+                const float invMassSum = bodies.invMass[i] + invMassHit;
+                if (invMassSum > math::kSmallEpsilon) {
+                    const float e = (-vn > threshold) ? restitution : 0.0f;
+                    const float jN = -(1.0f + e) * vn / invMassSum;
+                    const Vec3 impN = normal * jN;
+
+                    const Vec3 vt = relVel - normal * vn;
+                    const float vtLen = vt.length();
+                    Vec3 impT = Vec3::zero();
+                    if (vtLen > math::kEpsilon && friction > 0.0f) {
+                        const float jT = math::min(vtLen / invMassSum, friction * jN);
+                        impT = -(vt * (1.0f / vtLen)) * jT;
+                    }
+
+                    const Vec3 totalImp = impN + impT;
+                    bodies.setLinearVelocityAt(i, vel + totalImp * bodies.invMass[i]);
+                    if (hitIdx != kInvalidIndex && invMassHit > 0.0f) {
+                        bodies.setLinearVelocityAt(hitIdx, hitVel - totalImp * invMassHit);
+                        bodies.sleeping[hitIdx] = 0;
+                        bodies.sleepTimer[hitIdx] = 0.0f;
+                    }
+                }
+            }
+
+            if (outImpacts) {
+                outImpacts->push_back(CcdImpact{id, hitBody, hitFraction, hitPoint, normal});
+            }
         }
     }
 }

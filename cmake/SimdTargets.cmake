@@ -29,10 +29,12 @@ function(cyphys_configure_simd target_name)
             if(CYPHYS_ENABLE_AVX512 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
                 set(cyphys_avx512 1)
                 target_sources(${target_name} PRIVATE src/simd/Avx512.cpp)
+                # No -mno-fma here: AVX-512F implies FMA in LLVM/GCC, so -mno-fma would also disable AVX-512.
+                # Contraction is already forbidden target-wide by -ffp-contract=off (deterministic builds).
                 if(MSVC)
                     set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
                 else()
-                    set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512cd;-mavx512bw;-mavx512vl;-mno-fma")
+                    set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512cd;-mavx512bw;-mavx512vl")
                 endif()
             endif()
             if(MSVC)

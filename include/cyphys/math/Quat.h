@@ -2,6 +2,8 @@
 
 #include "cyphys/math/Vectors.h"
 
+#include "cyphys/math/FpStrictBegin.h"
+
 namespace cyphys {
 
 struct Quat {
@@ -225,3 +227,5 @@ struct Transform {
 };
 
 } // namespace cyphys
+
+#include "cyphys/math/FpStrictEnd.h"

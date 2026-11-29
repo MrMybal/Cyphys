@@ -2,7 +2,43 @@
 
 #include <algorithm>
 
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#define CYPHYS_CPU_RELAX() _mm_pause()
+#else
+#define CYPHYS_CPU_RELAX() std::this_thread::yield()
+#endif
+
 namespace cyphys {
+
+namespace {
+
+/// Set while the current thread executes chunks of a WorkStealingJobSystem batch: nested parallelFor
+/// calls from inside fn run inline instead of deadlocking on the (non-recursive) dispatch mutex.
+thread_local const WorkStealingJobSystem* tlsActivePool = nullptr;
+thread_local size_t tlsWorkerIndex = 0;
+
+struct ActivePoolScope {
+    const WorkStealingJobSystem* prevPool;
+    size_t prevIndex;
+    ActivePoolScope(const WorkStealingJobSystem* pool, size_t index) noexcept
+        : prevPool(tlsActivePool), prevIndex(tlsWorkerIndex) {
+        tlsActivePool = pool;
+        tlsWorkerIndex = index;
+    }
+    ~ActivePoolScope() {
+        tlsActivePool = prevPool;
+        tlsWorkerIndex = prevIndex;
+    }
+    ActivePoolScope(const ActivePoolScope&) = delete;
+    ActivePoolScope& operator=(const ActivePoolScope&) = delete;
+};
+
+// Short spin before sleeping on the condition variable: physics dispatches several batches per step
+// back-to-back, and a futex wake-up costs several microseconds per worker.
+constexpr int kSpinIterations = 4096;
+
+} // namespace
 
 void SerialJobSystem::parallelFor(
     size_t count,
@@ -46,7 +82,7 @@ WorkStealingJobSystem::~WorkStealingJobSystem() {
     {
         std::lock_guard<std::mutex> lock(wakeMutex_);
         stop_.store(true, std::memory_order_release);
-        ++generation_;
+        generation_.fetch_add(1, std::memory_order_acq_rel);
     }
     wakeCv_.notify_all();
     for (auto& t : threads_) {
@@ -72,7 +108,17 @@ bool WorkStealingJobSystem::executeOneTask(size_t workerIndex) {
         return false;
     }
 
-    (*activeFn_)(chunk.begin, chunk.end, workerIndex);
+    try {
+        const ActivePoolScope scope(this, workerIndex);
+        (*activeFn_)(chunk.begin, chunk.end, workerIndex);
+    } catch (...) {
+        // Keep draining the batch (remainingTasks_ must reach 0 or the caller waits forever);
+        // the first exception is rethrown on the calling thread once the batch has completed.
+        std::lock_guard<std::mutex> lock(errorMutex_);
+        if (!firstError_) {
+            firstError_ = std::current_exception();
+        }
+    }
     remainingTasks_.fetch_sub(1, std::memory_order_acq_rel);
     return true;
 }
@@ -80,16 +126,23 @@ bool WorkStealingJobSystem::executeOneTask(size_t workerIndex) {
 void WorkStealingJobSystem::workerLoop(size_t workerIndex) {
     uint64_t seenGen = 0;
     while (true) {
+        // Fast path: spin briefly for the next batch before blocking.
+        for (int spin = 0; spin < kSpinIterations; ++spin) {
+            if (generation_.load(std::memory_order_acquire) != seenGen || stop_.load(std::memory_order_acquire)) {
+                break;
+            }
+            CYPHYS_CPU_RELAX();
+        }
         {
             std::unique_lock<std::mutex> lock(wakeMutex_);
             wakeCv_.wait(lock, [&]() {
                 return stop_.load(std::memory_order_acquire)
-                    || (batchActive_ && generation_ != seenGen);
+                    || (batchActive_ && generation_.load(std::memory_order_relaxed) != seenGen);
             });
             if (stop_.load(std::memory_order_acquire)) {
                 return;
             }
-            seenGen = generation_;
+            seenGen = generation_.load(std::memory_order_relaxed);
             ++workersInBatch_;
         }
 
@@ -106,6 +159,17 @@ void WorkStealingJobSystem::workerLoop(size_t workerIndex) {
     }
 }
 
+void WorkStealingJobSystem::runInline(
+    size_t count,
+    size_t step,
+    size_t workerIndex,
+    const std::function<void(size_t, size_t, size_t)>& fn) {
+    for (size_t i = 0; i < count; i += step) {
+        const size_t end = (std::min)(i + step, count);
+        fn(i, end, workerIndex);
+    }
+}
+
 void WorkStealingJobSystem::parallelFor(
     size_t count,
     size_t grainSize,
@@ -114,17 +178,29 @@ void WorkStealingJobSystem::parallelFor(
         return;
     }
     const size_t step = grainSize > 0 ? grainSize : 1;
+
+    // Nested call from inside one of our own chunks: run inline on this worker (same chunk layout).
+    if (tlsActivePool == this) {
+        runInline(count, step, tlsWorkerIndex, fn);
+        return;
+    }
     if (workerCount_ == 1 || count <= step) {
-        fn(0, count, 0);
+        const ActivePoolScope scope(this, 0);
+        runInline(count, step, 0, fn);
         return;
     }
 
     std::lock_guard<std::mutex> dispatchLock(dispatchMutex_);
 
     const size_t numChunks = (count + step - 1) / step;
+    const size_t perQueue = (numChunks + workerCount_ - 1) / workerCount_;
     for (size_t i = 0; i < workerCount_; ++i) {
-        queues_[i]->tasks.clear();
-        queues_[i]->head = 0;
+        auto& q = *queues_[i];
+        q.tasks.clear();
+        q.head = 0;
+        if (q.tasks.capacity() < perQueue) {
+            q.tasks.reserve(perQueue * 2); // grows once to the high-water mark, then never reallocates
+        }
     }
 
     // Round-robin distribute chunks across worker queues (steady-state zero allocation).
@@ -138,16 +214,19 @@ void WorkStealingJobSystem::parallelFor(
     {
         std::lock_guard<std::mutex> lock(wakeMutex_);
         activeFn_ = &fn;
+        firstError_ = nullptr;
         remainingTasks_.store(numChunks, std::memory_order_release);
         batchActive_ = true;
-        ++generation_;
+        generation_.fetch_add(1, std::memory_order_acq_rel);
     }
     wakeCv_.notify_all();
 
-    // Caller participates as worker 0.
+    // Caller participates as worker 0. executeOneTask never throws, so the batch is always drained
+    // and closed below before fn (owned by the caller) can go out of scope.
     while (executeOneTask(0)) {
     }
 
+    std::exception_ptr error;
     {
         std::unique_lock<std::mutex> lock(wakeMutex_);
         doneCv_.wait(lock, [&]() {
@@ -155,6 +234,14 @@ void WorkStealingJobSystem::parallelFor(
         });
         batchActive_ = false;
         activeFn_ = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(errorMutex_);
+        error = firstError_;
+        firstError_ = nullptr;
+    }
+    if (error) {
+        std::rethrow_exception(error);
     }
 }
 

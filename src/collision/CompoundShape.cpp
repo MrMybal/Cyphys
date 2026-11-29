@@ -8,10 +8,14 @@ CompoundShape::CompoundShape(std::vector<SubShape> children)
     : children_(std::move(children)) {
     flags_ = ShapeFlag_SimpleCollision;
     bounds_ = Aabb3f::empty();
+    childBounds_.reserve(children_.size());
     for (const auto& c : children_) {
+        Aabb3f cb = Aabb3f::empty(); // empty (never overlaps) for null children
         if (c.shape) {
-            bounds_.expand(c.shape->localBounds().transformed(c.localTransform));
+            cb = c.shape->localBounds().transformed(c.localTransform);
+            bounds_.expand(cb);
         }
+        childBounds_.push_back(cb);
     }
     if (!bounds_.isValid()) {
         bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
@@ -87,7 +91,10 @@ bool CompoundShape::raycastLocal(
                 bestT = childHit.t;
                 bestHit = childHit;
                 bestHit.normal = c.localTransform.transformDir(childHit.normal).normalized(Vec3::unitY());
-                bestHit.subIndex = static_cast<uint32_t>(i);
+                // Keep the leaf feature (triangle index / hull face) and its material slot from the child;
+                // the child index is reported separately (outermost compound wins for nested compounds).
+                bestHit.subIndex = childHit.subIndex;
+                bestHit.childIndex = static_cast<uint32_t>(i);
                 hit = true;
             }
         }

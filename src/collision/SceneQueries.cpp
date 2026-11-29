@@ -1,15 +1,19 @@
 #include "cyphys/collision/SceneQueries.h"
 #include "cyphys/collision/CompoundShape.h"
+#include "cyphys/collision/Gjk.h"
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/collision/TriangleMeshShape.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace cyphys {
 
 namespace {
+
+constexpr uint32_t kNoChild = 0xFFFFFFFFu;
 
 Aabb3d computeEntryWorldBounds(const QueryBodyEntry& entry) noexcept {
     Aabb3f combined = Aabb3f::empty();
@@ -22,186 +26,119 @@ Aabb3d computeEntryWorldBounds(const QueryBodyEntry& entry) noexcept {
     return entry.transform.transformAabb(combined);
 }
 
-// GJK-based conservative sphere/convex overlap test in local frame (fast & exact for convex shapes).
-bool convexOverlapLocal(
-    const Shape& shapeA,
-    const Transform& tfA,
-    const Shape& shapeB,
-    const Transform& tfB) noexcept {
-    auto supportMinkowski = [&](const Vec3& dirWorld) -> Vec3 {
-        const Vec3 dirA = tfA.inverseTransformDir(dirWorld);
-        const Vec3 dirB = tfB.inverseTransformDir(-dirWorld);
-        const Vec3 pA = tfA.transformPoint(shapeA.support(dirA));
-        const Vec3 pB = tfB.transformPoint(shapeB.support(dirB));
-        return pA - pB;
-    };
+// ----------------------------------------------------------------------------
+// Per-thread reusable scratch (no per-call heap allocation once warmed up). A lease that finds the scratch
+// already in use (re-entrant call on the same thread) falls back to a private local vector.
+// ----------------------------------------------------------------------------
+template <typename T>
+struct ScratchVector {
+    std::vector<T> data;
+    bool inUse = false;
+};
 
-    Vec3 dir = tfA.position - tfB.position;
-    if (dir.lengthSq() <= math::kSmallEpsilon) {
-        dir = Vec3::unitX();
-    }
-
-    Vec3 simplex[4];
-    int count = 0;
-    simplex[count++] = supportMinkowski(dir);
-    dir = -simplex[0];
-
-    for (int iter = 0; iter < 32; ++iter) {
-        if (dir.lengthSq() <= math::kSmallEpsilon) {
-            return true;
-        }
-        const Vec3 a = supportMinkowski(dir);
-        if (a.dot(dir) < 0.0f) {
-            return false;
-        }
-        simplex[count++] = a;
-
-        if (count == 2) {
-            const Vec3 b = simplex[0];
-            const Vec3 ab = b - a;
-            const Vec3 ao = -a;
-            if (ab.dot(ao) > 0.0f) {
-                dir = ab.cross(ao).cross(ab);
-                if (dir.lengthSq() <= math::kSmallEpsilon) {
-                    return true;
-                }
-            } else {
-                simplex[0] = a;
-                count = 1;
-                dir = ao;
-            }
-        } else if (count == 3) {
-            const Vec3 b = simplex[1];
-            const Vec3 c = simplex[0];
-            const Vec3 ab = b - a;
-            const Vec3 ac = c - a;
-            const Vec3 ao = -a;
-            const Vec3 abc = ab.cross(ac);
-
-            if (abc.cross(ac).dot(ao) > 0.0f) {
-                if (ac.dot(ao) > 0.0f) {
-                    simplex[1] = a;
-                    count = 2;
-                    dir = ac.cross(ao).cross(ac);
-                } else {
-                    simplex[0] = b;
-                    simplex[1] = a;
-                    count = 2;
-                    dir = ab.cross(ao).cross(ab);
-                }
-            } else if (ab.cross(abc).dot(ao) > 0.0f) {
-                simplex[0] = b;
-                simplex[1] = a;
-                count = 2;
-                dir = ab.cross(ao).cross(ab);
-            } else {
-                if (abc.dot(ao) > 0.0f) {
-                    dir = abc;
-                } else {
-                    std::swap(simplex[0], simplex[1]);
-                    dir = -abc;
-                }
-            }
-        } else if (count == 4) {
-            const Vec3 b = simplex[2];
-            const Vec3 c = simplex[1];
-            const Vec3 d = simplex[0];
-            const Vec3 ab = b - a;
-            const Vec3 ac = c - a;
-            const Vec3 ad = d - a;
-            const Vec3 ao = -a;
-
-            const Vec3 abc = ab.cross(ac);
-            const Vec3 acd = ac.cross(ad);
-            const Vec3 adb = ad.cross(ab);
-
-            if (abc.dot(ao) > 0.0f) {
-                simplex[0] = c;
-                simplex[1] = b;
-                simplex[2] = a;
-                count = 3;
-                dir = abc;
-            } else if (acd.dot(ao) > 0.0f) {
-                simplex[0] = d;
-                simplex[1] = c;
-                simplex[2] = a;
-                count = 3;
-                dir = acd;
-            } else if (adb.dot(ao) > 0.0f) {
-                simplex[0] = b;
-                simplex[1] = d;
-                simplex[2] = a;
-                count = 3;
-                dir = adb;
-            } else {
-                return true;
-            }
+template <typename T>
+class ScratchLease {
+public:
+    explicit ScratchLease(ScratchVector<T>& s) noexcept : scratch_(s.inUse ? nullptr : &s) {
+        if (scratch_) {
+            scratch_->inUse = true;
+            scratch_->data.clear();
         }
     }
-    return false;
+    ~ScratchLease() {
+        if (scratch_) scratch_->inUse = false;
+    }
+    ScratchLease(const ScratchLease&) = delete;
+    ScratchLease& operator=(const ScratchLease&) = delete;
+
+    [[nodiscard]] std::vector<T>& get() noexcept { return scratch_ ? scratch_->data : local_; }
+
+private:
+    ScratchVector<T>* scratch_;
+    std::vector<T> local_;
+};
+
+[[nodiscard]] inline bool isQueryIgnored(const QueryFilter& f, BodyId id) noexcept {
+    return id == f.ignoreBody || (f.ignoreFn != nullptr && f.ignoreFn(f.ignoreUser, id));
 }
 
-class TriangleProxyShape final : public Shape {
-public:
-    Vec3 v0, v1, v2;
-    TriangleProxyShape(const Vec3& a, const Vec3& b, const Vec3& c) noexcept : v0(a), v1(b), v2(c) {}
-    ShapeType type() const noexcept override { return ShapeType::ConvexHull; }
-    bool isConvex() const noexcept override { return true; }
-    Aabb3f localBounds() const noexcept override {
-        Aabb3f b = Aabb3f::empty();
-        b.expand(v0);
-        b.expand(v1);
-        b.expand(v2);
-        return b;
-    }
-    Vec3 support(const Vec3& dir) const noexcept override {
-        const float d0 = v0.dot(dir);
-        const float d1 = v1.dot(dir);
-        const float d2 = v2.dot(dir);
-        if (d0 >= d1 && d0 >= d2) return v0;
-        return (d1 >= d2) ? v1 : v2;
-    }
-    MassProperties computeMassProperties(float) const noexcept override { return {}; }
-    bool raycastLocal(const Vec3&, const Vec3&, float, LocalRayHit&, CpuBackend, const LocalAlphaTestFn&) const override {
-        return false;
-    }
-};
+[[nodiscard]] inline bool isTriggerTarget(const QueryBodyEntry& e, const Shape* s) noexcept {
+    return e.isTrigger || (s != nullptr && (s->flags() & ShapeFlag_Trigger) != 0u);
+}
+
+thread_local ScratchVector<std::pair<double, BodyId>> tlsRayCandidates;
+thread_local ScratchVector<BodyId> tlsBodyCandidates;
+
+// ----------------------------------------------------------------------------
+// Overlap
+// ----------------------------------------------------------------------------
+bool convexOverlap(const GjkConvex& a, const GjkConvex& b) noexcept {
+    const float radii = a.radius + b.radius;
+    const GjkResult g = gjkDistance(a, b, radii);
+    if (g.intersecting) return true;
+    if (g.beyondMaxDistance) return false;
+    return g.coreDistance <= radii;
+}
 
 bool shapeOverlapLocal(
     const Shape& queryShape,
     const Transform& tfQ,
     const Shape& targetShape,
     const Transform& tfT,
-    uint32_t& outSubIndex) {
+    uint32_t& outSubIndex,
+    uint32_t& outChildIndex) {
     outSubIndex = 0;
-    if (queryShape.isConvex() && targetShape.isConvex()) {
-        return convexOverlapLocal(queryShape, tfQ, targetShape, tfT);
-    }
-
-    if (targetShape.type() == ShapeType::Compound) {
-        const auto& comp = static_cast<const CompoundShape&>(targetShape);
+    if (queryShape.type() == ShapeType::Compound) {
+        const auto& comp = static_cast<const CompoundShape&>(queryShape);
         for (size_t i = 0; i < comp.children().size(); ++i) {
             const auto& c = comp.children()[i];
             if (!c.shape) continue;
-            uint32_t dummy = 0;
-            if (shapeOverlapLocal(queryShape, tfQ, *c.shape, tfT * c.localTransform, dummy)) {
-                outSubIndex = static_cast<uint32_t>(i);
+            if (shapeOverlapLocal(*c.shape, tfQ * c.localTransform, targetShape, tfT, outSubIndex, outChildIndex)) {
                 return true;
             }
         }
         return false;
     }
 
-    if (targetShape.type() == ShapeType::TriangleMesh && queryShape.isConvex()) {
+    if (queryShape.isConvex() && targetShape.isConvex()) {
+        return convexOverlap(GjkConvex::fromShapeCore(queryShape, tfQ), GjkConvex::fromShapeCore(targetShape, tfT));
+    }
+
+    if (targetShape.type() == ShapeType::Compound) {
+        const auto& comp = static_cast<const CompoundShape&>(targetShape);
+        const Aabb3f qInComp = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
+        for (size_t i = 0; i < comp.children().size(); ++i) {
+            const auto& c = comp.children()[i];
+            if (!c.shape || !comp.childBounds(i).overlaps(qInComp)) continue;
+            uint32_t sub = 0;
+            uint32_t nestedChild = kNoChild;
+            if (shapeOverlapLocal(queryShape, tfQ, *c.shape, tfT * c.localTransform, sub, nestedChild)) {
+                outSubIndex = sub;
+                outChildIndex = static_cast<uint32_t>(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (!queryShape.isConvex()) {
+        return queryShape.localBounds().transformed(tfQ).overlaps(targetShape.localBounds().transformed(tfT));
+    }
+    const GjkConvex q = GjkConvex::fromShapeCore(queryShape, tfQ);
+
+    if (targetShape.type() == ShapeType::TriangleMesh) {
         const auto& mesh = static_cast<const TriangleMeshShape&>(targetShape);
-        const Transform qInMesh = tfT.inverse() * tfQ;
-        const Aabb3f qBox = queryShape.localBounds().transformed(qInMesh);
+        const Aabb3f qBox = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
         bool hit = false;
         mesh.queryAabbLocal(qBox, [&](uint32_t triIdx) {
             if (hit) return;
             const auto& tri = mesh.triangles()[triIdx];
-            TriangleProxyShape tp{mesh.vertices()[tri.i0], mesh.vertices()[tri.i1], mesh.vertices()[tri.i2]};
-            if (convexOverlapLocal(queryShape, qInMesh, tp, Transform::identity())) {
+            const Vec3 w[3] = {
+                tfT.transformPoint(mesh.vertices()[tri.i0]),
+                tfT.transformPoint(mesh.vertices()[tri.i1]),
+                tfT.transformPoint(mesh.vertices()[tri.i2]),
+            };
+            if (convexOverlap(q, GjkConvex::fromPoints(w, 3))) {
                 hit = true;
                 outSubIndex = triIdx;
             }
@@ -209,17 +146,16 @@ bool shapeOverlapLocal(
         return hit;
     }
 
-    if (targetShape.type() == ShapeType::HeightField && queryShape.isConvex()) {
+    if (targetShape.type() == ShapeType::HeightField) {
         const auto& hf = static_cast<const HeightFieldShape&>(targetShape);
-        const Transform qInHf = tfT.inverse() * tfQ;
-        const Aabb3f qBox = queryShape.localBounds().transformed(qInHf);
+        const Aabb3f qBox = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
         bool hit = false;
-        hf.queryAabbLocal(qBox, [&](const Vec3& v0, const Vec3& v1, const Vec3& v2, uint32_t triId) {
+        hf.queryTrianglesLocal(qBox, [&](const HeightFieldTriangle& ht) {
             if (hit) return;
-            TriangleProxyShape tp{v0, v1, v2};
-            if (convexOverlapLocal(queryShape, qInHf, tp, Transform::identity())) {
+            const Vec3 w[3] = {tfT.transformPoint(ht.v[0]), tfT.transformPoint(ht.v[1]), tfT.transformPoint(ht.v[2])};
+            if (convexOverlap(q, GjkConvex::fromPoints(w, 3))) {
                 hit = true;
-                outSubIndex = triId;
+                outSubIndex = ht.triId;
             }
         });
         return hit;
@@ -228,7 +164,152 @@ bool shapeOverlapLocal(
     return queryShape.localBounds().transformed(tfQ).overlaps(targetShape.localBounds().transformed(tfT));
 }
 
-// Conservative bisection / GJK sweep for convex shape against any target shape in island-local space.
+// ----------------------------------------------------------------------------
+// Shape cast: conservative advancement on exact GJK distances (pure translation).
+// For convex A, B and a linear sweep, d(t) is convex, so the step t += d / (n . disp) never overshoots the
+// time of impact; the loop converges to d <= kToiTolerance without any fixed step count.
+// ----------------------------------------------------------------------------
+constexpr float kToiTolerance = 1e-3f;
+constexpr int kToiMaxIterations = 64;
+
+struct SweepState {
+    const Shape* castShape = nullptr; // convex
+    Transform start = Transform::identity();
+    Vec3 disp = Vec3::zero();
+    float dispLen = 0.0f;
+    bool hit = false;
+    float bestT = 1.0f;
+    Vec3 point = Vec3::zero();
+    Vec3 normal = Vec3::unitY();
+    uint32_t subIndex = 0;
+    uint32_t childIndex = kNoChild;
+};
+
+// Returns true and the TOI (<= maxT) of the convex cast shape against one convex target proxy.
+bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, float& outT, Vec3& outPoint, Vec3& outNormal) {
+    float t = 0.0f;
+    for (int iter = 0; iter <= kToiMaxIterations; ++iter) {
+        const Transform tf{s.start.position + s.disp * t, s.start.rotation};
+        const GjkConvex a = GjkConvex::fromShapeCore(*s.castShape, tf);
+        const float radii = a.radius + target.radius;
+        const float reach = s.dispLen * math::max(0.0f, maxT - t) + radii + kToiTolerance;
+        const GjkResult g = gjkDistance(a, target, reach);
+        if (g.beyondMaxDistance) {
+            return false;
+        }
+        const bool lastIteration = (iter == kToiMaxIterations);
+        if (g.intersecting) {
+            // Initially overlapping (or numerically touching after advancement): penetration normal via EPA.
+            ConvexDistanceResult dr{};
+            Vec3 n = s.disp * (1.0f / s.dispLen);
+            Vec3 pB = tf.position;
+            if (convexSignedDistance(a, target, -1.0f, dr)) {
+                n = dr.normal;
+                pB = dr.pointB;
+            }
+            outT = t;
+            outPoint = pB;
+            outNormal = -n;
+            return true;
+        }
+        const float dist = g.coreDistance - radii;
+        const float closing = s.disp.dot(g.normal);
+        if (dist <= kToiTolerance || lastIteration) {
+            if (t <= 0.0f && dist > 0.0f && closing <= 0.0f) {
+                return false; // touching but separating / sliding: nothing blocks this sweep
+            }
+            outT = t;
+            outPoint = g.coreB - g.normal * target.radius;
+            outNormal = -g.normal;
+            return true;
+        }
+        if (closing <= 1e-9f * s.dispLen) {
+            return false; // moving away or parallel: distance never decreases (convexity)
+        }
+        t += (dist - 0.5f * kToiTolerance) / closing;
+        if (t > maxT) {
+            return false;
+        }
+    }
+    return false;
+}
+
+void offerHit(SweepState& s, float t, const Vec3& p, const Vec3& n, uint32_t sub, uint32_t child) {
+    if (!s.hit || t < s.bestT || (t == s.bestT && (child < s.childIndex || (child == s.childIndex && sub < s.subIndex)))) {
+        s.hit = true;
+        s.bestT = t;
+        s.point = p;
+        s.normal = n;
+        s.subIndex = sub;
+        s.childIndex = child;
+    }
+}
+
+Aabb3f sweptLocalBounds(const SweepState& s, const Transform& targetTf) {
+    const Transform inv = targetTf.inverse();
+    const Aabb3f local = s.castShape->localBounds();
+    Aabb3f box = local.transformed(inv * s.start);
+    const Transform end{s.start.position + s.disp * s.bestT, s.start.rotation};
+    box.expand(local.transformed(inv * end));
+    return box.expanded(kToiTolerance);
+}
+
+void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf, uint32_t childIndex) {
+    if (target.isConvex()) {
+        float t = 0.0f;
+        Vec3 p{}, n{};
+        if (advanceConvex(s, GjkConvex::fromShapeCore(target, targetTf), s.bestT, t, p, n)) {
+            offerHit(s, t, p, n, 0u, childIndex);
+        }
+        return;
+    }
+    if (target.type() == ShapeType::Compound) {
+        const auto& comp = static_cast<const CompoundShape&>(target);
+        for (size_t i = 0; i < comp.children().size(); ++i) {
+            const auto& c = comp.children()[i];
+            if (!c.shape) continue;
+            if (!comp.childBounds(i).overlaps(sweptLocalBounds(s, targetTf))) continue;
+            sweepAgainst(s, *c.shape, targetTf * c.localTransform,
+                         (childIndex == kNoChild) ? static_cast<uint32_t>(i) : childIndex);
+        }
+        return;
+    }
+    if (target.type() == ShapeType::TriangleMesh) {
+        const auto& mesh = static_cast<const TriangleMeshShape&>(target);
+        mesh.queryAabbLocal(sweptLocalBounds(s, targetTf), [&](uint32_t triIdx) {
+            const auto& tri = mesh.triangles()[triIdx];
+            const Vec3 w[3] = {
+                targetTf.transformPoint(mesh.vertices()[tri.i0]),
+                targetTf.transformPoint(mesh.vertices()[tri.i1]),
+                targetTf.transformPoint(mesh.vertices()[tri.i2]),
+            };
+            float t = 0.0f;
+            Vec3 p{}, n{};
+            if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
+                offerHit(s, t, p, n, triIdx, childIndex);
+            }
+        });
+        return;
+    }
+    if (target.type() == ShapeType::HeightField) {
+        const auto& hf = static_cast<const HeightFieldShape&>(target);
+        hf.queryTrianglesLocal(sweptLocalBounds(s, targetTf), [&](const HeightFieldTriangle& ht) {
+            const Vec3 w[3] = {
+                targetTf.transformPoint(ht.v[0]),
+                targetTf.transformPoint(ht.v[1]),
+                targetTf.transformPoint(ht.v[2]),
+            };
+            float t = 0.0f;
+            Vec3 p{}, n{};
+            if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
+                offerHit(s, t, p, n, ht.triId, childIndex);
+            }
+        });
+    }
+}
+
+// Sweeps castShape (convex, or compound of convex children) against one target. Returns the best TOI found
+// that is <= maxFraction.
 bool sweepShapeLocal(
     const Shape& castShape,
     const Transform& startTf,
@@ -239,72 +320,81 @@ bool sweepShapeLocal(
     float& outFraction,
     Vec3& outPoint,
     Vec3& outNormal,
-    uint32_t& outSubIndex) {
-    uint32_t sub = 0;
-    if (shapeOverlapLocal(castShape, startTf, targetShape, targetTf, sub)) {
-        outFraction = 0.0f;
-        outPoint = startTf.position;
-        outNormal = (-disp).normalized(Vec3::unitY());
-        outSubIndex = sub;
-        return true;
-    }
-
+    uint32_t& outSubIndex,
+    uint32_t& outChildIndex) {
     const float dispLen = disp.length();
     if (dispLen <= math::kSmallEpsilon) {
         return false;
     }
+    SweepState s{};
+    s.disp = disp;
+    s.dispLen = dispLen;
+    s.bestT = maxFraction;
 
-    // Coarse marching scaled to castShape minimum extent, refined via binary search to 1e-4 precision.
-    const Vec3 ext = castShape.localBounds().extents();
-    const float minExtent = math::max(math::min(ext.x, math::min(ext.y, ext.z)), 0.05f);
-    const int steps = (std::max)(8, (std::min)(256, static_cast<int>(std::ceil((dispLen * maxFraction) / (minExtent * 0.5f)))));
-    const float dt = maxFraction / static_cast<float>(steps);
-
-    float prevT = 0.0f;
-    for (int s = 1; s <= steps; ++s) {
-        const float curT = (std::min)(maxFraction, static_cast<float>(s) * dt);
-        const Transform curTf{startTf.position + disp * curT, startTf.rotation};
-        if (shapeOverlapLocal(castShape, curTf, targetShape, targetTf, sub)) {
-            float lo = prevT;
-            float hi = curT;
-            uint32_t hitSub = sub;
-            for (int b = 0; b < 14; ++b) {
-                const float mid = 0.5f * (lo + hi);
-                const Transform midTf{startTf.position + disp * mid, startTf.rotation};
-                uint32_t midSub = 0;
-                if (shapeOverlapLocal(castShape, midTf, targetShape, targetTf, midSub)) {
-                    hi = mid;
-                    hitSub = midSub;
-                } else {
-                    lo = mid;
-                }
-            }
-            outFraction = hi;
-            const Vec3 hitCenter = startTf.position + disp * hi;
-            outPoint = hitCenter + castShape.support(startTf.inverseTransformDir(disp));
-            // Estimate surface normal by central finite difference around impact or raycast probe
-            LocalRayHit probe{};
-            const Vec3 localO = targetTf.inverseTransformPoint(startTf.position + disp * lo);
-            const Vec3 localD = targetTf.inverseTransformDir(disp.normalized(Vec3::unitX()));
-            if (targetShape.raycastLocal(localO, localD, dispLen + 2.0f * ext.length(), probe)) {
-                outNormal = targetTf.transformDir(probe.normal).normalized(Vec3::unitY());
-                outPoint = targetTf.transformPoint(localO + localD * probe.t);
-            } else {
-                outNormal = (-disp).normalized(Vec3::unitY());
-            }
-            outSubIndex = hitSub;
-            return true;
+    if (castShape.type() == ShapeType::Compound) {
+        const auto& comp = static_cast<const CompoundShape&>(castShape);
+        for (const auto& c : comp.children()) {
+            if (!c.shape || !c.shape->isConvex()) continue;
+            s.castShape = c.shape.get();
+            s.start = startTf * c.localTransform;
+            sweepAgainst(s, targetShape, targetTf, kNoChild);
         }
-        prevT = curT;
+    } else if (castShape.isConvex()) {
+        s.castShape = &castShape;
+        s.start = startTf;
+        sweepAgainst(s, targetShape, targetTf, kNoChild);
+    } else {
+        return false; // non-convex cast shapes (meshes, heightfields) are not supported
     }
-    return false;
+
+    if (!s.hit) {
+        return false;
+    }
+    outFraction = s.bestT;
+    outPoint = s.point;
+    outNormal = s.normal.normalized(-disp * (1.0f / dispLen));
+    outSubIndex = s.subIndex;
+    outChildIndex = s.childIndex;
+    return true;
 }
 
 } // namespace
 
 void SceneQueries::upsertBody(const QueryBodyEntry& entry) {
-    entries_[entry.bodyId.packed()] = entry;
-    broadPhase_.update(entry.layer, entry.bodyId, computeEntryWorldBounds(entry));
+    const uint64_t key = entry.bodyId.packed();
+    auto it = entries_.find(key);
+    if (it == entries_.end()) {
+        it = entries_.emplace(key, entry).first;
+    } else {
+        QueryBodyEntry& e = it->second;
+        e.transform = entry.transform;
+        e.filter = entry.filter;
+        e.layer = entry.layer;
+        e.isTrigger = entry.isTrigger;
+        // Only touch the shared_ptrs (atomic ref-count traffic) when the shapes actually changed.
+        if (e.simpleShape.get() != entry.simpleShape.get()) e.simpleShape = entry.simpleShape;
+        if (e.complexShape.get() != entry.complexShape.get()) e.complexShape = entry.complexShape;
+        if (e.visibilityShape.get() != entry.visibilityShape.get()) e.visibilityShape = entry.visibilityShape;
+    }
+    broadPhase_.update(it->second.layer, it->second.bodyId, computeEntryWorldBounds(it->second));
+}
+
+bool SceneQueries::updateBodyTransform(BodyId id, const WorldTransform& transform) {
+    const auto it = entries_.find(id.packed());
+    if (it == entries_.end()) {
+        return false;
+    }
+    it->second.transform = transform;
+    broadPhase_.update(it->second.layer, id, computeEntryWorldBounds(it->second));
+    return true;
+}
+
+void SceneQueries::queryAabb(
+    BroadPhaseLayerMask layerMask,
+    const Aabb3d& box,
+    FunctionRef<void(BodyId)> callback) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    broadPhase_.queryAabb(layerMask, box, callback);
 }
 
 void SceneQueries::removeBody(BodyId id) {
@@ -353,15 +443,17 @@ bool SceneQueries::raycast(
     if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return false;
     }
+    std::shared_lock<std::shared_mutex> lock(mutex_);
 
-    std::vector<std::pair<double, BodyId>> candidates;
+    ScratchLease<std::pair<double, BodyId>> lease(tlsRayCandidates);
+    auto& candidates = lease.get();
     broadPhase_.queryRay(
         queryFilter.layerMask,
         origin,
         Vec3d(dirNorm),
         static_cast<double>(maxDistance),
         [&](BodyId id, double tMin) {
-            if (id != queryFilter.ignoreBody) {
+            if (!isQueryIgnored(queryFilter, id)) {
                 candidates.emplace_back(tMin, id);
             }
         });
@@ -370,6 +462,15 @@ bool SceneQueries::raycast(
         if (a.first != b.first) return a.first < b.first;
         return a.second < b.second;
     });
+
+    // One alpha adapter per call (captures by reference: fits std::function's small buffer, no allocation).
+    BodyId currentId = BodyId::invalid();
+    LocalAlphaTestFn localAlpha;
+    if (queryFilter.alphaTest) {
+        localAlpha = [&queryFilter, &currentId](uint32_t triIndex, uint16_t matSlot, float u, float v) {
+            return queryFilter.alphaTest(currentId, triIndex, matSlot, u, v);
+        };
+    }
 
     bool hit = false;
     float bestT = maxDistance;
@@ -388,19 +489,13 @@ bool SceneQueries::raycast(
             continue;
         }
         const Shape* shape = selectShape(entry, queryFilter.complexity);
-        if (!shape) {
+        if (!shape || (!queryFilter.includeTriggers && isTriggerTarget(entry, shape))) {
             continue;
         }
 
         const Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
         const Vec3 localD = entry.transform.rotation.rotateInv(dirNorm);
-
-        LocalAlphaTestFn localAlpha;
-        if (queryFilter.alphaTest) {
-            localAlpha = [&](uint32_t triIndex, uint16_t matSlot, float u, float v) {
-                return queryFilter.alphaTest(id, triIndex, matSlot, u, v);
-            };
-        }
+        currentId = id;
 
         LocalRayHit localHit{};
         if (shape->raycastLocal(localO, localD, bestT, localHit, queryFilter.simdBackend, localAlpha)) {
@@ -411,6 +506,7 @@ bool SceneQueries::raycast(
                 best.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
                 best.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitY());
                 best.subIndex = localHit.subIndex;
+                best.childIndex = localHit.childIndex;
                 best.materialSlotId = localHit.materialSlotId;
                 best.uvU = localHit.uvU;
                 best.uvV = localHit.uvV;
@@ -436,21 +532,31 @@ void SceneQueries::raycastAll(
     if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return;
     }
+    std::shared_lock<std::shared_mutex> lock(mutex_);
 
-    std::vector<BodyId> candidates;
+    ScratchLease<BodyId> lease(tlsBodyCandidates);
+    auto& candidates = lease.get();
     broadPhase_.queryRay(
         queryFilter.layerMask,
         origin,
         Vec3d(dirNorm),
         static_cast<double>(maxDistance),
         [&](BodyId id, double) {
-            if (id != queryFilter.ignoreBody) {
+            if (!isQueryIgnored(queryFilter, id)) {
                 candidates.push_back(id);
             }
         });
 
     std::sort(candidates.begin(), candidates.end());
     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+    BodyId currentId = BodyId::invalid();
+    LocalAlphaTestFn localAlpha;
+    if (queryFilter.alphaTest) {
+        localAlpha = [&queryFilter, &currentId](uint32_t triIndex, uint16_t matSlot, float u, float v) {
+            return queryFilter.alphaTest(currentId, triIndex, matSlot, u, v);
+        };
+    }
 
     for (BodyId id : candidates) {
         const auto it = entries_.find(id.packed());
@@ -460,16 +566,11 @@ void SceneQueries::raycastAll(
             continue;
         }
         const Shape* shape = selectShape(entry, queryFilter.complexity);
-        if (!shape) continue;
+        if (!shape || (!queryFilter.includeTriggers && isTriggerTarget(entry, shape))) continue;
 
         const Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
         const Vec3 localD = entry.transform.rotation.rotateInv(dirNorm);
-        LocalAlphaTestFn localAlpha;
-        if (queryFilter.alphaTest) {
-            localAlpha = [&](uint32_t triIndex, uint16_t matSlot, float u, float v) {
-                return queryFilter.alphaTest(id, triIndex, matSlot, u, v);
-            };
-        }
+        currentId = id;
         LocalRayHit localHit{};
         if (shape->raycastLocal(localO, localD, maxDistance, localHit, queryFilter.simdBackend, localAlpha)) {
             RaycastHit h{};
@@ -478,6 +579,7 @@ void SceneQueries::raycastAll(
             h.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
             h.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitY());
             h.subIndex = localHit.subIndex;
+            h.childIndex = localHit.childIndex;
             h.materialSlotId = localHit.materialSlotId;
             h.uvU = localHit.uvU;
             h.uvV = localHit.uvV;
@@ -502,15 +604,18 @@ bool SceneQueries::shapeCast(
     if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return false;
     }
+    std::shared_lock<std::shared_mutex> lock(mutex_);
 
     const Vec3 disp = dirNorm * maxDistance;
     const WorldTransform endTransform{startTransform.position + Vec3d(disp), startTransform.rotation};
     Aabb3d sweepBox = startTransform.transformAabb(castShape.localBounds());
     sweepBox.expand(endTransform.transformAabb(castShape.localBounds()));
+    sweepBox = sweepBox.expanded(static_cast<double>(kToiTolerance));
 
-    std::vector<BodyId> candidates;
+    ScratchLease<BodyId> lease(tlsBodyCandidates);
+    auto& candidates = lease.get();
     broadPhase_.queryAabb(queryFilter.layerMask, sweepBox, [&](BodyId id) {
-        if (id != queryFilter.ignoreBody) {
+        if (!isQueryIgnored(queryFilter, id)) {
             candidates.push_back(id);
         }
     });
@@ -528,18 +633,20 @@ bool SceneQueries::shapeCast(
         const auto it = entries_.find(id.packed());
         if (it == entries_.end()) continue;
         const QueryBodyEntry& entry = it->second;
-        if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) == CollisionResponse::Ignore) {
+        // Only blocking geometry stops a sweep (Overlap responses are sensors for this purpose).
+        if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) != CollisionResponse::Block) {
             continue;
         }
         const Shape* targetShape = selectShape(entry, queryFilter.complexity);
-        if (!targetShape) continue;
+        if (!targetShape || (!queryFilter.includeTriggers && isTriggerTarget(entry, targetShape))) continue;
 
         const Transform localTarget = frame.toLocal(entry.transform);
         float frac = 1.0f;
         Vec3 pt = Vec3::zero();
         Vec3 norm = Vec3::unitY();
         uint32_t sub = 0;
-        if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub)) {
+        uint32_t child = kNoChild;
+        if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub, child)) {
             if (!hit || frac < bestFrac || (frac == bestFrac && id < best.bodyId)) {
                 bestFrac = frac;
                 best.bodyId = id;
@@ -547,6 +654,7 @@ bool SceneQueries::shapeCast(
                 best.position = frame.toWorld(pt);
                 best.normal = norm;
                 best.subIndex = sub;
+                best.childIndex = child;
                 hit = true;
             }
         }
@@ -564,11 +672,13 @@ void SceneQueries::overlap(
     const QueryFilter& queryFilter,
     std::vector<OverlapHit>& outHits) const {
     outHits.clear();
+    std::shared_lock<std::shared_mutex> lock(mutex_);
     const Aabb3d queryBox = transform.transformAabb(queryShape.localBounds());
 
-    std::vector<BodyId> candidates;
+    ScratchLease<BodyId> lease(tlsBodyCandidates);
+    auto& candidates = lease.get();
     broadPhase_.queryAabb(queryFilter.layerMask, queryBox, [&](BodyId id) {
-        if (id != queryFilter.ignoreBody) {
+        if (!isQueryIgnored(queryFilter, id)) {
             candidates.push_back(id);
         }
     });
@@ -589,8 +699,9 @@ void SceneQueries::overlap(
         if (!targetShape) continue;
 
         uint32_t sub = 0;
-        if (shapeOverlapLocal(queryShape, localQ, *targetShape, frame.toLocal(entry.transform), sub)) {
-            outHits.push_back(OverlapHit{id, sub});
+        uint32_t child = kNoChild;
+        if (shapeOverlapLocal(queryShape, localQ, *targetShape, frame.toLocal(entry.transform), sub, child)) {
+            outHits.push_back(OverlapHit{id, sub, child});
         }
     }
 }

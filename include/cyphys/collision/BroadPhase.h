@@ -1,12 +1,12 @@
 #pragma once
 
 #include "cyphys/collision/Channels.h"
+#include "cyphys/collision/FunctionRef.h"
 #include "cyphys/core/Types.h"
 #include "cyphys/math/Bounds.h"
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -45,12 +45,12 @@ public:
         return nodes_[static_cast<size_t>(proxyId)].bodyId;
     }
 
-    void queryAabb(const Aabb3d& box, const std::function<void(BodyId)>& callback) const;
+    void queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) const;
     void queryRay(
         const Vec3d& origin,
         const Vec3d& dir,
         double maxT,
-        const std::function<void(BodyId, double tMin)>& callback) const;
+        FunctionRef<void(BodyId, double tMin)> callback) const;
 
     [[nodiscard]] size_t leafCount() const noexcept { return leafCount_; }
 
@@ -91,17 +91,23 @@ public:
     void queryAabb(
         BroadPhaseLayerMask layerMask,
         const Aabb3d& box,
-        const std::function<void(BodyId)>& callback) const;
+        FunctionRef<void(BodyId)> callback) const;
 
     void queryRay(
         BroadPhaseLayerMask layerMask,
         const Vec3d& origin,
         const Vec3d& dir,
         double maxT,
-        const std::function<void(BodyId, double tMin)>& callback) const;
+        FunctionRef<void(BodyId, double tMin)> callback) const;
 
     /// Computes deterministically sorted overlapping pairs (Dynamic vs Dynamic + Dynamic vs Static).
+    /// Inactive (sleeping) dynamic proxies do not query the static tree and inactive-vs-inactive dynamic pairs
+    /// are skipped (the narrow phase would discard them anyway); the output stays canonically sorted.
     void computeOverlappingPairs(std::vector<BroadPhasePair>& outPairs) const;
+
+    /// Marks a dynamic proxy as active (awake) or inactive (sleeping). Proxies are active by default; the
+    /// world should call this when a body falls asleep / wakes up. Unknown ids are ignored.
+    void setActive(BodyId id, bool active) noexcept;
 
     [[nodiscard]] size_t count(BroadPhaseLayer layer) const noexcept {
         return trees_[static_cast<size_t>(layer)].leafCount();
@@ -111,11 +117,15 @@ private:
     struct ProxyEntry {
         BroadPhaseLayer layer = BroadPhaseLayer::Dynamic;
         int32_t proxyId = Dbvt::kNullNode;
+        /// Index into dynamicBodies_ (Dynamic layer only): O(1) swap-remove instead of std::find.
+        uint32_t dynamicIndex = 0xFFFFFFFFu;
+        bool active = true;
     };
 
     std::array<Dbvt, static_cast<size_t>(BroadPhaseLayer::Count)> trees_;
     std::unordered_map<uint64_t, ProxyEntry> proxyMap_;
     std::vector<BodyId> dynamicBodies_;
+    uint32_t inactiveDynamicCount_ = 0;
 };
 
 } // namespace cyphys

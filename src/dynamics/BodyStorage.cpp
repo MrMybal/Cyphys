@@ -1,4 +1,7 @@
 #include "cyphys/dynamics/BodyStorage.h"
+#include "cyphys/collision/Shape.h"
+
+#include <cmath>
 
 namespace cyphys {
 
@@ -29,6 +32,7 @@ BodyStorage::BodyStorage(size_t initialCapacity) {
     sleepTimer.reserve(initialCapacity);
     localInvInertia.reserve(initialCapacity);
     worldInvInertia.reserve(initialCapacity);
+    localCom.reserve(initialCapacity);
 
     motionType.reserve(initialCapacity);
     sleeping.reserve(initialCapacity);
@@ -44,8 +48,9 @@ BodyStorage::BodyStorage(size_t initialCapacity) {
     visibilityShapes.reserve(initialCapacity);
     userData.reserve(initialCapacity);
 
-    snapshots_[0].reserve(initialCapacity);
-    snapshots_[1].reserve(initialCapacity);
+    for (auto& snap : snapshots_) {
+        snap.reserve(initialCapacity);
+    }
 }
 
 BodyId BodyStorage::allocate(const BodyDesc& desc) {
@@ -70,6 +75,7 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
         sleepTimer.push_back(0.0f);
         localInvInertia.push_back(Mat3::zero());
         worldInvInertia.push_back(Mat3::zero());
+        localCom.push_back(Vec3::zero());
 
         motionType.push_back(MotionType::Dynamic);
         sleeping.push_back(0);
@@ -111,28 +117,45 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
     visibilityShapes[idx] = desc.visibilityShape;
     userData[idx] = desc.userData;
 
-    if (desc.motionType == MotionType::Dynamic) {
-        MassProperties mp{};
-        if (desc.shape) {
-            mp = desc.shape->computeMassProperties(math::max(desc.material.density, 1e-4f));
-        }
-        float mass = mp.mass;
-        Mat3 inertiaMat = mp.inertia.matrix;
-        if (desc.massOverride > 0.0f) {
-            const float ratio = desc.massOverride / math::max(mp.mass, 1e-6f);
-            mass = desc.massOverride;
-            inertiaMat = inertiaMat * ratio;
-        }
-        invMass[idx] = (mass > 1e-6f) ? (1.0f / mass) : 1.0f;
-        localInvInertia[idx] = inertiaMat.inverse();
-    } else {
-        invMass[idx] = 0.0f;
-        localInvInertia[idx] = Mat3::zero();
-    }
+    computeMassProperties(idx, desc.massOverride);
 
     updateWorldInertia(idx);
     ++activeCount_;
     return BodyId{idx, generations[idx]};
+}
+
+void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexcept {
+    localCom[idx] = Vec3::zero();
+    if (motionType[idx] != MotionType::Dynamic) {
+        invMass[idx] = 0.0f;
+        localInvInertia[idx] = Mat3::zero();
+        return;
+    }
+    MassProperties mp{};
+    const Shape* shape = shapes[idx] ? shapes[idx].get() : complexShapes[idx].get();
+    if (shape) {
+        mp = shape->computeMassProperties(math::max(materials[idx].density, 1e-4f));
+    }
+    float mass = mp.mass;
+    Mat3 inertiaMat = mp.inertia.matrix;
+    const bool shapeMassValid = std::isfinite(mp.mass) && mp.mass > 0.0f;
+    if (massOverride > 0.0f) {
+        if (shapeMassValid) {
+            inertiaMat = inertiaMat * (massOverride / mp.mass);
+        } else {
+            // No usable shape mass: unit-sphere-like inertia scaled by the override mass.
+            inertiaMat = Mat3::diagonal(Vec3{0.4f * massOverride, 0.4f * massOverride, 0.4f * massOverride});
+        }
+        mass = massOverride;
+    } else if (!shapeMassValid) {
+        mass = 1.0f;
+        inertiaMat = Mat3::diagonal(Vec3{0.4f, 0.4f, 0.4f});
+    }
+    invMass[idx] = 1.0f / mass;
+    localInvInertia[idx] = inertiaMat.inverse();
+    if (std::isfinite(mp.centerOfMass.x) && std::isfinite(mp.centerOfMass.y) && std::isfinite(mp.centerOfMass.z)) {
+        localCom[idx] = mp.centerOfMass;
+    }
 }
 
 bool BodyStorage::destroy(BodyId id) {
@@ -166,7 +189,7 @@ void BodyStorage::updateWorldInertia(uint32_t idx) noexcept {
 }
 
 void BodyStorage::publishSnapshot(uint64_t stepIndex) {
-    const uint32_t writeIdx = 1u - readBufferIndex_.load(std::memory_order_relaxed);
+    const uint32_t writeIdx = writerSnapshot_;
     auto& buf = snapshots_[writeIdx];
     buf.clear();
     const uint32_t n = slotCount();
@@ -181,11 +204,18 @@ void BodyStorage::publishSnapshot(uint64_t stepIndex) {
         });
     }
     snapshotStep_[writeIdx] = stepIndex;
-    readBufferIndex_.store(writeIdx, std::memory_order_release);
+    // Hand the freshly written buffer to the shared slot and take back whatever was there.
+    // The consumer-owned buffer is never part of this exchange, so it is never overwritten.
+    const uint32_t prev = middleSnapshot_.exchange(writeIdx | kSnapshotFreshBit, std::memory_order_acq_rel);
+    writerSnapshot_ = prev & kSnapshotIndexMask;
 }
 
 ReadSnapshotView BodyStorage::readSnapshot() const noexcept {
-    const uint32_t idx = readBufferIndex_.load(std::memory_order_acquire);
+    if ((middleSnapshot_.load(std::memory_order_acquire) & kSnapshotFreshBit) != 0) {
+        const uint32_t prev = middleSnapshot_.exchange(readerSnapshot_, std::memory_order_acq_rel);
+        readerSnapshot_ = prev & kSnapshotIndexMask;
+    }
+    const uint32_t idx = readerSnapshot_;
     const auto& buf = snapshots_[idx];
     return ReadSnapshotView{buf.data(), buf.size(), snapshotStep_[idx]};
 }
