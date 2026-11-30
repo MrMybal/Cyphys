@@ -1,6 +1,9 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+# Cyphys is built on CySkalyr, which finds CySokl itself: both install prefixes must be on
+# CMAKE_PREFIX_PATH, in the flavour (static / shared) Cyphys was built with.
+find_dependency(CySkalyr @CySkalyr_VERSION_MAJOR@.@CySkalyr_VERSION_MINOR@ CONFIG)
 if(@CYPHYS_BUILD_CYPRISME_BRIDGE@)
     find_dependency(Cyprisme CONFIG)
 endif()

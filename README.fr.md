@@ -36,7 +36,7 @@ Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques e
 
 ## Installation
 
-Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook utilisent uniquement la bibliothèque standard C++ ; aucune dépendance n'est téléchargée à la configuration CMake.
+Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook reposent sur [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.7 (les mathématiques de Cyngine) et [CySokl](https://github.com/MrMybal/CySokl) 0.2 (sa bibliothèque de fondation). CMake les trouve, dans cet ordre, dans `CYPHYS_CYSKALYR_PREFIX` (un préfixe qui contient les deux), dans `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, ou dans les préfixes d'installation des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `install-shared`, `install-linux`...). Rien n'est téléchargé à la configuration CMake.
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git
@@ -54,11 +54,11 @@ find_package(Cyphys CONFIG REQUIRED)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
 
-Ajoutez le chemin absolu de `build/install` à `CMAKE_PREFIX_PATH` lors de la configuration du consommateur. Vous pouvez aussi intégrer ce dépôt avec `add_subdirectory`.
+Ajoutez le chemin absolu de `build/install` à `CMAKE_PREFIX_PATH` lors de la configuration du consommateur, avec les préfixes de CySkalyr et de CySokl utilisés pour construire Cyphys (même variante, statique ou partagée : une seule copie de chacune par processus). Vous pouvez aussi intégrer ce dépôt avec `add_subdirectory`.
 
 ### Autres configurations et exemples
 
-Les préréglages `portable` et `portable-tests` utilisent Ninja et un compilateur C++20. Le script `scripts/build_android.py` requiert le NDK Android. Ces parcours nécessitent une validation sur la plateforme cible.
+Les préréglages `portable` et `portable-tests` utilisent Ninja et un compilateur C++20 ; `windows-x64-shared` et `portable-shared-tests` lient les versions partagées de CySkalyr et CySokl. Les préfixes installés de CySkalyr contiennent des bibliothèques Release : les préréglages MSVC `windows-x64-debug` et `windows-x64-asan` utilisent des variantes que `python scripts/build_deps.py --config Debug [--asan]` construit dans `build/deps/` depuis le dernier commit des dépôts voisins (`scripts/build.py` et `scripts/validate.py` le font d'eux-mêmes). Le script `scripts/build_android.py` requiert le NDK Android.
 
 Pour construire les quatre exemples, ajoutez `-DCYPHYS_BUILD_EXAMPLES=ON` à la configuration. La CLI fournit `cook`, `inspect`, `bench` et `verify-determinism`.
 
@@ -76,9 +76,10 @@ Téléchargez ou clonez le dépôt, puis ouvrez [Documentation/Documentation.htm
 
 | Bibliothèque · source | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI et exemples ; aucune bibliothèque tierce obligatoire pour Runtime/Cook. |
+| [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI et exemples. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT et notices du lecteur](Documentation/DocData/licenses/CyDoc-MIT.txt) | Génération du manuel et lecteur distribué ; indépendant du moteur C++. |
 | [marked](https://github.com/markedjs/marked), [PrismJS](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | [Textes complets des licences](Documentation/DocData/licenses/) | Génération Markdown, coloration et assemblage ; versions fixées par le lockfile documentaire. |
+| [CySkalyr](https://github.com/MrMybal/CySkalyr), [CySokl](https://github.com/MrMybal/CySokl) | MIT dans leurs paquets | Dépendances externes obligatoires de Runtime et Cook, non vendoriées. |
 | [Cyprisme](https://github.com/MrMybal/Cyprism) | MIT dans le paquet Cyprisme compatible | Dépendance externe optionnelle, non vendoriée ; requise uniquement pour le pont. |
 
 Les notices complètes accompagnent le lecteur et les paquets concernés. La bibliothèque standard et le compilateur conservent les conditions de votre chaîne d'outils.

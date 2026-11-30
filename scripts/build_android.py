@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Cross-compile helper for Cyphys targeting Android ARM64 (NEON enabled, zero external deps)."""
+"""Cross-compile helper for Cyphys targeting Android ARM64 (NEON enabled).
+
+CySkalyr and CySokl come from their sibling install prefixes build/install-android-<abi>[-shared].
+"""
 
 import argparse
 import os
@@ -17,6 +20,7 @@ def main() -> int:
     parser.add_argument("--api", default="26", help="Android API level (default: 26)")
     parser.add_argument("--abi", default="arm64-v8a", help="Android ABI (default: arm64-v8a)")
     parser.add_argument("--build-dir", default=str(ROOT / "build" / "android-arm64"))
+    parser.add_argument("--cyskalyr-shared", action="store_true", help="Link the shared CySkalyr / CySokl")
     args = parser.parse_args()
 
     if not args.ndk:
@@ -43,6 +47,7 @@ def main() -> int:
         "-DCYPHYS_BUILD_TESTS=OFF",
         "-DCYPHYS_BUILD_CLI=OFF",
         "-DCYPHYS_BUILD_CYPRISME_BRIDGE=OFF",
+        f"-DCYPHYS_CYSKALYR_SHARED={'ON' if args.cyskalyr_shared else 'OFF'}",
     ]
     print(">>", " ".join(cfg_cmd), flush=True)
     subprocess.run(cfg_cmd, check=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable build helper for Cyphys (supports presets, optional CyprismeBridge, and install)."""
+"""Portable build helper for Cyphys (presets, CySkalyr flavour, optional CyprismeBridge, install)."""
 
 import argparse
 import os
@@ -35,10 +35,25 @@ def main() -> int:
     parser.add_argument("--with-cyprisme", action="store_true", help="Enable Cyphys::CyprismeBridge")
     parser.add_argument("--cyprisme-prefix", default=os.environ.get("CYPRISME_PREFIX", ""))
     parser.add_argument("--install-prefix", default="", help="Optional cmake --install destination")
+    parser.add_argument("--cyskalyr-shared", action="store_true",
+                        help="Link the shared CySkalyr / CySokl (CYPHYS_CYSKALYR_SHARED=ON)")
+    parser.add_argument("--cyskalyr-prefix", default=None,
+                        help="Install prefix holding CySkalyr and CySokl (default: the sibling checkouts, "
+                             "or build/deps/ for the Debug and ASan presets)")
     args = parser.parse_args()
+
+    # The Debug and ASan presets point at build/deps/ variants: build them when missing.
+    if args.cyskalyr_prefix is None and os.name == "nt" and             (args.preset.endswith("-debug") or args.preset.endswith("-asan")):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from build_deps import build_deps
+        build_deps("Debug", asan=args.preset.endswith("-asan"))
 
     cmake = find_cmake()
     cfg_cmd = [cmake, "--preset", args.preset]
+    if args.cyskalyr_shared:
+        cfg_cmd += ["-DCYPHYS_CYSKALYR_SHARED=ON"]
+    if args.cyskalyr_prefix:
+        cfg_cmd += [f"-DCYPHYS_CYSKALYR_PREFIX={args.cyskalyr_prefix}"]
     if args.with_cyprisme:
         cfg_cmd += ["-DCYPHYS_BUILD_CYPRISME_BRIDGE=ON"]
         if args.cyprisme_prefix:

@@ -36,7 +36,7 @@ Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed tim
 
 ## Installation
 
-Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook use only the C++ standard library; CMake configuration downloads no dependencies.
+Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.7 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.2 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CMake configuration downloads nothing.
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git
@@ -54,11 +54,11 @@ find_package(Cyphys CONFIG REQUIRED)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
 
-Add the absolute `build/install` path to `CMAKE_PREFIX_PATH` when configuring the consumer. You can also integrate this repository with `add_subdirectory`.
+Add the absolute `build/install` path to `CMAKE_PREFIX_PATH` when configuring the consumer, together with the CySkalyr and CySokl prefixes Cyphys was built with (same flavour, static or shared: one copy of each per process). You can also integrate this repository with `add_subdirectory`.
 
 ### Other configurations and examples
 
-The `portable` and `portable-tests` presets use Ninja and a C++20 compiler. `scripts/build_android.py` requires the Android NDK. These paths need validation on the target platform.
+The `portable` and `portable-tests` presets use Ninja and a C++20 compiler; `windows-x64-shared` and `portable-shared-tests` link the shared CySkalyr and CySokl. The installed CySkalyr prefixes hold Release libraries: the MSVC `windows-x64-debug` and `windows-x64-asan` presets use variants that `python scripts/build_deps.py --config Debug [--asan]` builds into `build/deps/` from the last commit of the sibling checkouts (`scripts/build.py` and `scripts/validate.py` do it themselves). `scripts/build_android.py` requires the Android NDK.
 
 To build the four examples, add `-DCYPHYS_BUILD_EXAMPLES=ON` at configure time. The CLI provides `cook`, `inspect`, `bench` and `verify-determinism`.
 
@@ -76,9 +76,10 @@ Download or clone the repository, then open [Documentation/Documentation.html](D
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
-| [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI and examples; no mandatory third-party library for Runtime/Cook. |
+| [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI and examples. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT and reader notices](Documentation/DocData/licenses/CyDoc-MIT.txt) | Manual generation and distributed reader; independent of the C++ engine. |
 | [marked](https://github.com/markedjs/marked), [PrismJS](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | [Full license texts](Documentation/DocData/licenses/) | Build-time Markdown, highlighting and bundling; pinned by the documentation lockfile. |
+| [CySkalyr](https://github.com/MrMybal/CySkalyr), [CySokl](https://github.com/MrMybal/CySokl) | MIT in their packages | Required external dependencies of Runtime and Cook, not vendored. |
 | [Cyprisme](https://github.com/MrMybal/Cyprism) | MIT in the compatible Cyprisme package | Optional external dependency, not vendored; required only for the bridge. |
 
 Full notices accompany the reader and relevant packages. Your standard library and compiler retain their toolchain terms.

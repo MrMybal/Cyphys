@@ -102,7 +102,10 @@ ConstraintId JointManager::createJoint(const JointDesc& desc) {
     if (s.exclusionAdded) {
         world_.addCollisionExclusion(desc.bodyA, desc.bodyB);
     }
-    caches_[idx] = JointCache{};
+    // Copied from a constant rather than assigned from JointCache{}: GCC 13.3 stops with an internal
+    // compiler error (gimplify.cc:774) on that assignment in destroyJoint. Same bits either way.
+    static const JointCache kFreshCache{};
+    caches_[idx] = kFreshCache;
     ++activeCount_;
 
     wakeJointBodies(s);
@@ -119,7 +122,8 @@ bool JointManager::destroyJoint(ConstraintId id) {
     // Removing a joint changes the forces on both bodies: a sleeping chandelier must fall.
     wakeJointBodies(s);
     s.alive = false;
-    caches_[id.index] = JointCache{};
+    static const JointCache kFreshCache{};
+    caches_[id.index] = kFreshCache;
     freeSlots_.push_back(id.index);
     if (activeCount_ > 0) --activeCount_;
     return true;

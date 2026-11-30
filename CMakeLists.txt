@@ -18,6 +18,80 @@ option(CYPHYS_BUILD_CYPRISME_BRIDGE "Build optional Cyphys::CyprismeBridge linki
 option(CYPHYS_BUILD_TESTS "Build Cyphys contract and regression tests" OFF)
 option(CYPHYS_BUILD_MEASUREMENTS "Build Cyphys benchmark measurements" OFF)
 option(CYPHYS_SANITIZE_ADDRESS "Enable AddressSanitizer/UBSan for validation builds" OFF)
+option(CYPHYS_CYSKALYR_SHARED "Link the shared CySkalyr and CySokl libraries instead of the static ones" OFF)
+
+# ---------------------------------------------------------------------------
+# CySkalyr (Cyngine's maths) and CySokl (its foundation library)
+# ---------------------------------------------------------------------------
+# Located, in this order, by:
+#   1. CYPHYS_CYSKALYR_PREFIX: one prefix holding both packages (what scripts/build_deps.py
+#      writes for MSVC Debug and ASan builds);
+#   2. CySkalyr_DIR / CySokl_DIR, or CMAKE_PREFIX_PATH naming CySkalyr;
+#   3. otherwise a Cyngine checkout is assumed: the install prefixes of the sibling CySkalyr and
+#      CySokl repositories, picked by platform and by CYPHYS_CYSKALYR_SHARED (named as CySkalyr's
+#      scripts name them). They hold Release libraries.
+set(CYPHYS_CYSKALYR_PREFIX "" CACHE PATH "Install prefix holding both CySkalyr and CySokl (optional)")
+cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH _cyphys_parent_dir)
+set(CYPHYS_CYNGINE_ROOT "${_cyphys_parent_dir}" CACHE PATH
+    "Directory holding the CySkalyr and CySokl checkouts (used when they are not located otherwise)")
+if(CYPHYS_CYSKALYR_PREFIX)
+    set(_cyphys_dir_pattern "${CYPHYS_CYSKALYR_PREFIX}/lib/cmake/<lib>")
+else()
+    if(ANDROID)
+        set(_cyphys_prefix_name "install-android-${CMAKE_ANDROID_ARCH_ABI}")
+    elseif(WIN32)
+        set(_cyphys_prefix_name "install")
+    else()
+        set(_cyphys_prefix_name "install-linux")
+    endif()
+    if(CYPHYS_CYSKALYR_SHARED)
+        string(APPEND _cyphys_prefix_name "-shared")
+    endif()
+    set(_cyphys_dir_pattern "${CYPHYS_CYNGINE_ROOT}/<lib>/build/${_cyphys_prefix_name}/lib/cmake/<lib>")
+endif()
+if(DEFINED CYPHYS_PREFIX_PATTERN_USED AND NOT CYPHYS_PREFIX_PATTERN_USED STREQUAL _cyphys_dir_pattern)
+    # The prefix or the flavour changed since the last configure: forget what was found before.
+    unset(CySkalyr_DIR CACHE)
+    unset(CySokl_DIR CACHE)
+    unset(CYPHYS_PREFIX_PATTERN_USED CACHE)
+endif()
+if(CYPHYS_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCHES "CySkalyr"))
+    foreach(_cyphys_lib IN ITEMS CySkalyr CySokl)
+        string(REPLACE "<lib>" "${_cyphys_lib}" _cyphys_dir "${_cyphys_dir_pattern}")
+        if(EXISTS "${_cyphys_dir}/${_cyphys_lib}Config.cmake")
+            set(${_cyphys_lib}_DIR "${_cyphys_dir}" CACHE PATH "Directory containing ${_cyphys_lib}Config.cmake" FORCE)
+            set(CYPHYS_PREFIX_PATTERN_USED "${_cyphys_dir_pattern}" CACHE INTERNAL "")
+        elseif(CYPHYS_CYSKALYR_PREFIX)
+            message(FATAL_ERROR "CYPHYS_CYSKALYR_PREFIX=${CYPHYS_CYSKALYR_PREFIX} has no ${_cyphys_lib} package")
+        endif()
+    endforeach()
+endif()
+find_package(CySkalyr 0.7 CONFIG REQUIRED)
+get_target_property(_cyphys_cyskalyr_type CySkalyr::CySkalyr TYPE)
+if(CYPHYS_CYSKALYR_SHARED AND NOT _cyphys_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "CYPHYS_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyphys_cyskalyr_type} "
+                        "CySkalyr: point CySkalyr_DIR and CySokl_DIR at a shared install prefix.")
+elseif(NOT CYPHYS_CYSKALYR_SHARED AND _cyphys_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "CYPHYS_CYSKALYR_SHARED is OFF but ${CySkalyr_DIR} holds a shared CySkalyr: "
+                        "turn the option ON or point CySkalyr_DIR and CySokl_DIR at a static install prefix.")
+endif()
+message(STATUS "Cyphys: CySkalyr ${CySkalyr_VERSION} (${_cyphys_cyskalyr_type}) from ${CySkalyr_DIR}, "
+               "CySokl ${CySokl_VERSION} from ${CySokl_DIR}")
+get_target_property(_cyphys_cyskalyr_configs CySkalyr::CySkalyr IMPORTED_CONFIGURATIONS)
+if(MSVC AND NOT "DEBUG" IN_LIST _cyphys_cyskalyr_configs)
+    message(STATUS "Cyphys: this CySkalyr has no Debug build; MSVC Debug and ASan builds of Cyphys need "
+                   "-DCYPHYS_CYSKALYR_PREFIX=<prefix printed by scripts/build_deps.py>")
+endif()
+
+# Executables linked to the shared CySkalyr on Windows need its DLL and CySokl's next to them.
+function(cyphys_copy_runtime_dlls target_name)
+    if(WIN32 AND CYPHYS_CYSKALYR_SHARED)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endfunction()
 
 function(cyphys_apply_compiler_flags target_name)
     if(MSVC)
@@ -88,6 +162,8 @@ set_target_properties(CyphysRuntime PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 target_compile_features(CyphysRuntime PUBLIC cxx_std_20)
+# CySkalyr propagates -ffp-contract=off to GCC and Clang; MSVC gets /fp:strict below.
+target_link_libraries(CyphysRuntime PUBLIC CySkalyr::CySkalyr)
 target_include_directories(CyphysRuntime
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -159,6 +235,7 @@ if(CYPHYS_BUILD_CLI)
     target_link_libraries(cyphys_cli PRIVATE Cyphys::Cyphys)
     cyphys_apply_compiler_flags(cyphys_cli)
     cyphys_apply_sanitizer(cyphys_cli)
+    cyphys_copy_runtime_dlls(cyphys_cli)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -179,6 +256,12 @@ install(TARGETS ${CYPHYS_EXPORT_TARGETS}
 )
 if(CYPHYS_BUILD_CLI)
     install(TARGETS cyphys_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(CYPHYS_CYSKALYR_SHARED)
+        # The installed tool runs on its own: ship the shared libraries it loads.
+        install(IMPORTED_RUNTIME_ARTIFACTS CySkalyr::CySkalyr CySokl::CySokl
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 endif()
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT CyphysTargets
@@ -219,8 +302,14 @@ if(CYPHYS_BUILD_TESTS)
         target_include_directories(${test_name} PRIVATE src)
         cyphys_apply_compiler_flags(${test_name})
         cyphys_apply_sanitizer(${test_name})
+        cyphys_copy_runtime_dlls(${test_name})
         add_test(NAME ${test_name} COMMAND ${test_name})
     endfunction()
+
+    # CySkalyr is wired in: headers and linked library agree, the float environment is strict.
+    cyphys_add_test(cyphys_cyskalyr_link tests/CySkalyrLink.cpp)
+    target_compile_definitions(cyphys_cyskalyr_link PRIVATE
+        CYPHYS_EXPECT_CYSKALYR_SHARED=$<BOOL:${CYPHYS_CYSKALYR_SHARED}>)
 
     cyphys_add_test(cyphys_contracts tests/Contracts.cpp)
     cyphys_add_test(cyphys_math_lwc_regression tests/MathAndLwcRegression.cpp)
@@ -246,6 +335,7 @@ if(CYPHYS_BUILD_TESTS)
         target_link_libraries(cyphys_cyprisme_bridge_regression PRIVATE Cyphys::CyprismeBridge Cyprisme::Cook)
         cyphys_apply_compiler_flags(cyphys_cyprisme_bridge_regression)
         cyphys_apply_sanitizer(cyphys_cyprisme_bridge_regression)
+        cyphys_copy_runtime_dlls(cyphys_cyprisme_bridge_regression)
         add_test(NAME cyphys_cyprisme_bridge_regression COMMAND cyphys_cyprisme_bridge_regression)
     endif()
 endif()
@@ -255,6 +345,7 @@ if(CYPHYS_BUILD_MEASUREMENTS)
     target_link_libraries(cyphys_measurements PRIVATE Cyphys::Cyphys)
     cyphys_apply_compiler_flags(cyphys_measurements)
     cyphys_apply_sanitizer(cyphys_measurements)
+    cyphys_copy_runtime_dlls(cyphys_measurements)
 endif()
 
 if(CYPHYS_BUILD_EXAMPLES)
@@ -263,6 +354,7 @@ if(CYPHYS_BUILD_EXAMPLES)
         target_link_libraries(${ex_name} PRIVATE Cyphys::Cyphys)
         cyphys_apply_compiler_flags(${ex_name})
         cyphys_apply_sanitizer(${ex_name})
+        cyphys_copy_runtime_dlls(${ex_name})
     endfunction()
 
     cyphys_add_example(cyphys_ex_stacking examples/StackingAndDeterminism.cpp)
