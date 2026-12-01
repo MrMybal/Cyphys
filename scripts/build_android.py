@@ -2,6 +2,10 @@
 """Cross-compile helper for Cyphys targeting Android ARM64 (NEON enabled).
 
 CySkalyr and CySokl come from their sibling install prefixes build/install-android-<abi>[-shared].
+
+The Android build and its installed prefix hold the libraries only, on purpose: no command-line tool
+(CYPHYS_BUILD_CLI=OFF) and no tests. An Android prefix is for linking Cyphys into an application;
+cyphys_cli is built and installed for Windows and Linux. This is not an omission.
 """
 
 import argparse
@@ -15,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build Cyphys for Android ARM64")
+    parser = argparse.ArgumentParser(description="Build Cyphys for Android ARM64 (libraries only: no cyphys_cli, on purpose)")
     parser.add_argument("--ndk", default=os.environ.get("ANDROID_NDK_HOME", ""), help="Path to Android NDK")
     parser.add_argument("--api", default="28", help="Android API level (default: 28)")
     parser.add_argument("--abi", default="arm64-v8a", help="Android ABI (default: arm64-v8a)")
@@ -45,7 +49,7 @@ def main() -> int:
         "-DCYPHYS_DETERMINISTIC=ON",
         "-DCYPHYS_ENABLE_SIMD=ON",
         "-DCYPHYS_BUILD_TESTS=OFF",
-        "-DCYPHYS_BUILD_CLI=OFF",
+        "-DCYPHYS_BUILD_CLI=OFF",  # on purpose: no tool in an Android prefix (see the docstring)
         "-DCYPHYS_BUILD_CYPRISME_BRIDGE=OFF",
         f"-DCYPHYS_CYSKALYR_SHARED={'ON' if args.cyskalyr_shared else 'OFF'}",
     ]
