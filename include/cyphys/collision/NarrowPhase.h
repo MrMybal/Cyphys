@@ -2,7 +2,8 @@
 
 #include "cyphys/collision/Shape.h"
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <array>
 #include <cstdint>
@@ -52,9 +53,9 @@ struct ContactManifold {
 /// CompoundShape, HeightFieldShape, and TriangleMeshShape with anti-ghost active-edge filtering.
 void collideShapes(
     const Shape& shapeA,
-    const Transform& tfA,
+    const cyskalyr::RigidTransform& tfA,
     const Shape& shapeB,
-    const Transform& tfB,
+    const cyskalyr::RigidTransform& tfB,
     float speculativeDistance,
     std::vector<ContactManifold>& outManifolds);
 

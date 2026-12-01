@@ -11,7 +11,8 @@
 #include "cyphys/core/Units.h"
 #include "cyphys/core/Version.h"
 
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include "cyphys/collision/BroadPhase.h"
 #include "cyphys/collision/Channels.h"

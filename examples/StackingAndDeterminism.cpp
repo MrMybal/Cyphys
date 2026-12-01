@@ -16,7 +16,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{4000.0f, 4000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         floorDesc.material.friction = 0.7f;
         (void)world.createBody(floorDesc);
 
@@ -26,7 +26,7 @@ int main() {
             cyphys::BodyDesc bd;
             bd.motionType = cyphys::MotionType::Dynamic;
             bd.shape = box;
-            bd.transform.position = {0.0, 0.0, 50.0 + 100.0 * static_cast<double>(i)};
+            bd.transform.translation = {0.0, 0.0, 50.0 + 100.0 * static_cast<double>(i)};
             bd.material.friction = 0.7f;
             bd.massOverride = 1.0f;
             topBox = world.createBody(bd);
@@ -35,7 +35,7 @@ int main() {
         for (int f = 0; f < 300; ++f) {
             world.step(1.0f / 60.0f);
         }
-        return std::make_pair(world.stateHash64(), world.getBodyTransform(topBox).position);
+        return std::make_pair(world.stateHash64(), world.getBodyTransform(topBox).translation);
     };
 
     cyphys::SerialJobSystem serial;

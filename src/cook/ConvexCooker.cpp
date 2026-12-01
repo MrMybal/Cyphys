@@ -908,7 +908,7 @@ CompoundResult decomposeConvexImpl(
         if (clusters[i].hull) {
             SubShape sub{};
             sub.shape = clusters[i].hull;
-            sub.localTransform = Transform::identity();
+            sub.localTransform = cyskalyr::RigidTransform::identity();
             sub.userTag = static_cast<uint32_t>(i);
             subShapes.push_back(std::move(sub));
         }

@@ -1,7 +1,8 @@
 #pragma once
 
 #include <cyskalyr/geom/Aabb.h>
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 

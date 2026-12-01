@@ -5,7 +5,8 @@
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/core/Status.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/systems/SkeletalPhysics.h"
 
 #include <cyprisme/core/Types.h>

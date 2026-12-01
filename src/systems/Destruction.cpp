@@ -57,7 +57,7 @@ void FractureCluster::buildBoxGrid(
                 bd.motionType = MotionType::Dynamic;
                 bd.shape = shape;
                 bd.massOverride = chunkMass;
-                bd.transform.position = origin + cyskalyr::DVec3{
+                bd.transform.translation = origin + cyskalyr::DVec3{
                     static_cast<double>(x) * step.x,
                     static_cast<double>(y) * step.y,
                     static_cast<double>(z) * step.z,
@@ -73,8 +73,8 @@ void FractureCluster::buildBoxGrid(
         jd.type = JointType::Fixed;
         jd.bodyA = chunks_[a];
         jd.bodyB = chunks_[b];
-        jd.localFrameA.position = offsetFromA;
-        jd.localFrameB.position = -offsetFromA;
+        jd.localFrameA.translation = offsetFromA;
+        jd.localFrameB.translation = -offsetFromA;
         jd.breakForce = bondBreakForce;
         jd.breakTorque = bondBreakTorque;
         const ConstraintId jid = joints_.createJoint(jd);
@@ -97,7 +97,7 @@ void FractureCluster::applyExplosion(const cyskalyr::DVec3& epicenter, float imp
     if (radius <= math::kSmallEpsilon) return;
     for (BodyId id : chunks_) {
         if (!world_.isBodyValid(id)) continue;
-        const cyskalyr::DVec3 delta = world_.getBodyTransform(id).position - epicenter;
+        const cyskalyr::DVec3 delta = world_.getBodyTransform(id).translation - epicenter;
         const double dist = cyskalyr::length(delta);
         if (dist >= static_cast<double>(radius)) continue;
         const cyskalyr::Vec3 dir = (dist > 1e-2) ? cyskalyr::Vec3(cyskalyr::normalizeOr(delta, cyskalyr::DVec3::zero(), 1e-12)) : cyskalyr::Vec3::unitZ(); // cm; at the epicentre: up

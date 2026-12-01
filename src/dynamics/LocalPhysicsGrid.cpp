@@ -45,7 +45,7 @@ void LocalPhysicsGrid::step(float dt) {
     // 1. Advance grid's global LWC position & orientation in double precision
     linearVelocity_ += linearAcceleration_ * dt;
     angularVelocity_ += angularAcceleration_ * dt;
-    transform_.position += cyskalyr::DVec3(linearVelocity_) * static_cast<double>(dt);
+    transform_.translation += cyskalyr::DVec3(linearVelocity_) * static_cast<double>(dt);
     if (cyskalyr::lengthSquared(angularVelocity_) > math::kSmallEpsilon) {
         transform_.rotation = cyskalyr::integrateRotation(transform_.rotation, angularVelocity_, dt);
     }
@@ -58,16 +58,16 @@ void LocalPhysicsGrid::step(float dt) {
     localWorld_.step(dt);
 }
 
-WorldTransform LocalPhysicsGrid::localToWorld(const WorldTransform& localTf) const noexcept {
-    return WorldTransform{
-        transform_.transformPoint(localTf.position),
+cyskalyr::WorldRigidTransform LocalPhysicsGrid::localToWorld(const cyskalyr::WorldRigidTransform& localTf) const noexcept {
+    return cyskalyr::WorldRigidTransform{
+        cyskalyr::transformPoint(transform_, localTf.translation),
         cyskalyr::normalizeOr(transform_.rotation * localTf.rotation, cyskalyr::Quat::identity(), 1e-6f),
     };
 }
 
-WorldTransform LocalPhysicsGrid::worldToLocal(const WorldTransform& worldTf) const noexcept {
-    return WorldTransform{
-        transform_.inverseTransformPointDouble(worldTf.position),
+cyskalyr::WorldRigidTransform LocalPhysicsGrid::worldToLocal(const cyskalyr::WorldRigidTransform& worldTf) const noexcept {
+    return cyskalyr::WorldRigidTransform{
+        cyskalyr::inverseTransformPoint(transform_.widened(), worldTf.translation),
         cyskalyr::normalizeOr(cyskalyr::conjugate(transform_.rotation) * worldTf.rotation, cyskalyr::Quat::identity(), 1e-6f),
     };
 }
@@ -78,7 +78,7 @@ cyskalyr::Vec3 LocalPhysicsGrid::localVelocityToWorld(const cyskalyr::Vec3& loca
 }
 
 cyskalyr::Vec3 LocalPhysicsGrid::worldVelocityToLocal(const cyskalyr::DVec3& worldPos, const cyskalyr::Vec3& worldVel) const noexcept {
-    const cyskalyr::Vec3 rWorld = cyskalyr::Vec3(worldPos - transform_.position);
+    const cyskalyr::Vec3 rWorld = cyskalyr::Vec3(worldPos - transform_.translation);
     const cyskalyr::Vec3 relWorldVel = worldVel - linearVelocity_ - cyskalyr::cross(angularVelocity_, rWorld);
     return cyskalyr::inverseRotate(transform_.rotation, relWorldVel);
 }
@@ -89,14 +89,14 @@ BodyId LocalPhysicsGrid::transferBodyToWorld(BodyId localBodyId, PhysicsWorld& g
     }
     const auto& src = localWorld_.bodies();
     const uint32_t idx = localBodyId.index;
-    const WorldTransform localTf{src.positionAt(idx), src.rotationAt(idx)};
+    const cyskalyr::WorldRigidTransform localTf{src.positionAt(idx), src.rotationAt(idx)};
     const cyskalyr::Vec3 localVel = src.linearVelocityAt(idx);
     const cyskalyr::Vec3 localAngVel = src.angularVelocityAt(idx);
 
     BodyDesc desc{};
     desc.motionType = src.motionType[idx];
     desc.transform = localToWorld(localTf);
-    desc.linearVelocity = localVelocityToWorld(cyskalyr::Vec3(localTf.position), localVel);
+    desc.linearVelocity = localVelocityToWorld(cyskalyr::Vec3(localTf.translation), localVel);
     desc.angularVelocity = angularVelocity_ + cyskalyr::rotate(transform_.rotation, localAngVel);
     desc.shape = src.shapes[idx];
     desc.complexShape = src.complexShapes[idx];
@@ -122,14 +122,14 @@ BodyId LocalPhysicsGrid::transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld
     }
     const auto& src = globalWorld.bodies();
     const uint32_t idx = globalBodyId.index;
-    const WorldTransform worldTf{src.positionAt(idx), src.rotationAt(idx)};
+    const cyskalyr::WorldRigidTransform worldTf{src.positionAt(idx), src.rotationAt(idx)};
     const cyskalyr::Vec3 worldVel = src.linearVelocityAt(idx);
     const cyskalyr::Vec3 worldAngVel = src.angularVelocityAt(idx);
 
     BodyDesc desc{};
     desc.motionType = src.motionType[idx];
     desc.transform = worldToLocal(worldTf);
-    desc.linearVelocity = worldVelocityToLocal(worldTf.position, worldVel);
+    desc.linearVelocity = worldVelocityToLocal(worldTf.translation, worldVel);
     desc.angularVelocity = cyskalyr::inverseRotate(transform_.rotation, worldAngVel - angularVelocity_);
     desc.shape = src.shapes[idx];
     desc.complexShape = src.complexShapes[idx];

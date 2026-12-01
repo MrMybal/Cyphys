@@ -296,8 +296,8 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     const cyskalyr::Quat qB = bodies.rotationAt(iB);
     const cyskalyr::Vec3 comA = dynA ? bodies.localCom[iA] : cyskalyr::Vec3::zero();
     const cyskalyr::Vec3 comB = dynB ? bodies.localCom[iB] : cyskalyr::Vec3::zero();
-    c.r0A = cyskalyr::rotate(qA, desc.localFrameA.position - comA);
-    c.r0B = cyskalyr::rotate(qB, desc.localFrameB.position - comB);
+    c.r0A = cyskalyr::rotate(qA, desc.localFrameA.translation - comA);
+    c.r0B = cyskalyr::rotate(qB, desc.localFrameB.translation - comB);
     const cyskalyr::DVec3 centerA = bodies.positionAt(iA) + cyskalyr::DVec3(cyskalyr::rotate(qA, comA));
     const cyskalyr::DVec3 centerB = bodies.positionAt(iB) + cyskalyr::DVec3(cyskalyr::rotate(qB, comB));
     c.deltaCenter = cyskalyr::Vec3(centerB - centerA);

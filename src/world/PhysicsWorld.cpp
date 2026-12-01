@@ -125,14 +125,14 @@ bool PhysicsWorld::isBodyValid(BodyId id) const noexcept {
     return bodies_.isValid(id);
 }
 
-WorldTransform PhysicsWorld::getBodyTransform(BodyId id) const noexcept {
-    if (!bodies_.isValid(id)) return WorldTransform::identity();
-    return WorldTransform{bodies_.positionAt(id.index), bodies_.rotationAt(id.index)};
+cyskalyr::WorldRigidTransform PhysicsWorld::getBodyTransform(BodyId id) const noexcept {
+    if (!bodies_.isValid(id)) return cyskalyr::WorldRigidTransform::identity();
+    return cyskalyr::WorldRigidTransform{bodies_.positionAt(id.index), bodies_.rotationAt(id.index)};
 }
 
-void PhysicsWorld::setBodyTransform(BodyId id, const WorldTransform& tf) {
+void PhysicsWorld::setBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& tf) {
     if (!bodies_.isValid(id)) return;
-    bodies_.setPositionAt(id.index, tf.position);
+    bodies_.setPositionAt(id.index, tf.translation);
     bodies_.setRotationAt(id.index, tf.rotation);
     bodies_.updateWorldInertia(id.index);
     if (bodies_.motionType[id.index] != MotionType::Static) {
@@ -280,8 +280,8 @@ cyskalyr::Aabb PhysicsWorld::bodyLocalBounds(uint32_t idx) const noexcept {
 void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& predictedDisplacement, bool shapesUnchanged) {
     if (!bodies_.alive[idx]) return;
     const BodyId id = bodies_.idAt(idx);
-    const WorldTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
-    const cyskalyr::DAabb worldBox = cyskalyr::inflated(tf.transformAabb(bodyLocalBounds(idx)), static_cast<double>(solverSettings_.speculativeDistance));
+    const cyskalyr::WorldRigidTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
+    const cyskalyr::DAabb worldBox = cyskalyr::inflated(cyskalyr::transformed(tf, bodyLocalBounds(idx)), static_cast<double>(solverSettings_.speculativeDistance));
     const BroadPhaseLayer layer = motionToLayer(bodies_.motionType[idx]);
     broadPhase_.update(layer, id, worldBox, predictedDisplacement);
 
@@ -400,9 +400,9 @@ void PhysicsWorld::step(float dt) {
                 if (!sA || !sB) continue;
 
                 // Compute collision in pair-local LWC frame centered at body A's cyskalyr::DVec3!
-                const IslandFrame pairFrame{bodies_.positionAt(iA)};
-                const Transform tfA{cyskalyr::Vec3::zero(), bodies_.rotationAt(iA)};
-                const Transform tfB{pairFrame.toLocal(bodies_.positionAt(iB)), bodies_.rotationAt(iB)};
+                const cyskalyr::DVec3 pairOrigin = bodies_.positionAt(iA);
+                const cyskalyr::RigidTransform tfA{cyskalyr::Vec3::zero(), bodies_.rotationAt(iA)};
+                const cyskalyr::RigidTransform tfB{cyskalyr::toCameraRelative(bodies_.positionAt(iB), pairOrigin), bodies_.rotationAt(iB)};
 
                 const size_t startIdx = out.size();
                 collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out);
@@ -596,13 +596,13 @@ void PhysicsWorld::debugDraw(IDebugRenderer& renderer) const {
     const uint32_t n = bodies_.slotCount();
     for (uint32_t i = 0; i < n; ++i) {
         if (!bodies_.alive[i]) continue;
-        const WorldTransform tf{bodies_.positionAt(i), bodies_.rotationAt(i)};
+        const cyskalyr::WorldRigidTransform tf{bodies_.positionAt(i), bodies_.rotationAt(i)};
         const Shape* s = bodies_.shapes[i] ? bodies_.shapes[i].get() : bodies_.complexShapes[i].get();
         if (!s) continue;
         const uint32_t color = (bodies_.motionType[i] == MotionType::Static)
             ? 0xFF888888u
             : (bodies_.sleeping[i] ? 0xFF44AAFFu : 0xFF44FF44u);
-        renderer.drawAabb(tf.transformAabb(s->localBounds()), color);
+        renderer.drawAabb(cyskalyr::transformed(tf, s->localBounds()), color);
     }
 }
 

@@ -13,7 +13,7 @@ CompoundShape::CompoundShape(std::vector<SubShape> children)
     for (const auto& c : children_) {
         cyskalyr::Aabb cb = cyskalyr::Aabb::empty(); // empty (never overlaps) for null children
         if (c.shape) {
-            cb = cyphys::transformed(c.localTransform, c.shape->localBounds());
+            cb = cyskalyr::transformed(c.localTransform, c.shape->localBounds());
             bounds_.expand(cb);
         }
         childBounds_.push_back(cb);
@@ -33,7 +33,7 @@ MassProperties CompoundShape::computeMassProperties(float density) const noexcep
             continue;
         }
         const MassProperties mp = c.shape->computeMassProperties(density);
-        const cyskalyr::Vec3 childCom = c.localTransform.transformPoint(mp.centerOfMass);
+        const cyskalyr::Vec3 childCom = cyskalyr::transformPoint(c.localTransform, mp.centerOfMass);
         totalMass += mp.mass;
         totalVol += mp.volume;
         weightedCom += childCom * mp.mass;
@@ -53,7 +53,7 @@ MassProperties CompoundShape::computeMassProperties(float density) const noexcep
         const MassProperties mp = c.shape->computeMassProperties(density);
         const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(c.localTransform.rotation);
         const cyskalyr::Mat3 rotI = rot * mp.inertia.matrix * cyskalyr::transpose(rot);
-        const cyskalyr::Vec3 r = c.localTransform.transformPoint(mp.centerOfMass) - com;
+        const cyskalyr::Vec3 r = cyskalyr::transformPoint(c.localTransform, mp.centerOfMass) - com;
         const float rSq = cyskalyr::lengthSquared(r);
         // Parallel axis theorem: I_total += R*I*R^T + m * (|r|^2 * E - r * r^T)
         const cyskalyr::Mat3 outer{
@@ -84,14 +84,14 @@ bool CompoundShape::raycastLocal(
         if (!c.shape) {
             continue;
         }
-        const cyskalyr::Vec3 localO = c.localTransform.inverseTransformPoint(origin);
-        const cyskalyr::Vec3 localD = c.localTransform.inverseTransformDir(dir);
+        const cyskalyr::Vec3 localO = cyskalyr::inverseTransformPoint(c.localTransform, origin);
+        const cyskalyr::Vec3 localD = cyskalyr::inverseTransformDirection(c.localTransform, dir);
         LocalRayHit childHit{};
         if (c.shape->raycastLocal(localO, localD, bestT, childHit, simdBackend, alphaTest)) {
             if (childHit.t <= bestT) {
                 bestT = childHit.t;
                 bestHit = childHit;
-                bestHit.normal = cyskalyr::normalizeOr(c.localTransform.transformDir(childHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
+                bestHit.normal = cyskalyr::normalizeOr(cyskalyr::transformDirection(c.localTransform, childHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
                 // Keep the leaf feature (triangle index / hull face) and its material slot from the child;
                 // the child index is reported separately (outermost compound wins for nested compounds).
                 bestHit.subIndex = childHit.subIndex;

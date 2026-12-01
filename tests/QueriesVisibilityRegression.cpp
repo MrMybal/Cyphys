@@ -185,7 +185,7 @@ int main() {
 
     cyphys::QueryBodyEntry entry{};
     entry.bodyId = cyphys::BodyId{1, 1};
-    entry.transform = cyphys::WorldTransform{{-2.5e7, 1.0e7, 0.0}, cyskalyr::Quat::identity()};
+    entry.transform = cyskalyr::WorldRigidTransform{{-2.5e7, 1.0e7, 0.0}, cyskalyr::Quat::identity()};
     entry.layer = cyphys::BroadPhaseLayer::Static;
     entry.filter = {cyphys::CollisionChannel::WorldStatic, cyphys::kAllChannelsMask, 0};
     entry.simpleShape = simpleBox;
@@ -229,7 +229,7 @@ int main() {
 
     // Overlap query
     std::vector<cyphys::OverlapHit> overlaps;
-    scene.overlap(castSphere, {entry.transform.position + cyskalyr::DVec3{0.0, 0.0, 220.0}, cyskalyr::Quat::identity()}, qSimple, overlaps);
+    scene.overlap(castSphere, {entry.transform.translation + cyskalyr::DVec3{0.0, 0.0, 220.0}, cyskalyr::Quat::identity()}, qSimple, overlaps);
     CHECK(overlaps.size() == 1 && overlaps[0].bodyId == entry.bodyId);
 
     // 5. HeightField raycast

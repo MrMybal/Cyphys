@@ -1,7 +1,8 @@
 #pragma once
 
 #include "cyphys/collision/TriangleMeshShape.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -11,7 +12,7 @@
 namespace cyphys {
 
 struct XpbdParticle {
-    cyskalyr::Vec3 position = cyskalyr::Vec3::zero();     // local to soft-body IslandFrame
+    cyskalyr::Vec3 position = cyskalyr::Vec3::zero();     // relative to the soft body's origin()
     cyskalyr::Vec3 prevPosition = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 velocity = cyskalyr::Vec3::zero();
     float invMass = 1.0f;             // 0 = pinned/static
@@ -129,10 +130,11 @@ public:
     [[nodiscard]] const std::vector<XpbdDistanceConstraint>& distanceConstraints() const noexcept { return constraints_; }
     [[nodiscard]] const std::vector<XpbdTetrahedronConstraint>& tetrahedronConstraints() const noexcept { return tetConstraints_; }
     [[nodiscard]] const std::vector<uint32_t>& surfaceIndices() const noexcept { return surfaceIndices_; }
-    [[nodiscard]] const IslandFrame& frame() const noexcept { return frame_; }
+    /// World position the particles are relative to (cm).
+    [[nodiscard]] const cyskalyr::DVec3& origin() const noexcept { return origin_; }
 
     [[nodiscard]] cyskalyr::DVec3 particleWorldPosition(size_t idx) const noexcept {
-        return frame_.toWorld(particles_[idx].position);
+        return cyskalyr::toWorld(particles_[idx].position, origin_);
     }
 
     /// Computes total current signed volume across all tetrahedral elements.
@@ -151,7 +153,7 @@ private:
         uint32_t bodyIndex = 0;
         BodyId bodyId = BodyId::invalid();
         const Shape* shape = nullptr;
-        Transform localTf = Transform::identity(); // body pose in the soft-body frame
+        cyskalyr::RigidTransform localTf = cyskalyr::RigidTransform::identity(); // body pose in the soft-body frame
         cyskalyr::Aabb localBox = cyskalyr::Aabb::empty();         // shape bounds in the soft-body frame, inflated by particleRadius
     };
 
@@ -160,7 +162,7 @@ private:
     void resolveRigidBodyContacts(PhysicsWorld& world, float subDt);
     void updateSolveInvMasses(const PhysicsWorld& world);
 
-    IslandFrame frame_{};
+    cyskalyr::DVec3 origin_{};
     XpbdSettings settings_{};
     std::vector<XpbdParticle> particles_;
     std::vector<XpbdDistanceConstraint> constraints_;

@@ -343,7 +343,7 @@ BoneMat4d mulMat4d(const BoneMat4d& a, const BoneMat4d& b) noexcept {
 /// `tolerance`, relative), mirroring and degenerate / non-finite matrices are rejected.
 Status decomposeBoneMatrix(
     const BoneMat4d& w, float tolerance, const std::string& boneName,
-    WorldTransform& outTf, double& outScale) {
+    cyskalyr::WorldRigidTransform& outTf, double& outScale) {
     const cyskalyr::DVec3 c0{w.m[0], w.m[1], w.m[2]};
     const cyskalyr::DVec3 c1{w.m[4], w.m[5], w.m[6]};
     const cyskalyr::DVec3 c2{w.m[8], w.m[9], w.m[10]};
@@ -368,7 +368,7 @@ Status decomposeBoneMatrix(
     const cyskalyr::DVec3 r2 = cyskalyr::normalizeOr(cyskalyr::cross(r0, c1), cyskalyr::DVec3{0.0, 0.0, 1.0}, 1e-12);
     const cyskalyr::DVec3 r1 = cyskalyr::normalizeOr(cyskalyr::cross(r2, r0), cyskalyr::DVec3{0.0, 1.0, 0.0}, 1e-12);
     const cyskalyr::Mat3 rotMat{cyskalyr::Vec3(r0), cyskalyr::Vec3(r1), cyskalyr::Vec3(r2)};
-    outTf = WorldTransform{cyskalyr::DVec3{t.x, t.y, t.z}, cyskalyr::normalizeOr(cyskalyr::toQuat(rotMat), cyskalyr::Quat::identity(), 1e-6f)};
+    outTf = cyskalyr::WorldRigidTransform{cyskalyr::DVec3{t.x, t.y, t.z}, cyskalyr::normalizeOr(cyskalyr::toQuat(rotMat), cyskalyr::Quat::identity(), 1e-6f)};
     outScale = (s0 + s1 + s2) / 3.0;
     return Status::Ok();
 }
@@ -398,9 +398,9 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
 
     // 1. Bind-pose world matrices: exact (double) composition of the full local matrices, so a scale
     //    anywhere in the hierarchy (e.g. a rig authored in centimetres) moves child pivots correctly.
-    //    Each world matrix is then split into an unscaled WorldTransform + uniform scale.
+    //    Each world matrix is then split into an unscaled world pose (WorldRigidTransform) + uniform scale.
     std::vector<BoneMat4d> bindWorldMats(boneCount);
-    std::vector<WorldTransform> bindWorlds(boneCount, WorldTransform::identity());
+    std::vector<cyskalyr::WorldRigidTransform> bindWorlds(boneCount, cyskalyr::WorldRigidTransform::identity());
     std::vector<uint8_t> computed(boneCount, 0);
     for (size_t pass = 0; pass < boneCount; ++pass) {
         bool anyLeft = false;
@@ -438,7 +438,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
     // per-bone clouds live in the UNSCALED bone frame used by the physics bodies (world units).
     std::vector<float> invBindScale(boneCount, 1.0f);
     for (size_t i = 0; i < boneCount; ++i) {
-        WorldTransform ignored{};
+        cyskalyr::WorldRigidTransform ignored{};
         double s = 1.0;
         Status st = decomposeBoneMatrix(toMat4d(bones[i].inverseBindMatrix), options.nonUniformScaleTolerance, bones[i].name, ignored, s);
         if (!st.ok()) return Result<SkeletalPhysicsAsset>::Error(st.code, "Inverse bind matrix: " + st.message);
@@ -497,7 +497,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             auto hullRes = cook::cookConvexHull(pts, options.convexParams);
             if (hullRes.ok()) {
                 dst.shape = hullRes.value;
-                dst.shapeLocalOffset = Transform::identity();
+                dst.shapeLocalOffset = cyskalyr::RigidTransform::identity();
                 boneVolumes[i] = (cyskalyr::max)(hullRes.value->volume(), 1e-3f); // cm^3
                 totalVol += boneVolumes[i];
                 continue;
@@ -523,14 +523,14 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             const float halfHeight = (cyskalyr::max)(ext[majorAxis] - radius, 2.0f);
 
             dst.shape = std::make_shared<CapsuleShape>(radius, halfHeight);
-            dst.shapeLocalOffset = Transform{center, rotationFromZToAxis(axisVec)};
+            dst.shapeLocalOffset = cyskalyr::RigidTransform{center, rotationFromZToAxis(axisVec)};
             boneVolumes[i] = dst.shape->computeMassProperties(1.0f).volume;
         } else {
             // Fallback capsule oriented toward first child if bone has no skinned vertices
             cyskalyr::Vec3 seg{0.0f, 0.0f, options.fallbackBoneHalfHeight * 2.0f};
             for (size_t c = 0; c < boneCount; ++c) {
                 if (bones[c].parentIndex == static_cast<int32_t>(i)) {
-                    seg = bindWorlds[i].inverseTransformPointFloat(bindWorlds[c].position);
+                    seg = cyskalyr::inverseTransformPoint(bindWorlds[i], bindWorlds[c].translation);
                     break;
                 }
             }
@@ -538,7 +538,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             const float rad = options.fallbackBoneRadius;
             const float hh = (cyskalyr::max)(0.5f * len - rad, 2.0f); // cm
             dst.shape = std::make_shared<CapsuleShape>(rad, hh);
-            dst.shapeLocalOffset = Transform{seg * 0.5f, rotationFromZToAxis(cyskalyr::normalizeOr(seg, cyskalyr::Vec3::unitZ(), 1e-6f))};
+            dst.shapeLocalOffset = cyskalyr::RigidTransform{seg * 0.5f, rotationFromZToAxis(cyskalyr::normalizeOr(seg, cyskalyr::Vec3::unitZ(), 1e-6f))};
             boneVolumes[i] = dst.shape->computeMassProperties(1.0f).volume;
         }
         totalVol += boneVolumes[i];
@@ -556,11 +556,8 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
         if (dst.parentIndex >= 0 && static_cast<size_t>(dst.parentIndex) < boneCount) {
             const auto& pWorld = bindWorlds[static_cast<size_t>(dst.parentIndex)];
             const auto& cWorld = bindWorlds[i];
-            dst.parentAnchor = Transform{
-                pWorld.inverseTransformPointFloat(cWorld.position),
-                cyskalyr::normalizeOr(cyskalyr::conjugate(pWorld.rotation) * cWorld.rotation, cyskalyr::Quat::identity(), 1e-6f),
-            };
-            dst.childAnchor = Transform::identity();
+            dst.parentAnchor = cyskalyr::normalized(cyskalyr::relativeTo(cWorld, pWorld));
+            dst.childAnchor = cyskalyr::RigidTransform::identity();
         }
     }
 

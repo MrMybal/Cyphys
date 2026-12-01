@@ -60,8 +60,8 @@ int main() {
 
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
-            hull, cyphys::Transform{{0, 0, 0}, cyskalyr::Quat::identity()},
-            hull, cyphys::Transform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
+            hull, cyskalyr::RigidTransform{{0, 0, 0}, cyskalyr::Quat::identity()},
+            hull, cyskalyr::RigidTransform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
             0.0f, manifolds);
         CHECK(!manifolds.empty());
         CHECK(manifolds[0].pointCount == 4); // Exact 4-point Sutherland-Hodgman face clipping!
@@ -142,7 +142,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{4000.0f, 4000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         // Joint frames: twist axis (frame X) along the bone's +Y (right), swing axes along its +Z and +X.
@@ -153,14 +153,14 @@ int main() {
         skelAsset.bones[0].name = "Pelvis";
         skelAsset.bones[0].parentIndex = -1;
         skelAsset.bones[0].shape = std::make_shared<cyphys::CapsuleShape>(20.0f, 25.0f);
-        skelAsset.bones[0].bindWorldTransform.position = {0.0, 0.0, 120.0};
+        skelAsset.bones[0].bindWorldTransform.translation = {0.0, 0.0, 120.0};
         skelAsset.bones[0].mass = 18.0f;
         skelAsset.bones[0].hitboxTag = 10;
 
         skelAsset.bones[1].name = "Chest";
         skelAsset.bones[1].parentIndex = 0;
         skelAsset.bones[1].shape = std::make_shared<cyphys::CapsuleShape>(20.0f, 25.0f);
-        skelAsset.bones[1].bindWorldTransform.position = {0.0, 0.0, 180.0};
+        skelAsset.bones[1].bindWorldTransform.translation = {0.0, 0.0, 180.0};
         skelAsset.bones[1].parentAnchor = {{0.0f, 0.0f, 30.0f}, jointFrame};
         skelAsset.bones[1].childAnchor = {{0.0f, 0.0f, -30.0f}, jointFrame};
         skelAsset.bones[1].mass = 15.0f;
@@ -169,18 +169,18 @@ int main() {
         skelAsset.bones[2].name = "Head";
         skelAsset.bones[2].parentIndex = 1;
         skelAsset.bones[2].shape = std::make_shared<cyphys::SphereShape>(18.0f);
-        skelAsset.bones[2].bindWorldTransform.position = {0.0, 0.0, 235.0};
+        skelAsset.bones[2].bindWorldTransform.translation = {0.0, 0.0, 235.0};
         skelAsset.bones[2].parentAnchor = {{0.0f, 0.0f, 35.0f}, jointFrame};
         skelAsset.bones[2].childAnchor = {{0.0f, 0.0f, -20.0f}, jointFrame};
         skelAsset.bones[2].mass = 5.0f;
         skelAsset.bones[2].hitboxTag = 99; // Headshot tag!
 
         cyphys::SkeletalPhysicsInstance skel(world, joints);
-        CHECK(skel.instantiate(skelAsset, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
+        CHECK(skel.instantiate(skelAsset, cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
 
         // Animate skeleton running at +600 cm/s along Y for 10 frames in Kinematic mode
         constexpr float dt = 1.0f / 60.0f;
-        std::vector<cyphys::WorldTransform> animPose(3);
+        std::vector<cyskalyr::WorldRigidTransform> animPose(3);
         for (int f = 1; f <= 10; ++f) {
             const double y = static_cast<double>(f) * 600.0 * static_cast<double>(dt);
             animPose[0] = {{0.0, y, 120.0}, cyskalyr::Quat::identity()};
@@ -214,10 +214,10 @@ int main() {
             world.step(dt);
         }
         CHECK(skel.isFinite());
-        std::vector<cyphys::WorldTransform> readBack;
+        std::vector<cyskalyr::WorldRigidTransform> readBack;
         skel.readBackBoneTransforms(readBack);
         CHECK(readBack.size() == 3);
-        CHECK(readBack[0].position.y > 150.0); // carried forward by inherited running momentum!
+        CHECK(readBack[0].translation.y > 150.0); // carried forward by inherited running momentum!
     }
 
     if (gFailures == 0) {

@@ -17,7 +17,7 @@
 3. Advance kinematic bodies and refresh dynamic DBVT proxies (`cyskalyr::DAabb`).
 4. Compute deterministically sorted overlapping pairs (`MultiLayerBroadPhase`).
 5. Parallel narrow-phase (`IJobSystem::parallelFor`) into fixed-size per-chunk buffers, concatenated in pair order (deterministic for any thread count, no sort). Pairs excluded with `addCollisionExclusion` (e.g. joints with `collideConnected = false`) are skipped.
-6. Build deterministic disjoint islands (`IslandBuilder` union-find with canonical min-index roots and `IslandFrame`).
+6. Build deterministic disjoint islands (`IslandBuilder` union-find with canonical min-index roots; each island has a world origin, `Island::origin`).
 7. Parallel TGS Soft island solve (`TgsSoftSolver::solveIslands`) with substepping, warm-starting, contacts, and `JointManager` hooks.
 8. Sync moved dynamic bodies back to broad-phase and `SceneQueries`.
 9. Dispatch `IContactListener` events (`onContactAdded` / `Persisted` / `Removed`).

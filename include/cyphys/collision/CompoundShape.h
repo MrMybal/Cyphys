@@ -1,7 +1,8 @@
 #pragma once
 
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 #include <memory>
@@ -11,7 +12,7 @@ namespace cyphys {
 
 struct SubShape {
     std::shared_ptr<const Shape> shape;
-    Transform localTransform = Transform::identity();
+    cyskalyr::RigidTransform localTransform = cyskalyr::RigidTransform::identity();
     uint32_t userTag = 0;
 };
 

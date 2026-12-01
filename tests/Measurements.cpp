@@ -112,7 +112,7 @@ void benchScalingMultiCore() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20000.0f, 20000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
@@ -123,7 +123,7 @@ void benchScalingMultiCore() {
                 cyphys::BodyDesc bd;
                 bd.motionType = cyphys::MotionType::Dynamic;
                 bd.shape = box;
-                bd.transform.position = {
+                bd.transform.translation = {
                     cx + static_cast<double>((k / 2) % 2) * 5.0,
                     cy + static_cast<double>(k % 2) * 90.0,
                     50.0 + static_cast<double>(k / 2) * 85.0,
@@ -161,7 +161,7 @@ void benchTenThousandBodies() {
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50000.0f, 50000.0f, 100.0f});
-    floorDesc.transform.position = {0.0, 0.0, -100.0};
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     auto sphere = std::make_shared<cyphys::SphereShape>(40.0f);
@@ -169,7 +169,7 @@ void benchTenThousandBodies() {
         cyphys::BodyDesc bd;
         bd.motionType = cyphys::MotionType::Dynamic;
         bd.shape = sphere;
-        bd.transform.position = {
+        bd.transform.translation = {
             static_cast<double>(((i / 100) % 50) - 25) * 250.0,
             static_cast<double>((i % 100) - 50) * 250.0,
             100.0 + static_cast<double>(i / 5000) * 120.0,

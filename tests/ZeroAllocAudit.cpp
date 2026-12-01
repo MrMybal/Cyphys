@@ -95,7 +95,7 @@ size_t runPrimitiveScene(size_t& bytes) {
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{3000.0f, 3000.0f, 100.0f});
-    floorDesc.transform.position = {0.0, 0.0, -100.0};
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
@@ -105,7 +105,7 @@ size_t runPrimitiveScene(size_t& bytes) {
         bd.motionType = cyphys::MotionType::Dynamic;
         bd.shape = (i % 2 == 0) ? std::static_pointer_cast<const cyphys::Shape>(boxShape)
                                 : std::static_pointer_cast<const cyphys::Shape>(sphereShape);
-        bd.transform.position = {0.0, static_cast<double>(i % 4) * 150.0 - 200.0, 50.0 + static_cast<double>(i / 4) * 105.0};
+        bd.transform.translation = {0.0, static_cast<double>(i % 4) * 150.0 - 200.0, 50.0 + static_cast<double>(i / 4) * 105.0};
         bd.allowSleep = false; // keep active so solver runs every single frame!
         (void)world.createBody(bd);
     }
@@ -151,7 +151,7 @@ size_t runComplexScene(size_t& bytes) {
     std::vector<cyphys::SubShape> parts(2);
     parts[0].shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 10.0f});
     parts[1].shape = std::make_shared<cyphys::SphereShape>(20.0f);
-    parts[1].localTransform.position = {0.0f, 0.0f, 30.0f};
+    parts[1].localTransform.translation = {0.0f, 0.0f, 30.0f};
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(parts));
     auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 30.0f});
 
@@ -161,7 +161,7 @@ size_t runComplexScene(size_t& bytes) {
         if (i % 3 == 0) bd.shape = hull;
         else if (i % 3 == 1) bd.shape = compound;
         else bd.shape = box;
-        bd.transform.position = {50.0 * static_cast<double>(i % 2), static_cast<double>(i % 9 - 4) * 100.0, 60.0 + static_cast<double>(i / 9) * 80.0};
+        bd.transform.translation = {50.0 * static_cast<double>(i % 2), static_cast<double>(i % 9 - 4) * 100.0, 60.0 + static_cast<double>(i / 9) * 80.0};
         bd.transform.rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.1f * static_cast<float>(i))
                               * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.2f * static_cast<float>(i));
         (void)world.createBody(bd);

@@ -297,7 +297,7 @@ uint64_t runSceneHash(int bodiesCount, int frames, cyphys::IJobSystem* js, doubl
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{10000.0f, 10000.0f, 100.0f});
-    floorDesc.transform.position = {0.0, 0.0, -100.0};
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
@@ -305,7 +305,7 @@ uint64_t runSceneHash(int bodiesCount, int frames, cyphys::IJobSystem* js, doubl
         cyphys::BodyDesc bd;
         bd.motionType = cyphys::MotionType::Dynamic;
         bd.shape = box;
-        bd.transform.position = {
+        bd.transform.translation = {
             static_cast<double>((i / 50) - 2) * 250.0,
             static_cast<double>((i % 10) - 5) * 250.0,
             100.0 + static_cast<double>(i / 10) * 105.0,

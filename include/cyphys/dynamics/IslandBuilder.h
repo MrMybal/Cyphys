@@ -10,7 +10,7 @@
 namespace cyphys {
 
 struct Island {
-    IslandFrame frame{};
+    cyskalyr::DVec3 origin{}; // world position the island's f32 simulation frame is relative to (cm)
     std::vector<uint32_t> bodyIndices;
     std::vector<uint32_t> manifoldIndices;
     std::vector<uint32_t> constraintIndices;

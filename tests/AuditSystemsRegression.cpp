@@ -93,7 +93,7 @@ void addStaticBox(cyphys::PhysicsWorld& world, const cyskalyr::DVec3& pos, const
     cyphys::BodyDesc d;
     d.motionType = cyphys::MotionType::Static;
     d.shape = std::make_shared<cyphys::BoxShape>(halfExtents);
-    d.transform.position = pos;
+    d.transform.translation = pos;
     d.transform.rotation = rot;
     (void)world.createBody(d);
 }
@@ -114,8 +114,8 @@ void testSkeletalDriveAtBindPose() {
 
     const cyskalyr::Quat qRoot = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{1.0f, 0.3f, 0.2f}), 0.7f);
     const cyskalyr::Quat qChild = cyskalyr::normalizeOr(qRoot * cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{0.4f, 0.0f, 1.0f}), 0.55f), cyskalyr::Quat::identity(), 1e-6f);
-    const cyphys::WorldTransform rootBind{{0.0, 0.0, 200.0}, qRoot};
-    const cyphys::WorldTransform childBind{rootBind.transformPoint(cyskalyr::Vec3{0.0f, 0.0f, 50.0f}), qChild};
+    const cyskalyr::WorldRigidTransform rootBind{{0.0, 0.0, 200.0}, qRoot};
+    const cyskalyr::WorldRigidTransform childBind{cyskalyr::transformPoint(rootBind, cyskalyr::Vec3{0.0f, 0.0f, 50.0f}), qChild};
 
     cyphys::SkeletalPhysicsAsset asset;
     asset.bones.resize(2);
@@ -125,22 +125,22 @@ void testSkeletalDriveAtBindPose() {
     asset.bones[1].name = "Child";
     asset.bones[1].parentIndex = 0;
     asset.bones[1].shape = std::make_shared<cyphys::CapsuleShape>(6.0f, 15.0f);
-    asset.bones[1].shapeLocalOffset.position = {0.0f, 0.0f, 20.0f};
+    asset.bones[1].shapeLocalOffset.translation = {0.0f, 0.0f, 20.0f};
     asset.bones[1].bindWorldTransform = childBind;
     // CyprismeBridge convention: parentAnchor = child bind pose in parent bone space (incl. rotation R),
     // both anchors carrying the same joint frame rotation (twist axis along the child bone's +Y).
-    asset.bones[1].parentAnchor = cyphys::Transform{
-        rootBind.inverseTransformPointFloat(childBind.position),
+    asset.bones[1].parentAnchor = cyskalyr::RigidTransform{
+        cyskalyr::inverseTransformPoint(rootBind, childBind.translation),
         cyskalyr::normalizeOr((cyskalyr::conjugate(qRoot) * qChild) * kTwistAlongY, cyskalyr::Quat::identity(), 1e-6f),
     };
-    asset.bones[1].childAnchor = cyphys::Transform{cyskalyr::Vec3::zero(), kTwistAlongY};
+    asset.bones[1].childAnchor = cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), kTwistAlongY};
 
     cyphys::SkeletalPhysicsInstance skel(world, joints);
-    CHECK(skel.instantiate(asset, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
+    CHECK(skel.instantiate(asset, cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
     // Root stays animated (kinematic), child is driven by the joint motor toward the animated pose.
     skel.setBranchMode(1, cyphys::SkeletalBodyMode::PhysicalAnimation);
     CHECK(skel.boneMode(0) == cyphys::SkeletalBodyMode::Kinematic);
-    std::vector<cyphys::WorldTransform> pose{rootBind, childBind};
+    std::vector<cyskalyr::WorldRigidTransform> pose{rootBind, childBind};
 
     float maxDrift = 0.0f;
     for (int f = 0; f < 180; ++f) {
@@ -167,30 +167,30 @@ void testSkeletalKinematicExactTracking() {
     asset.bones.resize(1);
     asset.bones[0].name = "Hand";
     asset.bones[0].shape = std::make_shared<cyphys::SphereShape>(4.0f);
-    asset.bones[0].shapeLocalOffset.position = {0.0f, 5.0f, 0.0f};
-    asset.bones[0].bindWorldTransform.position = {0.0, 0.0, 100.0};
+    asset.bones[0].shapeLocalOffset.translation = {0.0f, 5.0f, 0.0f};
+    asset.bones[0].bindWorldTransform.translation = {0.0, 0.0, 100.0};
 
     cyphys::SkeletalPhysicsInstance skel(world, joints);
     CHECK(skel.instantiate(asset));
 
-    std::vector<cyphys::WorldTransform> pose(1);
+    std::vector<cyskalyr::WorldRigidTransform> pose(1);
     double maxPosErr = 0.0;
     float maxRotErr = 0.0f;
     bool rayHitEveryFrame = true;
     for (int f = 1; f <= 40; ++f) {
         const double t = static_cast<double>(f) * static_cast<double>(kDt);
         // Fast swing: 2500 cm/s along Y plus a vertical sine, spinning 9 rad/s about a tilted axis.
-        pose[0].position = {0.0, 2500.0 * t, 100.0 + 30.0 * static_cast<double>(cyskalyr::sin(static_cast<float>(t * 6.0)))};
+        pose[0].translation = {0.0, 2500.0 * t, 100.0 + 30.0 * static_cast<double>(cyskalyr::sin(static_cast<float>(t * 6.0)))};
         pose[0].rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{0.3f, 0.2f, 1.0f}), static_cast<float>(9.0 * t));
         skel.syncFromAnimationPose(pose, kDt);
         world.step(kDt);
 
-        const cyphys::WorldTransform bone = skel.boneWorldTransform(0);
-        maxPosErr = (std::max)(maxPosErr, cyskalyr::length(bone.position - pose[0].position));
+        const cyskalyr::WorldRigidTransform bone = skel.boneWorldTransform(0);
+        maxPosErr = (std::max)(maxPosErr, cyskalyr::length(bone.translation - pose[0].translation));
         maxRotErr = (cyskalyr::max)(maxRotErr, rotationAngleBetween(bone.rotation, pose[0].rotation));
 
         // The hitbox must be where the animation is *now* (not one frame ahead).
-        const cyskalyr::DVec3 hitboxCenter = pose[0].transformPoint(cyskalyr::Vec3{0.0f, 5.0f, 0.0f});
+        const cyskalyr::DVec3 hitboxCenter = cyskalyr::transformPoint(pose[0], cyskalyr::Vec3{0.0f, 5.0f, 0.0f});
         cyphys::QueryFilter qf{};
         cyphys::RaycastHit hit{};
         const bool got = world.queries().raycast(hitboxCenter + cyskalyr::DVec3{-100.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}, 200.0f, qf, hit);
@@ -213,20 +213,20 @@ void testSkeletalInstancesCollide() {
         cyphys::SkeletalPhysicsAsset a;
         a.bones.resize(2);
         a.bones[0].shape = std::make_shared<cyphys::SphereShape>(20.0f);
-        a.bones[0].bindWorldTransform.position = {0.0, y, 100.0};
+        a.bones[0].bindWorldTransform.translation = {0.0, y, 100.0};
         a.bones[1].parentIndex = 0;
         a.bones[1].shape = std::make_shared<cyphys::SphereShape>(20.0f);
-        a.bones[1].bindWorldTransform.position = {0.0, y, 135.0};
-        a.bones[1].parentAnchor = cyphys::Transform{{0.0f, 0.0f, 17.5f}, kTwistAlongY};
-        a.bones[1].childAnchor = cyphys::Transform{{0.0f, 0.0f, -17.5f}, kTwistAlongY};
+        a.bones[1].bindWorldTransform.translation = {0.0, y, 135.0};
+        a.bones[1].parentAnchor = cyskalyr::RigidTransform{{0.0f, 0.0f, 17.5f}, kTwistAlongY};
+        a.bones[1].childAnchor = cyskalyr::RigidTransform{{0.0f, 0.0f, -17.5f}, kTwistAlongY};
         a.bones[1].maxDriveTorque = 0.0f;
         return a;
     };
 
     cyphys::SkeletalPhysicsInstance left(world, joints);
     cyphys::SkeletalPhysicsInstance right(world, joints);
-    CHECK(left.instantiate(makeAsset(-100.0), cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
-    CHECK(right.instantiate(makeAsset(100.0), cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
+    CHECK(left.instantiate(makeAsset(-100.0), cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
+    CHECK(right.instantiate(makeAsset(100.0), cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
     CHECK(world.isCollisionExcluded(left.boneBody(0), left.boneBody(1)));
     CHECK(!world.isCollisionExcluded(left.boneBody(0), right.boneBody(0)));
 
@@ -237,8 +237,8 @@ void testSkeletalInstancesCollide() {
     for (int f = 0; f < 90; ++f) world.step(kDt);
     CHECK(left.isFinite() && right.isFinite());
     // Bodies of the two characters bounced off each other instead of passing through.
-    CHECK(world.getBodyTransform(left.boneBody(0)).position.y < world.getBodyTransform(right.boneBody(0)).position.y);
-    CHECK(world.getBodyTransform(left.boneBody(1)).position.y < world.getBodyTransform(right.boneBody(1)).position.y);
+    CHECK(world.getBodyTransform(left.boneBody(0)).translation.y < world.getBodyTransform(right.boneBody(0)).translation.y);
+    CHECK(world.getBodyTransform(left.boneBody(1)).translation.y < world.getBodyTransform(right.boneBody(1)).translation.y);
 
     left.destroy();
     right.destroy();
@@ -253,7 +253,7 @@ void testClothWeightTransfer() {
     cyphys::BodyDesc boxDesc;
     boxDesc.motionType = cyphys::MotionType::Dynamic;
     boxDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{150.0f, 150.0f, 25.0f});
-    boxDesc.transform.position = {0.0, 0.0, 0.0};
+    boxDesc.transform.translation = {0.0, 0.0, 0.0};
     boxDesc.massOverride = 4.0f;
     boxDesc.gravityFactor = 0.0f; // only the cloth is pulled by gravity
     boxDesc.linearDamping = 0.0f;
@@ -286,7 +286,7 @@ void testClothWeightTransfer() {
     // The box was actually dragged down by the cloth weight (about m_c/(m_c+m_b) * g once resting).
     CHECK(boxV.z < -0.5f * (clothMass / (clothMass + boxMass)) * 981.0f * 0.5f);
     // The cloth rests on top of the box (not tunnelled through).
-    const double boxTop = world.getBodyTransform(box).position.z + 25.0;
+    const double boxTop = world.getBodyTransform(box).translation.z + 25.0;
     CHECK(cloth.particleWorldPosition(27).z > boxTop - 2.0);
 }
 
@@ -307,7 +307,7 @@ void testHardPinnedCapeStretch() {
     cyphys::BodyDesc barDesc;
     barDesc.motionType = cyphys::MotionType::Kinematic;
     barDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{5.0f, 150.0f, 5.0f});
-    barDesc.transform.position = {0.0, 0.0, 300.0};
+    barDesc.transform.translation = {0.0, 0.0, 300.0};
     const cyphys::BodyId bar = world.createBody(barDesc);
 
     const uint32_t cols = 10;
@@ -333,7 +333,7 @@ void testHardPinnedCapeStretch() {
     const float capeStretch = maxStretch(cape);
     CHECK(capeStretch < refStretch * 1.1f + 1e-3f);
     // Pinned particles stay exactly on their anchors.
-    const auto anchorWorld = world.getBodyTransform(bar).transformPoint(cyskalyr::Vec3{20.0f, -67.5f, -10.0f});
+    const auto anchorWorld = cyskalyr::transformPoint(world.getBodyTransform(bar), cyskalyr::Vec3{20.0f, -67.5f, -10.0f});
     CHECK(cyskalyr::length(cape.particleWorldPosition(0) - anchorWorld) < 1e-2);
 }
 
@@ -369,7 +369,7 @@ void testSoftBodyZeroAllocSteadyState() {
     cyphys::BodyDesc ballDesc;
     ballDesc.motionType = cyphys::MotionType::Dynamic;
     ballDesc.shape = std::make_shared<cyphys::SphereShape>(30.0f);
-    ballDesc.transform.position = {60.0, 60.0, 30.0};
+    ballDesc.transform.translation = {60.0, 60.0, 30.0};
     (void)world.createBody(ballDesc);
 
     cyphys::XpbdSoftBody jelly({0.0, 0.0, 0.0});
@@ -504,7 +504,7 @@ VehicleRig makeVehicle(cyphys::PhysicsWorld& world, double z = 90.0) {
     cyphys::BodyDesc chassisDesc;
     chassisDesc.motionType = cyphys::MotionType::Dynamic;
     chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
-    chassisDesc.transform.position = {0.0, 0.0, z};
+    chassisDesc.transform.translation = {0.0, 0.0, z};
     chassisDesc.massOverride = 1200.0f;
     chassisDesc.allowSleep = false;
     rig.chassis = world.createBody(chassisDesc);
@@ -539,9 +539,9 @@ void testVehicleHandbrakeHoldsOnSlope() {
     for (int f = 0; f < 240; ++f) {
         vehicle.update(inp, kDt);
         world.step(kDt);
-        if (f == 59) xAt1s = world.getBodyTransform(rig.chassis).position.x;
+        if (f == 59) xAt1s = world.getBodyTransform(rig.chassis).translation.x;
     }
-    const double xEnd = world.getBodyTransform(rig.chassis).position.x;
+    const double xEnd = world.getBodyTransform(rig.chassis).translation.x;
     CHECK(std::fabs(xEnd - xAt1s) < 3.0);
     CHECK(cyskalyr::abs(vehicle.forwardSpeed()) < 2.0f);
 }
@@ -573,12 +573,12 @@ void testVehicleBrakeAndReverse() {
         const float v = vehicle.forwardSpeed();
         if (v > 30.0f && v > prevSpeed + 5.0f) monotonic = false; // constant deceleration while rolling
         prevSpeed = v;
-        maxX = (std::max)(maxX, world.getBodyTransform(rig.chassis).position.x);
+        maxX = (std::max)(maxX, world.getBodyTransform(rig.chassis).translation.x);
     }
     CHECK(monotonic);
     // Never pushed into reverse by the brake: after stopping, only the suspension pitch rebound moves the
     // chassis centre (a few centimetres), the tire contacts hold.
-    CHECK(world.getBodyTransform(rig.chassis).position.x > maxX - 6.0);
+    CHECK(world.getBodyTransform(rig.chassis).translation.x > maxX - 6.0);
     CHECK(cyskalyr::abs(vehicle.forwardSpeed()) < 2.0f); // stopped and held
 
     inp.brake = 0.0f;
@@ -588,7 +588,7 @@ void testVehicleBrakeAndReverse() {
         world.step(kDt);
     }
     CHECK(vehicle.forwardSpeed() < -200.0f);
-    CHECK(cyskalyr::isFinite(world.getBodyTransform(rig.chassis).position));
+    CHECK(cyskalyr::isFinite(world.getBodyTransform(rig.chassis).translation));
 }
 
 // Finding 8c: no damping spike on the first suspension contact frame.
@@ -623,14 +623,14 @@ std::vector<cyphys::RagdollBoneDesc> makeRagdollBones(double y) {
     std::vector<cyphys::RagdollBoneDesc> bones(2);
     bones[0].name = "Pelvis";
     bones[0].shape = std::make_shared<cyphys::SphereShape>(20.0f);
-    bones[0].initialTransform.position = {0.0, y, 100.0};
+    bones[0].initialTransform.translation = {0.0, y, 100.0};
     bones[0].maxDriveTorque = 0.0f;
     bones[1].name = "Chest";
     bones[1].parentIndex = 0;
     bones[1].shape = std::make_shared<cyphys::SphereShape>(20.0f);
-    bones[1].initialTransform.position = {0.0, y, 135.0};
-    bones[1].parentAnchor = cyphys::Transform{{0.0f, 0.0f, 17.5f}, kTwistAlongY};
-    bones[1].childAnchor = cyphys::Transform{{0.0f, 0.0f, -17.5f}, kTwistAlongY};
+    bones[1].initialTransform.translation = {0.0, y, 135.0};
+    bones[1].parentAnchor = cyskalyr::RigidTransform{{0.0f, 0.0f, 17.5f}, kTwistAlongY};
+    bones[1].childAnchor = cyskalyr::RigidTransform{{0.0f, 0.0f, -17.5f}, kTwistAlongY};
     bones[1].maxDriveTorque = 0.0f;
     return bones;
 }
@@ -654,8 +654,8 @@ void testRagdollsCollideAndOwnership() {
     }
     for (int f = 0; f < 90; ++f) world.step(kDt);
     CHECK(a.isFinite() && b.isFinite());
-    CHECK(a.boneTransform(0).position.y < b.boneTransform(0).position.y);
-    CHECK(a.boneTransform(1).position.y < b.boneTransform(1).position.y);
+    CHECK(a.boneTransform(0).translation.y < b.boneTransform(0).translation.y);
+    CHECK(a.boneTransform(1).translation.y < b.boneTransform(1).translation.y);
 
     // Move semantics: ownership transfers, the moved-from ragdoll destroys nothing.
     const cyphys::BodyId aBody = a.boneBody(0);

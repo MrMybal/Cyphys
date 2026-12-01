@@ -205,7 +205,7 @@ void testCodecHostileInputs() {
     std::vector<cyphys::SubShape> kids(2);
     kids[0].shape = hull;
     kids[1].shape = std::make_shared<cyphys::SphereShape>(25.0f);
-    kids[1].localTransform.position = {0, 200, 0};
+    kids[1].localTransform.translation = {0, 200, 0};
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(kids));
 
     std::vector<std::vector<uint8_t>> valid;

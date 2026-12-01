@@ -139,7 +139,7 @@ int main() {
     constexpr double kPropY = 5.0e6;
     cyphys::BodyDesc propDesc{};
     propDesc.motionType = cyphys::MotionType::Static;
-    propDesc.transform.position = cyphys::bridge::toCyphysWorldPos(cyskalyr::DVec3{kPropX, kPropY, 0.0});
+    propDesc.transform.translation = cyphys::bridge::toCyphysWorldPos(cyskalyr::DVec3{kPropX, kPropY, 0.0});
     propDesc.shape = fromChunksRes.value.simpleShape;
     propDesc.complexShape = fromChunksRes.value.complexShape;
     propDesc.visibilityShape = fromChunksRes.value.visibilityShape;
@@ -187,12 +187,12 @@ int main() {
     cyphys::BodyDesc ballDesc{};
     ballDesc.motionType = cyphys::MotionType::Dynamic;
     ballDesc.shape = std::make_shared<cyphys::SphereShape>(40.0f);
-    ballDesc.transform.position = {kPropX, kPropY, 300.0};
+    ballDesc.transform.translation = {kPropX, kPropY, 300.0};
     auto ball = world.createBody(ballDesc);
     for (int f = 0; f < 90; ++f) {
         world.step(1.0f / 60.0f);
     }
-    const auto ballPos = world.getBodyTransform(ball).position;
+    const auto ballPos = world.getBodyTransform(ball).translation;
     CHECK(cyskalyr::isFinite(ballPos));
     CHECK(ballPos.z > 220.0 && ballPos.z < 260.0); // Stopped on top of Z=200 mesh!
 
@@ -264,7 +264,7 @@ int main() {
         cyphys::PhysicsWorld skelWorld(worldCfg);
         cyphys::JointManager skelJoints(skelWorld);
         cyphys::SkeletalPhysicsInstance skelInst(skelWorld, skelJoints);
-        CHECK(skelInst.instantiate(hullSkelRes.value, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
+        CHECK(skelInst.instantiate(hullSkelRes.value, cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::Dynamic));
         for (int f = 0; f < 30; ++f) skelWorld.step(1.0f / 60.0f);
         CHECK(skelInst.isFinite());
 
@@ -382,7 +382,7 @@ int main() {
                 CHECK(bones.size() == 2);
                 // Anchor convention: parentAnchor.rotation = R_bind, childAnchor = identity.
                 CHECK(quatAngle(bones[1].parentAnchor.rotation, childLocal.q) < 1e-3f);
-                CHECK(cyskalyr::length(bones[1].parentAnchor.position - childLocal.t) < 1e-2f);
+                CHECK(cyskalyr::length(bones[1].parentAnchor.translation - childLocal.t) < 1e-2f);
                 CHECK(quatAngle(bones[1].childAnchor.rotation, cyskalyr::Quat::identity()) < 1e-6f);
                 CHECK(quatAngle(bones[1].bindWorldTransform.rotation, cyskalyr::normalizeOr(rootLocal.q * childLocal.q, cyskalyr::Quat::identity(), 1e-6f)) < 1e-3f);
 
@@ -392,19 +392,19 @@ int main() {
                 cyphys::PhysicsWorld w(zeroG);
                 cyphys::JointManager jm(w);
                 cyphys::SkeletalPhysicsInstance inst(w, jm);
-                CHECK(inst.instantiate(skel.value, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::PhysicalAnimation));
-                std::vector<cyphys::WorldTransform> bindPose = {bones[0].bindWorldTransform, bones[1].bindWorldTransform};
+                CHECK(inst.instantiate(skel.value, cyskalyr::WorldRigidTransform::identity(), cyphys::SkeletalBodyMode::PhysicalAnimation));
+                std::vector<cyskalyr::WorldRigidTransform> bindPose = {bones[0].bindWorldTransform, bones[1].bindWorldTransform};
                 for (int f = 0; f < 120; ++f) {
                     inst.syncFromAnimationPose(bindPose, 1.0f / 60.0f);
                     w.step(1.0f / 60.0f);
                 }
                 CHECK(inst.isFinite());
-                std::vector<cyphys::WorldTransform> now;
+                std::vector<cyskalyr::WorldRigidTransform> now;
                 inst.readBackBoneTransforms(now);
                 CHECK(now.size() == 2);
                 if (now.size() == 2) {
                     for (size_t i = 0; i < 2; ++i) {
-                        const float dPos = static_cast<float>(cyskalyr::length(now[i].position - bindPose[i].position));
+                        const float dPos = static_cast<float>(cyskalyr::length(now[i].translation - bindPose[i].translation));
                         const float dRot = quatAngle(now[i].rotation, bindPose[i].rotation);
                         CHECK(dPos < 2.0f);
                         CHECK(dRot < 0.05f);
@@ -429,8 +429,8 @@ int main() {
             CHECK(skel.ok());
             if (skel.ok()) {
                 const auto& bones = skel.value.bones;
-                CHECK(cyskalyr::length(bones[1].bindWorldTransform.position - cyskalyr::DVec3{0.0, 0.0, 200.0}) < 1e-2);
-                CHECK(cyskalyr::length(bones[1].parentAnchor.position - cyskalyr::Vec3{0.0f, 0.0f, 100.0f}) < 1e-2f);
+                CHECK(cyskalyr::length(bones[1].bindWorldTransform.translation - cyskalyr::DVec3{0.0, 0.0, 200.0}) < 1e-2);
+                CHECK(cyskalyr::length(bones[1].parentAnchor.translation - cyskalyr::Vec3{0.0f, 0.0f, 100.0f}) < 1e-2f);
                 CHECK(bones[1].shape && bones[1].shape->type() == cyphys::ShapeType::ConvexHull);
                 if (bones[1].shape && bones[1].shape->type() == cyphys::ShapeType::ConvexHull) {
                     const auto& h = static_cast<const cyphys::ConvexHullShape&>(*bones[1].shape);
@@ -444,7 +444,7 @@ int main() {
             if (capSkel.ok()) {
                 const auto& cap = static_cast<const cyphys::CapsuleShape&>(*capSkel.value.bones[0].shape);
                 CHECK(std::fabs(cap.radius() - 10.0f) < 0.1f);
-                CHECK(std::fabs(capSkel.value.bones[0].shapeLocalOffset.position.z - 30.0f) < 0.1f);
+                CHECK(std::fabs(capSkel.value.bones[0].shapeLocalOffset.translation.z - 30.0f) < 0.1f);
             }
 
             // 7c. Non-uniform scale and cyclic hierarchies are rejected with a clear error.

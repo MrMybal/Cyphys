@@ -65,7 +65,7 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfC
         bd.filter.blockMask = kAllChannelsMask;
         boneBodies_[i] = world_->createBody(bd);
         if (bd.shape) {
-            buildBounds[i] = bd.transform.transformAabb(bd.shape->localBounds());
+            buildBounds[i] = cyskalyr::transformed(bd.transform, bd.shape->localBounds());
         }
     }
 
@@ -169,8 +169,8 @@ ConstraintId Ragdoll::boneJoint(size_t idx) const noexcept {
     return (idx < boneJoints_.size()) ? boneJoints_[idx] : ConstraintId::invalid();
 }
 
-WorldTransform Ragdoll::boneTransform(size_t idx) const noexcept {
-    if (idx >= boneBodies_.size()) return WorldTransform::identity();
+cyskalyr::WorldRigidTransform Ragdoll::boneTransform(size_t idx) const noexcept {
+    if (idx >= boneBodies_.size()) return cyskalyr::WorldRigidTransform::identity();
     return world_->getBodyTransform(boneBodies_[idx]);
 }
 
@@ -179,7 +179,7 @@ bool Ragdoll::isFinite() const noexcept {
         const auto tf = world_->getBodyTransform(b);
         const auto v = world_->getBodyLinearVelocity(b);
         const auto w = world_->getBodyAngularVelocity(b);
-        if (!cyskalyr::isFinite(tf.position) || !cyskalyr::isFinite(tf.rotation) || !cyskalyr::isFinite(v) || !cyskalyr::isFinite(w)) {
+        if (!cyskalyr::isFinite(tf.translation) || !cyskalyr::isFinite(tf.rotation) || !cyskalyr::isFinite(v) || !cyskalyr::isFinite(w)) {
             return false;
         }
     }

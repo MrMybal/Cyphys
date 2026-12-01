@@ -3,7 +3,8 @@
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/NarrowPhase.h"
 #include "cyphys/collision/Primitives.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <vector>

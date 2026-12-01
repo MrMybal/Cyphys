@@ -30,21 +30,21 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{4000.0f, 4000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         // A 25 cm high step at Y = 200..400
         cyphys::BodyDesc stepDesc;
         stepDesc.motionType = cyphys::MotionType::Static;
         stepDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{300.0f, 100.0f, 12.5f});
-        stepDesc.transform.position = {0.0, 300.0, 12.5};
+        stepDesc.transform.translation = {0.0, 300.0, 12.5};
         (void)world.createBody(stepDesc);
 
         // A dynamic crate at Y = 480 to be pushed
         cyphys::BodyDesc crateDesc;
         crateDesc.motionType = cyphys::MotionType::Dynamic;
         crateDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
-        crateDesc.transform.position = {0.0, 480.0, 40.0};
+        crateDesc.transform.translation = {0.0, 480.0, 40.0};
         crateDesc.massOverride = 5.0f;
         auto crate = world.createBody(crateDesc);
 
@@ -62,7 +62,7 @@ int main() {
 
         CHECK(cyskalyr::isFinite(character.position()));
         CHECK(character.position().y > 350.0);
-        CHECK(world.getBodyTransform(crate).position.y > 500.0); // pushed dynamic crate!
+        CHECK(world.getBodyTransform(crate).translation.y > 500.0); // pushed dynamic crate!
         // Standing on the crate must not push it: the push fed back into the carry and the crate ran away
         // (above 900 cm/s at frame 140). One push from the side, then friction slows it down.
         CHECK(cyskalyr::length(world.getBodyLinearVelocity(crate)) < 500.0f);
@@ -79,7 +79,7 @@ int main() {
         cyphys::BodyDesc platDesc;
         platDesc.motionType = cyphys::MotionType::Kinematic;
         platDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{300.0f, 300.0f, 25.0f});
-        platDesc.transform.position = {0.0, 0.0, -25.0};
+        platDesc.transform.translation = {0.0, 0.0, -25.0};
         platDesc.linearVelocity = {0.0f, 400.0f, 0.0f};
         (void)platWorld.createBody(platDesc);
 
@@ -102,7 +102,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         auto torsoShape = std::make_shared<cyphys::CapsuleShape>(20.0f, 30.0f);
@@ -116,14 +116,14 @@ int main() {
         bones[0].name = "Pelvis";
         bones[0].parentIndex = -1;
         bones[0].shape = torsoShape;
-        bones[0].initialTransform.position = {0.0, 0.0, 200.0};
+        bones[0].initialTransform.translation = {0.0, 0.0, 200.0};
         bones[0].mass = 15.0f;
 
         // 1: chest
         bones[1].name = "Chest";
         bones[1].parentIndex = 0;
         bones[1].shape = torsoShape;
-        bones[1].initialTransform.position = {0.0, 0.0, 270.0};
+        bones[1].initialTransform.translation = {0.0, 0.0, 270.0};
         bones[1].parentAnchor = {{0.0f, 0.0f, 35.0f}, jointFrame};
         bones[1].childAnchor = {{0.0f, 0.0f, -35.0f}, jointFrame};
         bones[1].mass = 12.0f;
@@ -132,7 +132,7 @@ int main() {
         bones[2].name = "Head";
         bones[2].parentIndex = 1;
         bones[2].shape = std::make_shared<cyphys::SphereShape>(15.0f);
-        bones[2].initialTransform.position = {0.0, 0.0, 325.0};
+        bones[2].initialTransform.translation = {0.0, 0.0, 325.0};
         bones[2].parentAnchor = {{0.0f, 0.0f, 35.0f}, jointFrame};
         bones[2].childAnchor = {{0.0f, 0.0f, -20.0f}, jointFrame};
         bones[2].mass = 4.0f;
@@ -141,15 +141,15 @@ int main() {
         bones[3].name = "LeftLeg";
         bones[3].parentIndex = 0;
         bones[3].shape = limbShape;
-        bones[3].initialTransform.position = {0.0, -20.0, 130.0};
+        bones[3].initialTransform.translation = {0.0, -20.0, 130.0};
         bones[3].parentAnchor = {{0.0f, -20.0f, -35.0f}, jointFrame};
         bones[3].childAnchor = {{0.0f, 0.0f, 35.0f}, jointFrame};
         bones[3].mass = 7.0f;
 
         bones[4] = bones[3];
         bones[4].name = "RightLeg";
-        bones[4].initialTransform.position = {0.0, 20.0, 130.0};
-        bones[4].parentAnchor.position = {0.0f, 20.0f, -35.0f};
+        bones[4].initialTransform.translation = {0.0, 20.0, 130.0};
+        bones[4].parentAnchor.translation = {0.0f, 20.0f, -35.0f};
 
         cyphys::Ragdoll ragdoll(world, joints);
         CHECK(ragdoll.build(bones));
@@ -166,7 +166,7 @@ int main() {
             world.step(1.0f / 60.0f);
         }
         CHECK(ragdoll.isFinite());
-        CHECK(ragdoll.boneTransform(0).position.z > -20.0 && ragdoll.boneTransform(0).position.z < 300.0);
+        CHECK(ragdoll.boneTransform(0).translation.z > -20.0 && ragdoll.boneTransform(0).translation.z < 300.0);
     }
 
     // 3. VehicleController: 4-wheel suspension support, acceleration, steering, anti-roll, transmission
@@ -178,13 +178,13 @@ int main() {
         cyphys::BodyDesc roadDesc;
         roadDesc.motionType = cyphys::MotionType::Static;
         roadDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20000.0f, 20000.0f, 100.0f});
-        roadDesc.transform.position = {0.0, 0.0, -100.0};
+        roadDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(roadDesc);
 
         cyphys::BodyDesc chassisDesc;
         chassisDesc.motionType = cyphys::MotionType::Dynamic;
         chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
-        chassisDesc.transform.position = {0.0, 0.0, 90.0};
+        chassisDesc.transform.translation = {0.0, 0.0, 90.0};
         chassisDesc.massOverride = 1200.0f;
         chassisDesc.allowSleep = false;
         auto chassis = world.createBody(chassisDesc);
@@ -217,7 +217,7 @@ int main() {
             world.step(1.0f / 60.0f);
         }
 
-        const auto pos = world.getBodyTransform(chassis).position;
+        const auto pos = world.getBodyTransform(chassis).translation;
         CHECK(cyskalyr::isFinite(pos));
         CHECK(pos.z > 40.0 && pos.z < 130.0); // suspension holds chassis cleanly off ground!
         CHECK(vehicle.forwardSpeed() > 500.0f); // accelerated smoothly!
@@ -234,7 +234,7 @@ int main() {
         cyphys::BodyDesc sphereDesc;
         sphereDesc.motionType = cyphys::MotionType::Static;
         sphereDesc.shape = std::make_shared<cyphys::SphereShape>(60.0f);
-        sphereDesc.transform.position = {100.0, 100.0, -70.0};
+        sphereDesc.transform.translation = {100.0, 100.0, -70.0};
         (void)world.createBody(sphereDesc);
 
         cyphys::XpbdSoftBody cloth({0.0, 0.0, 20.0});
@@ -261,7 +261,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{3000.0f, 3000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         // A one-chunk-thick wall: 3 chunks along Y (right) by 3 along Z (up).

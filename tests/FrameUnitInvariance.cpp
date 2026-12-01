@@ -108,7 +108,7 @@ cyphys::BodyId addBox(cyphys::PhysicsWorld& world, const cyskalyr::Vec3& half, c
     cyphys::BodyDesc d;
     d.motionType = dynamic ? cyphys::MotionType::Dynamic : cyphys::MotionType::Static;
     d.shape = std::make_shared<cyphys::BoxShape>(half);
-    d.transform.position = at;
+    d.transform.translation = at;
     d.massOverride = mass;
     d.material.friction = friction;
     return world.createBody(d);
@@ -129,7 +129,7 @@ void testStack() {
         world.step(kDt);
         if (f % 20 != 0) continue;
         for (size_t k = 0; k < cubes.size(); ++k) {
-            const cyskalyr::DVec3 p = world.getBodyTransform(cubes[k]).position;
+            const cyskalyr::DVec3 p = world.getBodyTransform(cubes[k]).translation;
             dev.add(p.x, kStackReference[sample][3 * k + 0]);
             dev.add(p.y, kStackReference[sample][3 * k + 1]);
             dev.add(p.z, kStackReference[sample][3 * k + 2]);
@@ -148,7 +148,7 @@ void testPendulum() {
     cyphys::BodyDesc a;
     a.motionType = cyphys::MotionType::Static;
     a.shape = std::make_shared<cyphys::SphereShape>(5.0f);
-    a.transform.position = {0.0, 0.0, 500.0};
+    a.transform.translation = {0.0, 0.0, 500.0};
     const auto anchor = world.createBody(a);
     const auto bob = addBox(world, {10.0f, 10.0f, 10.0f}, {100.0, 0.0, 500.0}, true, 1.0f, 0.5f);
     // The hinge axis is the joint frame's local X: this rotation takes X to +Y (right), Y to +Z, Z to +X.
@@ -157,15 +157,15 @@ void testPendulum() {
     d.type = cyphys::JointType::Hinge;
     d.bodyA = anchor;
     d.bodyB = bob;
-    d.localFrameA = cyphys::Transform{{0.0f, 0.0f, 0.0f}, xToRight};
-    d.localFrameB = cyphys::Transform{{-100.0f, 0.0f, 0.0f}, xToRight};
+    d.localFrameA = cyskalyr::RigidTransform{{0.0f, 0.0f, 0.0f}, xToRight};
+    d.localFrameB = cyskalyr::RigidTransform{{-100.0f, 0.0f, 0.0f}, xToRight};
     (void)joints.createJoint(d);
     Deviation dev;
     int sample = 0;
     for (int f = 1; f <= 120; ++f) {
         world.step(kDt);
         if (f % 10 != 0) continue;
-        const cyskalyr::DVec3 p = world.getBodyTransform(bob).position;
+        const cyskalyr::DVec3 p = world.getBodyTransform(bob).translation;
         dev.add(p.x, kPendulumReference[sample][0]);
         dev.add(p.y, kPendulumReference[sample][1]);
         dev.add(p.z, kPendulumReference[sample][2]);
@@ -205,7 +205,7 @@ void testVehicle() {
     (void)addBox(world, {20000.0f, 20000.0f, 100.0f}, {0.0, 0.0, -100.0}, false, 0.0f, 0.9f);
     cyphys::BodyDesc c;
     c.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
-    c.transform.position = {0.0, 0.0, 90.0};
+    c.transform.translation = {0.0, 0.0, 90.0};
     c.massOverride = 1200.0f;
     c.allowSleep = false;
     const auto chassis = world.createBody(c);
@@ -229,12 +229,12 @@ void testVehicle() {
                    kDt);
         world.step(kDt);
         if (f % 20 != 0) continue;
-        const cyphys::WorldTransform tf = world.getBodyTransform(chassis);
+        const cyskalyr::WorldRigidTransform tf = world.getBodyTransform(chassis);
         const cyskalyr::Vec3 forward = cyskalyr::rotate(tf.rotation, cyskalyr::Vec3::unitX());
         const double* r = kVehicleReference[sample];
-        pos.add(tf.position.x, r[0]);
-        pos.add(tf.position.y, r[1]);
-        pos.add(tf.position.z, r[2]);
+        pos.add(tf.translation.x, r[0]);
+        pos.add(tf.translation.y, r[1]);
+        pos.add(tf.translation.z, r[2]);
         axis.add(forward.x, r[3]);
         axis.add(forward.y, r[4]);
         axis.add(forward.z, r[5]);

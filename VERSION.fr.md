@@ -1,6 +1,6 @@
-# Cyphys 0.1.0
+# Cyphys 0.2.0
 
-Version des sources : **0.1.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
+Version des sources : **0.2.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
 
 ## Disponible dans les sources
 
@@ -10,7 +10,14 @@ Version des sources : **0.1.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Systèmes de personnage, ragdoll, véhicule, tissus/cordes XPBD et fragmentation.
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
 
-## Changements de comportement et d'API dans l'arbre de travail
+## Changements de la 0.2.0 : la base commune de Cyngine
+
+- Construit sur CySokl 0.2 et CySkalyr 0.9 (`find_package(CySkalyr 0.9)`), en statique ou en partagé, et sur Cyprisme 0.4 pour le pont.
+- Repère et unité de Cyngine : +X avant, +Y droite, +Z haut (main gauche), 1 unité = 1 cm. La gravité vaut (0, 0, -981) ; forces en kg·cm/s², inertie en kg·cm², densités en kg/cm³ (`cyphys/core/Units.h`).
+- L'API publique utilise les types de CySkalyr : `cyskalyr::Vec3`, `DVec3`, `Quat`, `Mat3`, `Mat4`, `Aabb`, `DAabb`, `RigidTransform` (repères locaux) et `WorldRigidTransform` (poses du monde : translation f64, rotation f32). Les types de maths propres à Cyphys et les en-têtes `cyphys/math/` sont supprimés, ainsi qu'`IslandFrame` (devenu `Island::origin`, `XpbdSoftBody::origin()`) et `SectorCoord` (`lwc/Sectors.h` de CySkalyr).
+- Format `.cyphys` version 2. Les fichiers de version 1 (Y haut, mètres) sont refusés avec `UnsupportedVersion` : il faut les recuire.
+
+## Changements antérieurs de comportement et d'API
 
 - `readSnapshot()` est un triple tampon à consommateur unique, publié une fois par `step()` ; `createBody` ne publie plus.
 - Les événements de contact sont émis une fois par paire de corps ; `onContactRemoved` reçoit la paire ; `normalImpulse` est l'impulsion cumulée sur les sous-pas et `approachSpeed` est mesurée avant la résolution.

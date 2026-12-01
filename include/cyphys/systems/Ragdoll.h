@@ -2,7 +2,8 @@
 
 #include "cyphys/collision/Shape.h"
 #include "cyphys/constraints/Joints.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -17,9 +18,9 @@ struct RagdollBoneDesc {
     std::string name;
     int32_t parentIndex = -1; // -1 for root bone
     std::shared_ptr<const Shape> shape;
-    WorldTransform initialTransform = WorldTransform::identity();
-    Transform parentAnchor = Transform::identity();
-    Transform childAnchor = Transform::identity();
+    cyskalyr::WorldRigidTransform initialTransform = cyskalyr::WorldRigidTransform::identity();
+    cyskalyr::RigidTransform parentAnchor = cyskalyr::RigidTransform::identity();
+    cyskalyr::RigidTransform childAnchor = cyskalyr::RigidTransform::identity();
     float mass = 5.0f;
     JointType jointType = JointType::ConeTwist;
     float swingLimitY = 0.7f;
@@ -60,7 +61,7 @@ public:
     [[nodiscard]] size_t boneCount() const noexcept { return boneBodies_.size(); }
     [[nodiscard]] BodyId boneBody(size_t idx) const noexcept;
     [[nodiscard]] ConstraintId boneJoint(size_t idx) const noexcept;
-    [[nodiscard]] WorldTransform boneTransform(size_t idx) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform boneTransform(size_t idx) const noexcept;
     [[nodiscard]] bool isFinite() const noexcept;
 
 private:

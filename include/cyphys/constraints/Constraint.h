@@ -1,7 +1,8 @@
 #pragma once
 
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 
@@ -38,8 +39,8 @@ struct JointDesc {
     BodyId bodyA = BodyId::invalid();
     BodyId bodyB = BodyId::invalid();
     /// Local anchor & frame on body A (for Hinge/Slider/ConeTwist, local X axis is the primary joint axis).
-    Transform localFrameA = Transform::identity();
-    Transform localFrameB = Transform::identity();
+    cyskalyr::RigidTransform localFrameA = cyskalyr::RigidTransform::identity();
+    cyskalyr::RigidTransform localFrameB = cyskalyr::RigidTransform::identity();
 
     /// Break thresholds (0 = unbreakable): force in kg.cm/s^2 (1 N = 100), torque in kg.cm^2/s^2 (1 N.m = 10^4).
     float breakForce = 0.0f;

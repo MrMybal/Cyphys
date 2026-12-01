@@ -63,13 +63,13 @@ PhysicsWorldConfig singleThreadConfig() {
 // Drops `shape` onto `ground` (static) and simulates `frames` steps. Returns final pose and max |v| of the
 // last 30 frames.
 struct DropResult {
-    WorldTransform pose;
+    cyskalyr::WorldRigidTransform pose;
     float lateSpeed = 0.0f;
     bool finite = true;
 };
 
-DropResult dropOnto(std::shared_ptr<const Shape> ground, const WorldTransform& groundTf,
-                    std::shared_ptr<const Shape> shape, const WorldTransform& start, int frames) {
+DropResult dropOnto(std::shared_ptr<const Shape> ground, const cyskalyr::WorldRigidTransform& groundTf,
+                    std::shared_ptr<const Shape> shape, const cyskalyr::WorldRigidTransform& start, int frames) {
     PhysicsWorld world(singleThreadConfig());
     BodyDesc g;
     g.motionType = MotionType::Static;
@@ -90,7 +90,7 @@ DropResult dropOnto(std::shared_ptr<const Shape> ground, const WorldTransform& g
         }
     }
     r.pose = world.getBodyTransform(id);
-    r.finite = cyskalyr::isFinite(r.pose.position) && cyskalyr::isFinite(r.pose.rotation);
+    r.finite = cyskalyr::isFinite(r.pose.translation) && cyskalyr::isFinite(r.pose.rotation);
     return r;
 }
 
@@ -105,31 +105,31 @@ void testRestingOnMeshAndHeightfield() {
     auto box = std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     auto hull = makeHullBox(40.0f, 40.0f, 30.0f);
 
-    const WorldTransform meshTf = WorldTransform::identity();
-    const WorldTransform hfTf{{-400.0, -400.0, 0.0}, cyskalyr::Quat::identity()};
+    const cyskalyr::WorldRigidTransform meshTf = cyskalyr::WorldRigidTransform::identity();
+    const cyskalyr::WorldRigidTransform hfTf{{-400.0, -400.0, 0.0}, cyskalyr::Quat::identity()};
 
     {
         const auto r = dropOnto(mesh, meshTf, box, {{20.0, 30.0, 150.0}, cyskalyr::Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+        CHECK(std::fabs(r.pose.translation.z - 50.0) < 3.0);
         CHECK(r.lateSpeed < 5.0f);
     }
     {
         const auto r = dropOnto(mesh, meshTf, hull, {{70.0, -60.0, 150.0}, cyskalyr::Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.z - 30.0) < 3.0);
+        CHECK(std::fabs(r.pose.translation.z - 30.0) < 3.0);
         CHECK(r.lateSpeed < 5.0f);
     }
     {
         const auto r = dropOnto(hf, hfTf, box, {{20.0, 30.0, 150.0}, cyskalyr::Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.z - 75.0) < 3.0);
+        CHECK(std::fabs(r.pose.translation.z - 75.0) < 3.0);
         CHECK(r.lateSpeed < 5.0f);
     }
     {
         const auto r = dropOnto(hf, hfTf, hull, {{70.0, -60.0, 150.0}, cyskalyr::Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.z - 55.0) < 3.0);
+        CHECK(std::fabs(r.pose.translation.z - 55.0) < 3.0);
         CHECK(r.lateSpeed < 5.0f);
     }
     {
@@ -138,21 +138,21 @@ void testRestingOnMeshAndHeightfield() {
             * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.5f);
         const auto r = dropOnto(mesh, meshTf, box, {{-30.0, 10.0, 200.0}, tilted}, 180);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+        CHECK(std::fabs(r.pose.translation.z - 50.0) < 3.0);
         const auto rc = dropOnto(mesh, meshTf, std::make_shared<CylinderShape>(30.0f, 40.0f),
                                  {{10.0, 20.0, 150.0}, cyskalyr::Quat::identity()}, 120);
         CHECK(rc.finite);
-        CHECK(std::fabs(rc.pose.position.z - 40.0) < 3.0);
+        CHECK(std::fabs(rc.pose.translation.z - 40.0) < 3.0);
         const auto rk = dropOnto(hf, hfTf, std::make_shared<CapsuleShape>(20.0f, 40.0f),
                                  {{10.0, 20.0, 150.0}, cyskalyr::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 1.5707963f)}, 150);
         CHECK(rk.finite);
-        CHECK(std::fabs(rk.pose.position.z - 45.0) < 3.0);
+        CHECK(std::fabs(rk.pose.translation.z - 45.0) < 3.0);
     }
 
     // Box resting flat across 4 coplanar triangles: one merged 4-point manifold, normal straight down.
     {
         std::vector<ContactManifold> ms;
-        collideShapes(*box, {{0.0f, 0.0f, 49.0f}, cyskalyr::Quat::identity()}, *mesh, Transform::identity(), 2.0f, ms);
+        collideShapes(*box, {{0.0f, 0.0f, 49.0f}, cyskalyr::Quat::identity()}, *mesh, cyskalyr::RigidTransform::identity(), 2.0f, ms);
         CHECK(ms.size() == 1);
         if (!ms.empty()) {
             CHECK(ms[0].pointCount == 4);
@@ -175,7 +175,7 @@ void testBoxOnHullFourPoints() {
         const float pen = 0.2f + 0.1f * static_cast<float>(k);
         const float yaw = 0.05f * static_cast<float>(k);
         std::vector<ContactManifold> ms;
-        collideShapes(*hull, Transform::identity(), box,
+        collideShapes(*hull, cyskalyr::RigidTransform::identity(), box,
                       {{0.0f, 5.0f * static_cast<float>(k % 3), 100.0f - pen}, cyskalyr::Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, yaw)},
                       2.0f, ms);
         CHECK(ms.size() == 1);
@@ -196,7 +196,7 @@ void testBoxOnHullFourPoints() {
     }
     // Speculative (separated) resting configuration also yields the full face patch.
     std::vector<ContactManifold> ms;
-    collideShapes(*hull, Transform::identity(), box, {{0.0f, 0.0f, 100.5f}, cyskalyr::Quat::identity()}, 2.0f, ms);
+    collideShapes(*hull, cyskalyr::RigidTransform::identity(), box, {{0.0f, 0.0f, 100.5f}, cyskalyr::Quat::identity()}, 2.0f, ms);
     CHECK(ms.size() == 1 && ms[0].pointCount == 4);
     if (!ms.empty()) CHECK(std::fabs(ms[0].points[0].separation - 0.5f) < 1e-2f);
 }
@@ -212,12 +212,12 @@ std::shared_ptr<CompoundShape> makeChair() {
     for (int i = 0; i < 4; ++i) {
         SubShape s;
         s.shape = leg;
-        s.localTransform.position = {lx[i], ly[i], -25.0f};
+        s.localTransform.translation = {lx[i], ly[i], -25.0f};
         parts.push_back(s);
     }
     SubShape seat;
     seat.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{32.0f, 32.0f, 4.0f});
-    seat.localTransform.position = {0.0f, 0.0f, 4.0f};
+    seat.localTransform.translation = {0.0f, 0.0f, 4.0f};
     parts.push_back(seat);
     return std::make_shared<CompoundShape>(std::move(parts));
 }
@@ -227,8 +227,8 @@ void testCompoundChair() {
     auto floor = std::make_shared<BoxShape>(cyskalyr::Vec3{1000.0f, 1000.0f, 50.0f});
 
     // Narrow phase: chair standing on the floor, rotated about Z so lever-arm errors would show.
-    const Transform tfChair{{0.0f, 0.0f, 50.0f - 0.3f}, cyskalyr::Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7f)};
-    const Transform tfFloor{{0.0f, 0.0f, -50.0f}, cyskalyr::Quat::identity()};
+    const cyskalyr::RigidTransform tfChair{{0.0f, 0.0f, 50.0f - 0.3f}, cyskalyr::Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7f)};
+    const cyskalyr::RigidTransform tfFloor{{0.0f, 0.0f, -50.0f}, cyskalyr::Quat::identity()};
     std::vector<ContactManifold> ms;
     collideShapes(*chair, tfChair, *floor, tfFloor, 2.0f, ms);
     CHECK(ms.size() == 4);
@@ -240,9 +240,9 @@ void testCompoundChair() {
             ids.insert(m.points[i].featureId);
             ++total;
             // localPointA must be expressed in the chair BODY frame (solver rotates it by the body rotation).
-            const cyskalyr::Vec3 back = tfChair.transformPoint(m.points[i].localPointA);
+            const cyskalyr::Vec3 back = cyskalyr::transformPoint(tfChair, m.points[i].localPointA);
             CHECK(cyskalyr::length(back - m.points[i].worldPointA) < 1e-2f);
-            const cyskalyr::Vec3 backB = tfFloor.transformPoint(m.points[i].localPointB);
+            const cyskalyr::Vec3 backB = cyskalyr::transformPoint(tfFloor, m.points[i].localPointB);
             CHECK(cyskalyr::length(backB - m.points[i].worldPointB) < 1e-2f);
         }
     }
@@ -258,7 +258,7 @@ void testCompoundChair() {
         for (uint8_t i = 0; i < m.pointCount; ++i) {
             ids.insert(m.points[i].featureId);
             ++total;
-            CHECK(cyskalyr::length(tfChair.transformPoint(m.points[i].localPointB) - m.points[i].worldPointB) < 1e-2f);
+            CHECK(cyskalyr::length(cyskalyr::transformPoint(tfChair, m.points[i].localPointB) - m.points[i].worldPointB) < 1e-2f);
         }
     }
     CHECK(ids.size() == total);
@@ -267,7 +267,7 @@ void testCompoundChair() {
     const auto r = dropOnto(floor, {{0.0, 0.0, -50.0}, cyskalyr::Quat::identity()}, chair,
                             {{0.0, 0.0, 80.0}, cyskalyr::Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7f)}, 180);
     CHECK(r.finite);
-    CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+    CHECK(std::fabs(r.pose.translation.z - 50.0) < 3.0);
     CHECK(cyskalyr::rotate(r.pose.rotation, cyskalyr::Vec3::unitZ()).z > 0.999f);
     CHECK(r.lateSpeed < 5.0f);
 }
@@ -284,8 +284,8 @@ void testTangentEpaNormal() {
         for (int k = 0; k < 3; ++k) {
             const cyskalyr::Vec3 lateral = (cyskalyr::abs(d.z) > 0.5f) ? cyskalyr::Vec3{-7.0f * static_cast<float>(k), 10.0f * static_cast<float>(k), 0.0f}
                                                          : cyskalyr::Vec3{0.0f, 0.0f, 13.0f * static_cast<float>(k)};
-            const Transform tfA = Transform::identity();
-            const Transform tfB{d * 100.0f + lateral, cyskalyr::Quat::identity()}; // exactly touching
+            const cyskalyr::RigidTransform tfA = cyskalyr::RigidTransform::identity();
+            const cyskalyr::RigidTransform tfB{d * 100.0f + lateral, cyskalyr::Quat::identity()}; // exactly touching
             const GjkConvex a = GjkConvex::fromShapeFull(*hullA, tfA);
             const GjkConvex b = GjkConvex::fromShapeFull(*hullB, tfB);
             const GjkResult g = gjkDistance(a, b);
@@ -308,7 +308,7 @@ void testTangentEpaNormal() {
     // Sphere core exactly touching a hull face from below.
     SphereShape s(25.0f);
     std::vector<ContactManifold> ms;
-    collideShapes(*hullA, Transform::identity(), s, {{20.0f, 10.0f, -75.0f}, cyskalyr::Quat::identity()}, 1.0f, ms);
+    collideShapes(*hullA, cyskalyr::RigidTransform::identity(), s, {{20.0f, 10.0f, -75.0f}, cyskalyr::Quat::identity()}, 1.0f, ms);
     CHECK(ms.size() == 1 && ms[0].normal.z < -0.99f);
 }
 
@@ -323,9 +323,9 @@ void testSpeculativeGapAccuracy() {
     // Measure B's lowest point along -Z from its support.
     const cyskalyr::Vec3 sup = cyskalyr::rotate(rot, hull->support(cyskalyr::inverseRotate(rot, cyskalyr::Vec3{0.0f, 0.0f, -1.0f})));
     const float gap = 3.7f;
-    const Transform tfB{{-5.0f, 10.0f, 50.0f - sup.z + gap}, rot};
+    const cyskalyr::RigidTransform tfB{{-5.0f, 10.0f, 50.0f - sup.z + gap}, rot};
     std::vector<ContactManifold> ms;
-    collideShapes(*hull, Transform::identity(), *hull, tfB, 10.0f, ms);
+    collideShapes(*hull, cyskalyr::RigidTransform::identity(), *hull, tfB, 10.0f, ms);
     CHECK(ms.size() == 1);
     if (!ms.empty()) {
         float minSep = 1e9f;
@@ -335,7 +335,7 @@ void testSpeculativeGapAccuracy() {
     }
 
     // Edge-edge diagonal gap with a known analytic answer: two boxes offset diagonally in YZ.
-    const GjkConvex a = GjkConvex::fromShapeFull(*hull, Transform::identity());
+    const GjkConvex a = GjkConvex::fromShapeFull(*hull, cyskalyr::RigidTransform::identity());
     const GjkConvex b = GjkConvex::fromShapeFull(*hull, {{0.0f, 130.0f, 120.0f}, cyskalyr::Quat::identity()});
     const GjkResult g = gjkDistance(a, b);
     CHECK(!g.intersecting);
@@ -349,14 +349,14 @@ void testSpeculativeGapAccuracy() {
     CapsuleShape cap(20.0f, 50.0f);
     BoxShape box(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     ms.clear();
-    collideShapes(box, Transform::identity(), cap,
+    collideShapes(box, cyskalyr::RigidTransform::identity(), cap,
                   {{0.0f, 0.0f, 50.0f + 20.0f + 5.0f}, cyskalyr::Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 1.5707963f)}, 10.0f, ms);
     CHECK(ms.size() == 1);
     if (!ms.empty()) {
         CHECK(ms[0].pointCount == 2); // lying flat: segment clipped against the box face
         for (uint8_t i = 0; i < ms[0].pointCount; ++i) CHECK(std::fabs(ms[0].points[i].separation - 5.0f) < 1e-2f);
     }
-    const GjkConvex t1 = GjkConvex::fromShapeFull(box, Transform::identity());
+    const GjkConvex t1 = GjkConvex::fromShapeFull(box, cyskalyr::RigidTransform::identity());
     const GjkConvex t2 = GjkConvex::fromShapeFull(box, {{0.0f, 100.0f + 1e-2f, 99.9f}, cyskalyr::Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 1e-3f)});
     const GjkResult gt = gjkDistance(t1, t2);
     CHECK(gt.iterations < 64u);
@@ -375,9 +375,9 @@ void testSphereTriangleDepth() {
     // Centre 40 cm above the plane, 15 cm off the diagonal: for one triangle the closest feature is the seam.
     const cyskalyr::Vec3 onDiag{0.0f, 0.0f, 0.0f};
     const cyskalyr::Vec3 off = cyskalyr::normalizeOr(cyskalyr::Vec3{1.0f, 1.0f, 0.0f}, cyskalyr::Vec3::zero(), 1e-6f) * 15.0f;
-    const Transform tfS{onDiag + off + cyskalyr::Vec3{0.0f, 0.0f, 40.0f}, cyskalyr::Quat::identity()};
+    const cyskalyr::RigidTransform tfS{onDiag + off + cyskalyr::Vec3{0.0f, 0.0f, 40.0f}, cyskalyr::Quat::identity()};
     std::vector<ContactManifold> ms;
-    collideShapes(sphere, tfS, *mesh, Transform::identity(), 2.0f, ms);
+    collideShapes(sphere, tfS, *mesh, cyskalyr::RigidTransform::identity(), 2.0f, ms);
     CHECK(!ms.empty());
     for (const auto& m : ms) {
         CHECK(m.normal.z < -0.999f);
@@ -697,10 +697,10 @@ void testMeshFeatureIds() {
     auto hull = makeHullBox(45.0f, 60.0f, 30.0f);
     const cyskalyr::Quat rot = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitX(), 0.05f) * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.4f)
         * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.08f);
-    const Transform tf{{5.0f, 10.0f, 29.0f}, rot};
+    const cyskalyr::RigidTransform tf{{5.0f, 10.0f, 29.0f}, rot};
     std::vector<ContactManifold> a, b;
-    collideShapes(*hull, tf, *mesh, Transform::identity(), 2.0f, a);
-    collideShapes(*hull, tf, *mesh, Transform::identity(), 2.0f, b);
+    collideShapes(*hull, tf, *mesh, cyskalyr::RigidTransform::identity(), 2.0f, a);
+    collideShapes(*hull, tf, *mesh, cyskalyr::RigidTransform::identity(), 2.0f, b);
     CHECK(!a.empty());
     CHECK(a.size() == b.size());
     std::set<uint32_t> ids;

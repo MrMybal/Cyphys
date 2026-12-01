@@ -55,7 +55,7 @@ cyskalyr::Vec3 closestPtOnTriangleSimple(const cyskalyr::Vec3& p, const cyskalyr
 } // namespace
 
 XpbdSoftBody::XpbdSoftBody(const cyskalyr::DVec3& origin, const XpbdSettings& settings)
-    : frame_{origin}, settings_(settings) {}
+    : origin_{origin}, settings_(settings) {}
 
 uint32_t XpbdSoftBody::addParticle(const cyskalyr::Vec3& localPos, float mass) {
     XpbdParticle p{};
@@ -298,8 +298,8 @@ void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2,
         const auto& att = attachments_[ai];
         if (att.particleIndex >= particles_.size() || !world.isBodyValid(att.bodyId)) continue;
 
-        const WorldTransform bodyTf = world.getBodyTransform(att.bodyId);
-        const cyskalyr::Vec3 targetLocal = frame_.toLocal(bodyTf.transformPoint(att.localAnchor));
+        const cyskalyr::WorldRigidTransform bodyTf = world.getBodyTransform(att.bodyId);
+        const cyskalyr::Vec3 targetLocal = cyskalyr::toCameraRelative(cyskalyr::transformPoint(bodyTf, att.localAnchor), origin_);
         auto& pt = particles_[att.particleIndex];
 
         if (att.compliance <= math::kSmallEpsilon) {
@@ -333,7 +333,7 @@ void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2,
 
         if (bodyInvMass > 0.0f) {
             const cyskalyr::Vec3 reactImp = -dir * (dLambda / h);
-            world.applyImpulseAtPoint(att.bodyId, reactImp, bodyTf.transformPoint(att.localAnchor));
+            world.applyImpulseAtPoint(att.bodyId, reactImp, cyskalyr::transformPoint(bodyTf, att.localAnchor));
         }
     }
 }
@@ -371,7 +371,7 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
     const float margin = pRad + (cyskalyr::max)(5.0f, cyskalyr::sqrt(maxSpeed) * subDt); // cm
     softBox = cyskalyr::inflated(softBox, margin);
 
-    const cyskalyr::DAabb worldBox{frame_.toWorld(softBox.lower), frame_.toWorld(softBox.upper)};
+    const cyskalyr::DAabb worldBox{cyskalyr::toWorld(softBox.lower, origin_), cyskalyr::toWorld(softBox.upper, origin_)};
     world.queries().queryAabb(kAllBroadPhaseLayers, worldBox, [this](BodyId id) {
         candidateIds_.push_back(id);
     });
@@ -388,8 +388,8 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
         c.bodyIndex = bi;
         c.bodyId = id;
         c.shape = bodies.shapes[bi].get();
-        c.localTf = Transform{frame_.toLocal(bodies.positionAt(bi)), bodies.rotationAt(bi)};
-        c.localBox = cyskalyr::inflated(cyphys::transformed(c.localTf, c.shape->localBounds()), pRad);
+        c.localTf = cyskalyr::RigidTransform{cyskalyr::toCameraRelative(bodies.positionAt(bi), origin_), bodies.rotationAt(bi)};
+        c.localBox = cyskalyr::inflated(cyskalyr::transformed(c.localTf, c.shape->localBounds()), pRad);
         if (!cyskalyr::overlaps(c.localBox, softBox)) continue;
         contactCandidates_.push_back(c);
     }
@@ -408,7 +408,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
         const Shape& shape = *cand.shape;
         const ShapeType st = shape.type();
 
-        const Transform& bodyLocalTf = cand.localTf;
+        const cyskalyr::RigidTransform& bodyLocalTf = cand.localTf;
         const cyskalyr::Aabb& bodyBox = cand.localBox;
         const float bodyInvMass = bodies.invMass[bi];
         const cyskalyr::Vec3 bodyVel = bodies.linearVelocityAt(bi);
@@ -424,7 +424,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
 
             if (st == ShapeType::Sphere) {
                 const float r = static_cast<const SphereShape&>(shape).radius() + pRad;
-                const cyskalyr::Vec3 d = pt.position - bodyLocalTf.position;
+                const cyskalyr::Vec3 d = pt.position - bodyLocalTf.translation;
                 const float dSq = cyskalyr::lengthSquared(d);
                 if (dSq >= r * r) continue;
                 const float dist = cyskalyr::sqrt(dSq);
@@ -432,7 +432,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 pen = r - dist;
             } else if (st == ShapeType::Box) {
                 const cyskalyr::Vec3 he = static_cast<const BoxShape&>(shape).halfExtents();
-                const cyskalyr::Vec3 pInBox = bodyLocalTf.inverseTransformPoint(pt.position);
+                const cyskalyr::Vec3 pInBox = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
                 const cyskalyr::Vec3 clamped = cyskalyr::clamp(pInBox, -he, he);
                 const cyskalyr::Vec3 diff = pInBox - clamped;
                 const float dSq = cyskalyr::lengthSquared(diff);
@@ -452,10 +452,10 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                     localN[ax] = (pInBox[ax] >= 0.0f) ? 1.0f : -1.0f;
                     pen = minD + pRad;
                 }
-                pushNormal = cyskalyr::normalizeOr(bodyLocalTf.transformDir(localN), cyskalyr::Vec3::unitZ(), 1e-6f);
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, localN), cyskalyr::Vec3::unitZ(), 1e-6f);
             } else if (st == ShapeType::Capsule) {
                 const auto& cap = static_cast<const CapsuleShape&>(shape);
-                const cyskalyr::Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const cyskalyr::Vec3 pLocal = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
                 const float cz = cyskalyr::clamp(pLocal.z, -cap.halfHeight(), cap.halfHeight());
                 const cyskalyr::Vec3 diff = pLocal - cyskalyr::Vec3{0.0f, 0.0f, cz};
                 const float r = cap.radius() + pRad;
@@ -463,12 +463,12 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 if (dSq >= r * r) continue;
                 const float dist = cyskalyr::sqrt(dSq);
                 const cyskalyr::Vec3 localN = (dist > kLengthEpsilon) ? (diff * (1.0f / dist)) : cyskalyr::Vec3::unitY();
-                pushNormal = cyskalyr::normalizeOr(bodyLocalTf.transformDir(localN), cyskalyr::Vec3::unitZ(), 1e-6f);
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, localN), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = r - dist;
             } else if (st == ShapeType::ConvexHull) {
                 const auto& hull = static_cast<const ConvexHullShape&>(shape);
                 if (hull.faces().empty()) continue;
-                const cyskalyr::Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const cyskalyr::Vec3 pLocal = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
                 float maxSignedDist = -std::numeric_limits<float>::max();
                 cyskalyr::Vec3 bestLocalN = cyskalyr::Vec3::unitZ();
                 for (const auto& f : hull.faces()) {
@@ -479,22 +479,22 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                     }
                 }
                 if (maxSignedDist >= pRad) continue;
-                pushNormal = cyskalyr::normalizeOr(bodyLocalTf.transformDir(bestLocalN), cyskalyr::Vec3::unitZ(), 1e-6f);
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, bestLocalN), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = pRad - maxSignedDist;
             } else if (st == ShapeType::HeightField) {
                 const auto& hf = static_cast<const HeightFieldShape&>(shape);
-                const cyskalyr::Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const cyskalyr::Vec3 pLocal = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
                 const cyskalyr::Aabb hb = hf.localBounds();
                 if (pLocal.x < hb.lower.x || pLocal.x > hb.upper.x || pLocal.y < hb.lower.y || pLocal.y > hb.upper.y) {
                     continue;
                 }
                 const float hSurf = hf.interpolateHeight(pLocal.x, pLocal.y);
                 if (pLocal.z >= hSurf + pRad) continue;
-                pushNormal = cyskalyr::normalizeOr(bodyLocalTf.transformDir(cyskalyr::Vec3::unitZ()), cyskalyr::Vec3::unitZ(), 1e-6f);
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, cyskalyr::Vec3::unitZ()), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = (hSurf + pRad) - pLocal.z;
             } else if (st == ShapeType::TriangleMesh) {
                 const auto& mesh = static_cast<const TriangleMeshShape&>(shape);
-                const cyskalyr::Vec3 pLocal = bodyLocalTf.inverseTransformPoint(pt.position);
+                const cyskalyr::Vec3 pLocal = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
                 const cyskalyr::Aabb pBox = cyskalyr::Aabb::fromCenterExtents(pLocal, {pRad, pRad, pRad});
                 float bestPen = 0.0f;
                 cyskalyr::Vec3 bestLocalN = cyskalyr::Vec3::unitZ();
@@ -517,7 +517,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                     }
                 });
                 if (bestPen <= 0.0f) continue;
-                pushNormal = cyskalyr::normalizeOr(bodyLocalTf.transformDir(bestLocalN), cyskalyr::Vec3::unitZ(), 1e-6f);
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, bestLocalN), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = bestPen;
             } else {
                 continue;
@@ -549,7 +549,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
             if (bodyInvMass > 0.0f) {
                 const float pMass = 1.0f / pW;
                 const cyskalyr::Vec3 reactImp = corr * (-pMass * invSubDt);
-                world.applyImpulseAtPoint(cand.bodyId, reactImp, frame_.toWorld(pt.position));
+                world.applyImpulseAtPoint(cand.bodyId, reactImp, cyskalyr::toWorld(pt.position, origin_));
             }
         }
     }

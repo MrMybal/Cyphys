@@ -1,6 +1,7 @@
 #pragma once
 
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>

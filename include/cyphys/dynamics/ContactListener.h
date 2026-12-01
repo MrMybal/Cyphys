@@ -1,7 +1,8 @@
 #pragma once
 
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 namespace cyphys {
 

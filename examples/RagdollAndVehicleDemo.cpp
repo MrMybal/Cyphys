@@ -13,14 +13,14 @@ int main() {
     cyphys::BodyDesc road;
     road.motionType = cyphys::MotionType::Static;
     road.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20000.0f, 20000.0f, 100.0f});
-    road.transform.position = {0.0, 0.0, -100.0};
+    road.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(road);
 
     // 1. 4-wheel Vehicle (chassis frame: +X forward, +Y right, +Z up)
     cyphys::BodyDesc chassisDesc;
     chassisDesc.motionType = cyphys::MotionType::Dynamic;
     chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
-    chassisDesc.transform.position = {0.0, 0.0, 90.0};
+    chassisDesc.transform.translation = {0.0, 0.0, 90.0};
     chassisDesc.massOverride = 1200.0f;
     chassisDesc.allowSleep = false;
     auto chassis = world.createBody(chassisDesc);
@@ -45,13 +45,13 @@ int main() {
     std::vector<cyphys::RagdollBoneDesc> bones(3);
     bones[0].name = "Pelvis";
     bones[0].shape = std::make_shared<cyphys::CapsuleShape>(18.0f, 25.0f);
-    bones[0].initialTransform.position = {0.0, 600.0, 150.0};
+    bones[0].initialTransform.translation = {0.0, 600.0, 150.0};
     bones[0].mass = 15.0f;
 
     bones[1].name = "Chest";
     bones[1].parentIndex = 0;
     bones[1].shape = std::make_shared<cyphys::CapsuleShape>(18.0f, 25.0f);
-    bones[1].initialTransform.position = {0.0, 600.0, 210.0};
+    bones[1].initialTransform.translation = {0.0, 600.0, 210.0};
     bones[1].parentAnchor = {{0.0f, 0.0f, 30.0f}, spineFrame};
     bones[1].childAnchor = {{0.0f, 0.0f, -30.0f}, spineFrame};
     bones[1].mass = 12.0f;
@@ -59,7 +59,7 @@ int main() {
     bones[2].name = "Head";
     bones[2].parentIndex = 1;
     bones[2].shape = std::make_shared<cyphys::SphereShape>(15.0f);
-    bones[2].initialTransform.position = {0.0, 600.0, 260.0};
+    bones[2].initialTransform.translation = {0.0, 600.0, 260.0};
     bones[2].parentAnchor = {{0.0f, 0.0f, 30.0f}, spineFrame};
     bones[2].childAnchor = {{0.0f, 0.0f, -20.0f}, spineFrame};
     bones[2].mass = 4.0f;
@@ -76,7 +76,7 @@ int main() {
     std::cout << "RagdollAndVehicleDemo (120 frames):\n"
               << "  Vehicle speed=" << std::fixed << std::setprecision(2) << vehicle.forwardSpeed()
               << " cm/s, gear=" << vehicle.currentGear() << ", RPM=" << vehicle.engineRpm() << "\n"
-              << "  Ragdoll pelvis Z=" << ragdoll.boneTransform(0).position.z
+              << "  Ragdoll pelvis Z=" << ragdoll.boneTransform(0).translation.z
               << " cm, finite=" << (ragdoll.isFinite() ? "YES" : "NO") << "\n";
     return ragdoll.isFinite() ? 0 : 1;
 }

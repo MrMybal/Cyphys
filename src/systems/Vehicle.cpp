@@ -20,7 +20,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         return;
     }
 
-    const WorldTransform chassisTf = world_.getBodyTransform(desc_.chassisBody);
+    const cyskalyr::WorldRigidTransform chassisTf = world_.getBodyTransform(desc_.chassisBody);
     const cyskalyr::Vec3 chassisVel = world_.getBodyLinearVelocity(desc_.chassisBody);
     const cyskalyr::Vec3 chassisAngVel = world_.getBodyAngularVelocity(desc_.chassisBody);
     const cyskalyr::Vec3 up = cyskalyr::rotate(chassisTf.rotation, cyskalyr::Vec3::unitZ());
@@ -78,7 +78,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         ws.prevCompression = ws.compression;
         ws.steerAngle = wd.isSteerable ? input.steerAngle : 0.0f;
 
-        const cyskalyr::DVec3 attachWorld = chassisTf.transformPoint(wd.chassisAttachment);
+        const cyskalyr::DVec3 attachWorld = cyskalyr::transformPoint(chassisTf, wd.chassisAttachment);
         const float maxRayLen = wd.suspensionRestLength + wd.wheelRadius;
         RaycastHit hit{};
         if (world_.queries().raycast(attachWorld, down, maxRayLen, qf, hit)) {
@@ -118,7 +118,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         world_.applyImpulseAtPoint(desc_.chassisBody, ws.contactNormal * (suspF * dt), ws.contactPoint);
 
         // Compute wheel contact velocity & steered wheel frame
-        const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - chassisTf.position);
+        const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - chassisTf.translation);
         const cyskalyr::Vec3 wheelVel = chassisVel + cyskalyr::cross(chassisAngVel, r);
         // A positive steer angle turns about +Z (up), from +X (forward) toward +Y (right).
         const cyskalyr::Quat steerQ = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), ws.steerAngle);
@@ -181,7 +181,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         const float invMass = bodies.invMass[ci];
         if (invMass > 0.0f) {
             const cyskalyr::Mat3 invInertia = bodies.worldInvInertia[ci];
-            const cyskalyr::DVec3 com = chassisTf.position + cyskalyr::DVec3(cyskalyr::rotate(chassisTf.rotation, bodies.localCom[ci]));
+            const cyskalyr::DVec3 com = chassisTf.translation + cyskalyr::DVec3(cyskalyr::rotate(chassisTf.rotation, bodies.localCom[ci]));
             const cyskalyr::Vec3 gravityDv = world_.gravity() * dt;
             constexpr int kBrakeIterations = 4;
             for (int it = 0; it < kBrakeIterations; ++it) {

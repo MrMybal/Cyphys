@@ -189,7 +189,7 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
         }
         w.writeU32(static_cast<uint32_t>(s.children().size()));
         for (const auto& c : s.children()) {
-            w.writeVec3(c.localTransform.position);
+            w.writeVec3(c.localTransform.translation);
             w.writeQuat(c.localTransform.rotation);
             w.writeU32(c.userTag);
             if (!c.shape) {
@@ -435,14 +435,14 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
         if (!r.readCount(cCount, kCompoundChildMinBytes)) return corrupt("Truncated/oversized Compound child count");
         std::vector<SubShape> children(cCount);
         for (uint32_t i = 0; i < cCount; ++i) {
-            if (!r.readVec3(children[i].localTransform.position)
+            if (!r.readVec3(children[i].localTransform.translation)
                 || !r.readQuat(children[i].localTransform.rotation)
                 || !r.readU32(children[i].userTag)) {
                 return corrupt("Truncated Compound child transform");
             }
             const cyskalyr::Quat& q = children[i].localTransform.rotation;
             const float qLenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-            if (!cyskalyr::isFinite(children[i].localTransform.position) || !cyskalyr::isFinite(q)
+            if (!cyskalyr::isFinite(children[i].localTransform.translation) || !cyskalyr::isFinite(q)
                 || !(qLenSq > 0.9f && qLenSq < 1.1f)) {
                 return corrupt("Invalid Compound child transform");
             }

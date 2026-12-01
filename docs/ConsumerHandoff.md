@@ -1,6 +1,6 @@
 # Cyphys Consumer Handoff (`Cyngine`, `CyECS`, `Cyveyl`, `CyDSP`, `CyphysUE`)
 
-Ready-to-consume CMake package reference for integrating **Cyphys v0.1.0** into **Cyngine**, **CyECS**, **Cyveyl**, **CyDSP**, and a future Unreal Engine plugin (**CyphysUE**).
+Ready-to-consume CMake package reference for integrating **Cyphys v0.2.0** into **Cyngine**, **CyECS**, **Cyveyl**, **CyDSP**, and a future Unreal Engine plugin (**CyphysUE**).
 
 ---
 
@@ -28,15 +28,21 @@ Capsules and cylinders lie along their local Z axis. A height field is a grid in
 The public API takes and returns CySkalyr's types, written in full: `cyskalyr::Vec3` (local positions,
 directions, velocities, f32), `cyskalyr::DVec3` (world positions, f64), `cyskalyr::Quat`, `cyskalyr::Mat3`,
 `cyskalyr::Mat4`, `cyskalyr::Aabb` (local bounds, `lower` / `upper`, empty box at +-infinity) and
-`cyskalyr::DAabb` (world bounds). Cyphys has no maths of its own in its API: `cyphys::Vec3`, `Vec3d`,
-`WorldPos`, `Quat`, `Mat3`, `Aabb3f`, `Aabb3d`, `SectorCoord`, `cyphys::math::` and the headers
-`cyphys/math/{Vectors,Quat,Bounds,Lwc,DeterminismMath}.h` are gone (use CySkalyr's `lwc/Sectors.h` for
-sectors). Domain types stay Cyphys': `InertiaTensor` (`cyphys/dynamics/InertiaTensor.h`, kg.cm²) and
-`IslandFrame`.
+`cyskalyr::DAabb` (world bounds). Poses are CySkalyr's rigid transforms (0.9): a body, a query shape,
+a ragdoll bone or an animation bone in the world is a `cyskalyr::WorldRigidTransform` (f64 translation,
+f32 rotation); a local frame (joint frame, shape in a compound, anchor) is a `cyskalyr::RigidTransform`.
+Their products do not renormalise the rotation; Cyphys renormalises where it stores a product.
 
-Rigid poses are the exception for now: `cyphys::Transform` (f32 position and rotation) and
-`cyphys::WorldTransform` (f64 position, f32 rotation) in `cyphys/math/Poses.h`, with CySkalyr members.
-They will be replaced by CySkalyr's rigid transforms when CySkalyr 0.9.0 publishes them.
+Cyphys has no maths of its own in its API: `cyphys::Vec3`, `Vec3d`, `WorldPos`, `Quat`, `Mat3`, `Aabb3f`,
+`Aabb3d`, `Transform`, `WorldTransform`, `IslandFrame`, `SectorCoord`, `cyphys::math::` and the
+`cyphys/math/` headers are gone. An island or a soft body is relative to a world origin
+(`Island::origin`, `XpbdSoftBody::origin()`, `cyskalyr::DVec3`); sectors are CySkalyr's `lwc/Sectors.h`.
+`InertiaTensor` (`cyphys/dynamics/InertiaTensor.h`, kg.cm²) stays a Cyphys type.
+
+Animation exchange (`SkeletalPhysicsInstance`) takes and returns bone poses as `WorldRigidTransform`. A
+bone kept with a scale (`cyskalyr::Transform` in CyKine) goes through CySkalyr's functions, never a copy
+written by hand: `WorldRigidTransform(rigidPart(transform))` one way, `pose.widened().toTransform()` the
+other.
 
 ## 1. Installed Package Location & CMake Integration
 

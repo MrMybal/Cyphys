@@ -122,7 +122,7 @@ void testSmallBodyRotatesAndCom() {
         BodyDesc hd;
         hd.shape = hull.value;
         hd.angularDamping = 0.0f;
-        hd.transform.position = {0.0, 0.0, 1000.0};
+        hd.transform.translation = {0.0, 0.0, 1000.0};
         const BodyId hb = world.createBody(hd);
         const cyskalyr::Vec3 com = world.bodies().localCom[hb.index];
         CHECK(std::fabs(com.x) < 0.1f && std::fabs(com.y - 200.0f) < 0.1f && std::fabs(com.z) < 0.1f);
@@ -185,7 +185,7 @@ void testInvalidDt() {
     PhysicsWorld world(cfg);
     BodyDesc d;
     d.shape = std::make_shared<SphereShape>(50.0f);
-    d.transform.position = {0.0, 0.0, 500.0};
+    d.transform.translation = {0.0, 0.0, 500.0};
     const BodyId b = world.createBody(d);
     world.step(1.0f / 60.0f);
     const uint64_t h = world.stateHash64();
@@ -194,7 +194,7 @@ void testInvalidDt() {
     world.step(-0.016f);
     world.step(0.0f);
     CHECK(world.stateHash64() == h);
-    CHECK(std::isfinite(world.getBodyTransform(b).position.z));
+    CHECK(std::isfinite(world.getBodyTransform(b).translation.z));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -238,18 +238,18 @@ void testContactEvents() {
     BodyDesc floor;
     floor.motionType = MotionType::Static;
     floor.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{1000.0f, 1000.0f, 50.0f});
-    floor.transform.position = {0.0, 0.0, -50.0};
+    floor.transform.translation = {0.0, 0.0, -50.0};
     const BodyId floorId = world.createBody(floor);
 
     // Compound with two separated feet: two manifolds against the floor, but one pair.
     std::vector<SubShape> children(2);
     children[0].shape = std::make_shared<BoxShape>(cyskalyr::Vec3{20.0f, 20.0f, 20.0f});
-    children[0].localTransform.position = {0.0f, -60.0f, 0.0f};
+    children[0].localTransform.translation = {0.0f, -60.0f, 0.0f};
     children[1].shape = std::make_shared<BoxShape>(cyskalyr::Vec3{20.0f, 20.0f, 20.0f});
-    children[1].localTransform.position = {0.0f, 60.0f, 0.0f};
+    children[1].localTransform.translation = {0.0f, 60.0f, 0.0f};
     BodyDesc table;
     table.shape = std::make_shared<CompoundShape>(std::move(children));
-    table.transform.position = {0.0, 0.0, 60.0};
+    table.transform.translation = {0.0, 0.0, 60.0};
     table.allowSleep = false;
     const BodyId tableId = world.createBody(table);
 
@@ -264,7 +264,7 @@ void testContactEvents() {
     CHECK(listener.maxImpulse > 0.0f);
 
     // Lift the table away: Removed must name the pair.
-    world.setBodyTransform(tableId, WorldTransform{{0.0, 0.0, 500.0}, cyskalyr::Quat::identity()});
+    world.setBodyTransform(tableId, cyskalyr::WorldRigidTransform{{0.0, 0.0, 500.0}, cyskalyr::Quat::identity()});
     world.step(1.0f / 60.0f);
     CHECK(listener.removed.size() == 1);
     if (listener.removed.size() == 1) {
@@ -285,15 +285,15 @@ void testCollisionExclusion() {
     BodyDesc d;
     d.shape = std::make_shared<SphereShape>(50.0f);
     d.allowSleep = false;
-    d.transform.position = {0.0, 0.0, 0.0};
+    d.transform.translation = {0.0, 0.0, 0.0};
     const BodyId a = world.createBody(d);
-    d.transform.position = {0.0, 60.0, 0.0};
+    d.transform.translation = {0.0, 60.0, 0.0};
     const BodyId b = world.createBody(d);
 
     world.addCollisionExclusion(a, b);
     world.addCollisionExclusion(b, a); // refcount 2
     CHECK(world.isCollisionExcluded(a, b));
-    auto gap = [&]() { return world.getBodyTransform(b).position.y - world.getBodyTransform(a).position.y; };
+    auto gap = [&]() { return world.getBodyTransform(b).translation.y - world.getBodyTransform(a).translation.y; };
     for (int i = 0; i < 10; ++i) world.step(1.0f / 60.0f);
     CHECK(cyskalyr::lengthSquared(world.getBodyLinearVelocity(a)) == 0.0f);
     CHECK(std::fabs(gap() - 60.0) < 1e-7); // no contact while excluded
@@ -315,24 +315,24 @@ uint64_t runCompoundScene(IJobSystem* js) {
     BodyDesc floor;
     floor.motionType = MotionType::Static;
     floor.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{3000.0f, 3000.0f, 50.0f});
-    floor.transform.position = {0.0, 0.0, -50.0};
+    floor.transform.translation = {0.0, 0.0, -50.0};
     (void)world.createBody(floor);
     std::vector<SubShape> legs;
     for (int k = 0; k < 4; ++k) {
         SubShape s;
         s.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{5.0f, 5.0f, 30.0f});
-        s.localTransform.position = {(k & 2) ? 40.0f : -40.0f, (k & 1) ? 40.0f : -40.0f, 0.0f};
+        s.localTransform.translation = {(k & 2) ? 40.0f : -40.0f, (k & 1) ? 40.0f : -40.0f, 0.0f};
         legs.push_back(s);
     }
     SubShape top;
     top.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 5.0f});
-    top.localTransform.position = {0.0f, 0.0f, 35.0f};
+    top.localTransform.translation = {0.0f, 0.0f, 35.0f};
     legs.push_back(top);
     auto chair = std::make_shared<CompoundShape>(std::move(legs));
     for (int i = 0; i < 24; ++i) {
         BodyDesc c;
         c.shape = chair;
-        c.transform.position = {0.0, static_cast<double>(i % 6) * 130.0 - 300.0, 50.0 + static_cast<double>(i / 6) * 90.0};
+        c.transform.translation = {0.0, static_cast<double>(i % 6) * 130.0 - 300.0, 50.0 + static_cast<double>(i / 6) * 90.0};
         c.transform.rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.1f * static_cast<float>(i)) *
                                cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.05f * static_cast<float>(i));
         (void)world.createBody(c);
@@ -387,12 +387,12 @@ void testTriggerQueries() {
     trig.motionType = MotionType::Static;
     trig.isTrigger = true;
     trig.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
-    trig.transform.position = {0.0, 200.0, 0.0};
+    trig.transform.translation = {0.0, 200.0, 0.0};
     const BodyId trigId = world.createBody(trig);
     BodyDesc wall;
     wall.motionType = MotionType::Static;
     wall.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{100.0f, 10.0f, 100.0f});
-    wall.transform.position = {0.0, 500.0, 0.0};
+    wall.transform.translation = {0.0, 500.0, 0.0};
     const BodyId wallId = world.createBody(wall);
 
     QueryFilter qf{};
@@ -408,17 +408,17 @@ void testTriggerQueries() {
 
     SphereShape probe(20.0f);
     ShapeCastHit sh{};
-    CHECK(world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, cyskalyr::Quat::identity()}, cyskalyr::Vec3::unitY(), 1000.0f, qf, sh));
+    CHECK(world.queries().shapeCast(probe, cyskalyr::WorldRigidTransform{{0.0, 0.0, 0.0}, cyskalyr::Quat::identity()}, cyskalyr::Vec3::unitY(), 1000.0f, qf, sh));
     CHECK(sh.bodyId == wallId);
 
     // ignoreFn rejects the wall as well -> nothing left to hit.
     qf.ignoreUser = &wallId;
     qf.ignoreFn = [](const void* user, BodyId id) { return id == *static_cast<const BodyId*>(user); };
-    CHECK(!world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, cyskalyr::Quat::identity()}, cyskalyr::Vec3::unitY(), 1000.0f, qf, sh));
+    CHECK(!world.queries().shapeCast(probe, cyskalyr::WorldRigidTransform{{0.0, 0.0, 0.0}, cyskalyr::Quat::identity()}, cyskalyr::Vec3::unitY(), 1000.0f, qf, sh));
     qf.ignoreFn = nullptr;
 
     std::vector<OverlapHit> hits;
-    world.queries().overlap(probe, WorldTransform{{0.0, 200.0, 0.0}, cyskalyr::Quat::identity()}, qf, hits);
+    world.queries().overlap(probe, cyskalyr::WorldRigidTransform{{0.0, 200.0, 0.0}, cyskalyr::Quat::identity()}, qf, hits);
     CHECK(hits.size() == 1 && hits[0].bodyId == trigId);
 
     size_t found = 0;

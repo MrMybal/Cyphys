@@ -81,14 +81,14 @@ void CcdSystem::resolveFastBodies(
             if (dispLen <= 1e-10f || dispLen <= minExt * settings.motionThresholdFraction * 0.5f) { // cm
                 break;
             }
-            const WorldTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
+            const cyskalyr::WorldRigidTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
             const cyskalyr::Vec3 dir = disp * (1.0f / dispLen);
 
             bool found = false;
             BodyId hitBody = BodyId::invalid();
             float hitFraction = 1.0f;
             cyskalyr::Vec3 hitNormal = -dir;
-            cyskalyr::DVec3 hitPoint = startTf.position;
+            cyskalyr::DVec3 hitPoint = startTf.translation;
 
             ShapeCastHit hit{};
             const bool castHit = queries.shapeCast(*bodies.shapes[i], startTf, dir, dispLen, qf, hit);
@@ -102,7 +102,7 @@ void CcdSystem::resolveFastBodies(
                 // The cast starts overlapping a target (resting / rolling contact): that target is handled by the
                 // discrete solver. Protect against obstacles ahead with a center ray instead of trusting the
                 // degenerate fraction-0 hit (whose normal is just -dir).
-                const cyskalyr::DVec3 center = startTf.position + cyskalyr::DVec3(cyskalyr::rotate(startTf.rotation, bodies.localCom[i]));
+                const cyskalyr::DVec3 center = startTf.translation + cyskalyr::DVec3(cyskalyr::rotate(startTf.rotation, bodies.localCom[i]));
                 RaycastHit ray{};
                 if (queries.raycast(center, dir, dispLen + minExt, qf, ray) && ray.distance > kInitialOverlapDistance) {
                     const cyskalyr::Vec3 rn = cyskalyr::normalizeOr(ray.normal, -dir, 1e-6f);
@@ -135,7 +135,7 @@ void CcdSystem::resolveFastBodies(
             // Clamp translation to TOI minus small skin backoff so body never tunnels through obstacle.
             const float skinFrac = cyskalyr::clamp(settings.impactSkin / dispLen, 0.0f, hitFraction);
             const float safeFrac = (cyskalyr::max)(0.0f, hitFraction - skinFrac);
-            bodies.setPositionAt(i, startTf.position + cyskalyr::DVec3(disp) * static_cast<double>(safeFrac));
+            bodies.setPositionAt(i, startTf.translation + cyskalyr::DVec3(disp) * static_cast<double>(safeFrac));
 
             // Elastic/frictional impact impulse against the hit body (linear, at the center of mass).
             cyskalyr::Vec3 hitVel = cyskalyr::Vec3::zero();

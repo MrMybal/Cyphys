@@ -2,7 +2,8 @@
 
 #include "cyphys/core/Units.h"
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <memory>
@@ -10,7 +11,7 @@
 namespace cyphys {
 
 struct LocalGridConfig {
-    WorldTransform initialTransform = WorldTransform::identity();
+    cyskalyr::WorldRigidTransform initialTransform = cyskalyr::WorldRigidTransform::identity();
     cyskalyr::Vec3 initialLinearVelocity = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 initialAngularVelocity = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 localGravity{0.0f, 0.0f, -kStandardGravity}; // cm/s^2
@@ -25,13 +26,13 @@ class LocalPhysicsGrid {
 public:
     explicit LocalPhysicsGrid(const LocalGridConfig& config = {});
 
-    [[nodiscard]] const WorldTransform& gridTransform() const noexcept { return transform_; }
+    [[nodiscard]] const cyskalyr::WorldRigidTransform& gridTransform() const noexcept { return transform_; }
     [[nodiscard]] const cyskalyr::Vec3& gridLinearVelocity() const noexcept { return linearVelocity_; }
     [[nodiscard]] const cyskalyr::Vec3& gridAngularVelocity() const noexcept { return angularVelocity_; }
     [[nodiscard]] const cyskalyr::Vec3& gridLinearAcceleration() const noexcept { return linearAcceleration_; }
     [[nodiscard]] const cyskalyr::Vec3& gridAngularAcceleration() const noexcept { return angularAcceleration_; }
 
-    void setGridTransform(const WorldTransform& tf) noexcept { transform_ = tf; }
+    void setGridTransform(const cyskalyr::WorldRigidTransform& tf) noexcept { transform_ = tf; }
     void setGridLinearVelocity(const cyskalyr::Vec3& v) noexcept { linearVelocity_ = v; }
     /// Angular velocity of the grid, in world axes (rad/s).
     void setGridAngularVelocity(const cyskalyr::Vec3& w) noexcept { angularVelocity_ = w; }
@@ -49,8 +50,8 @@ public:
     [[nodiscard]] const PhysicsWorld& localWorld() const noexcept { return localWorld_; }
 
     /// Coordinate conversions between grid-local space and global LWC world space.
-    [[nodiscard]] WorldTransform localToWorld(const WorldTransform& localTf) const noexcept;
-    [[nodiscard]] WorldTransform worldToLocal(const WorldTransform& worldTf) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform localToWorld(const cyskalyr::WorldRigidTransform& localTf) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform worldToLocal(const cyskalyr::WorldRigidTransform& worldTf) const noexcept;
     [[nodiscard]] cyskalyr::Vec3 localVelocityToWorld(const cyskalyr::Vec3& localPos, const cyskalyr::Vec3& localVel) const noexcept;
     [[nodiscard]] cyskalyr::Vec3 worldVelocityToLocal(const cyskalyr::DVec3& worldPos, const cyskalyr::Vec3& worldVel) const noexcept;
 
@@ -61,7 +62,7 @@ public:
     [[nodiscard]] BodyId transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld& globalWorld);
 
 private:
-    WorldTransform transform_ = WorldTransform::identity();
+    cyskalyr::WorldRigidTransform transform_ = cyskalyr::WorldRigidTransform::identity();
     cyskalyr::Vec3 linearVelocity_ = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 angularVelocity_ = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 linearAcceleration_ = cyskalyr::Vec3::zero();

@@ -33,7 +33,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{5000.0f, 5000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         floorDesc.material.friction = 0.7f;
         (void)world.createBody(floorDesc);
 
@@ -43,7 +43,7 @@ int main() {
             cyphys::BodyDesc bd;
             bd.motionType = cyphys::MotionType::Dynamic;
             bd.shape = boxShape;
-            bd.transform.position = {0.0, 0.0, 50.0 + static_cast<double>(i) * 100.0};
+            bd.transform.translation = {0.0, 0.0, 50.0 + static_cast<double>(i) * 100.0};
             bd.material.friction = 0.7f;
             bd.material.restitution = 0.0f;
             bd.massOverride = 1.0f;
@@ -54,7 +54,7 @@ int main() {
             world.step(1.0f / 60.0f);
         }
 
-        const auto topPos = world.getBodyTransform(stack.back()).position;
+        const auto topPos = world.getBodyTransform(stack.back()).translation;
         const auto topVel = world.getBodyLinearVelocity(stack.back());
         // Top box center of a 20-box stack (100 cm each) sits at Z = 1950 cm
         CHECK(std::fabs(topPos.x) < 25.0);
@@ -86,7 +86,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
@@ -94,14 +94,14 @@ int main() {
         cyphys::BodyDesc lightDesc;
         lightDesc.motionType = cyphys::MotionType::Dynamic;
         lightDesc.shape = boxShape;
-        lightDesc.transform.position = {0.0, 0.0, 50.0};
+        lightDesc.transform.translation = {0.0, 0.0, 50.0};
         lightDesc.massOverride = 1.0f;
         auto lightBox = world.createBody(lightDesc);
 
         cyphys::BodyDesc heavyDesc;
         heavyDesc.motionType = cyphys::MotionType::Dynamic;
         heavyDesc.shape = boxShape;
-        heavyDesc.transform.position = {0.0, 0.0, 150.0};
+        heavyDesc.transform.translation = {0.0, 0.0, 150.0};
         heavyDesc.massOverride = 100.0f;
         auto heavyBox = world.createBody(heavyDesc);
 
@@ -109,8 +109,8 @@ int main() {
             world.step(1.0f / 60.0f);
         }
 
-        const auto lightPos = world.getBodyTransform(lightBox).position;
-        const auto heavyPos = world.getBodyTransform(heavyBox).position;
+        const auto lightPos = world.getBodyTransform(lightBox).translation;
+        const auto heavyPos = world.getBodyTransform(heavyBox).translation;
         CHECK(cyskalyr::isFinite(lightPos) && cyskalyr::isFinite(heavyPos));
         CHECK(lightPos.z > 35.0 && lightPos.z < 65.0);
         CHECK(heavyPos.z > 130.0 && heavyPos.z < 165.0);

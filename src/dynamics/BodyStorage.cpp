@@ -92,7 +92,7 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
         userData.push_back(0);
     }
 
-    setPositionAt(idx, desc.transform.position);
+    setPositionAt(idx, desc.transform.translation);
     setRotationAt(idx, desc.transform.rotation);
     setLinearVelocityAt(idx, desc.motionType == MotionType::Static ? cyskalyr::Vec3::zero() : desc.linearVelocity);
     setAngularVelocityAt(idx, desc.motionType == MotionType::Static ? cyskalyr::Vec3::zero() : desc.angularVelocity);

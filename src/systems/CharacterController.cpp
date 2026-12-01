@@ -85,7 +85,7 @@ void CharacterController::probeGround(bool allowSnap) {
     ShapeCastHit hit{};
     if (world_.queries().shapeCast(
             capsule_,
-            WorldTransform{position_, cyskalyr::Quat::identity()},
+            cyskalyr::WorldRigidTransform{position_, cyskalyr::Quat::identity()},
             cyskalyr::Vec3{0.0f, 0.0f, -1.0f},
             probeDist,
             qf,
@@ -117,8 +117,8 @@ bool CharacterController::depenetrate() {
     auto& bodies = world_.bodies();
     bool moved = false;
     for (uint32_t iter = 0; iter < settings_.depenetrationIterations; ++iter) {
-        const WorldTransform tf{position_, cyskalyr::Quat::identity()};
-        const cyskalyr::DAabb box = cyskalyr::inflated(tf.transformAabb(capsule_.localBounds()), static_cast<double>(settings_.skinWidth));
+        const cyskalyr::WorldRigidTransform tf{position_, cyskalyr::Quat::identity()};
+        const cyskalyr::DAabb box = cyskalyr::inflated(cyskalyr::transformed(tf, capsule_.localBounds()), static_cast<double>(settings_.skinWidth));
         overlapCandidates_.clear();
         world_.queries().queryAabb(kAllBroadPhaseLayers, box, [this](BodyId id) {
             overlapCandidates_.push_back(id);
@@ -137,9 +137,9 @@ bool CharacterController::depenetrate() {
             const Shape* shape = bodies.complexShapes[idx] ? bodies.complexShapes[idx].get() : bodies.shapes[idx].get();
             if (!shape) continue;
 
-            const IslandFrame frame{position_};
-            const Transform tfCapsule{cyskalyr::Vec3::zero(), cyskalyr::Quat::identity()};
-            const Transform tfBody{frame.toLocal(bodies.positionAt(idx)), bodies.rotationAt(idx)};
+            const cyskalyr::DVec3 capsuleOrigin = position_;
+            const cyskalyr::RigidTransform tfCapsule{cyskalyr::Vec3::zero(), cyskalyr::Quat::identity()};
+            const cyskalyr::RigidTransform tfBody{cyskalyr::toCameraRelative(bodies.positionAt(idx), capsuleOrigin), bodies.rotationAt(idx)};
             manifoldScratch_.clear();
             collideShapes(capsule_, tfCapsule, *shape, tfBody, 0.0f, manifoldScratch_);
 
@@ -183,7 +183,7 @@ bool CharacterController::tryStepUp(const cyskalyr::Vec3& horizMove, float& outS
     float actualUp = settings_.stepUpHeight;
     if (world_.queries().shapeCast(
             capsule_,
-            WorldTransform{position_, cyskalyr::Quat::identity()},
+            cyskalyr::WorldRigidTransform{position_, cyskalyr::Quat::identity()},
             cyskalyr::Vec3::unitZ(),
             settings_.stepUpHeight,
             qf,
@@ -201,7 +201,7 @@ bool CharacterController::tryStepUp(const cyskalyr::Vec3& horizMove, float& outS
     float fwdTravel = hLen;
     if (world_.queries().shapeCast(
             capsule_,
-            WorldTransform{raisedPos, cyskalyr::Quat::identity()},
+            cyskalyr::WorldRigidTransform{raisedPos, cyskalyr::Quat::identity()},
             hDir,
             hLen + settings_.skinWidth,
             qf,
@@ -220,7 +220,7 @@ bool CharacterController::tryStepUp(const cyskalyr::Vec3& horizMove, float& outS
     ShapeCastHit downHit{};
     if (!world_.queries().shapeCast(
             capsule_,
-            WorldTransform{steppedPos, cyskalyr::Quat::identity()},
+            cyskalyr::WorldRigidTransform{steppedPos, cyskalyr::Quat::identity()},
             cyskalyr::Vec3{0.0f, 0.0f, -1.0f},
             downDist,
             qf,
@@ -326,7 +326,7 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
         ShapeCastHit hit{};
         if (!world_.queries().shapeCast(
                 capsule_,
-                WorldTransform{position_, cyskalyr::Quat::identity()},
+                cyskalyr::WorldRigidTransform{position_, cyskalyr::Quat::identity()},
                 dir,
                 remLen + settings_.skinWidth,
                 qf,
@@ -369,7 +369,7 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
         ShapeCastHit vHit{};
         if (world_.queries().shapeCast(
                 capsule_,
-                WorldTransform{position_, cyskalyr::Quat::identity()},
+                cyskalyr::WorldRigidTransform{position_, cyskalyr::Quat::identity()},
                 vDir,
                 vLen + settings_.skinWidth,
                 qf,

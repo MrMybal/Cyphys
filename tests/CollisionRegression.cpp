@@ -43,8 +43,8 @@ int main() {
     for (size_t i = 0; i < shapes.size(); ++i) {
         for (size_t j = 0; j < shapes.size(); ++j) {
             std::vector<cyphys::ContactManifold> manifolds;
-            cyphys::Transform tfA{{0.0f, 0.0f, 0.0f}, cyskalyr::Quat::identity()};
-            cyphys::Transform tfB{{0.0f, 0.0f, 85.0f}, cyskalyr::Quat::identity()};
+            cyskalyr::RigidTransform tfA{{0.0f, 0.0f, 0.0f}, cyskalyr::Quat::identity()};
+            cyskalyr::RigidTransform tfB{{0.0f, 0.0f, 85.0f}, cyskalyr::Quat::identity()};
             cyphys::collideShapes(*shapes[i], tfA, *shapes[j], tfB, 0.0f, manifolds);
             CHECK(!manifolds.empty());
             if (!manifolds.empty()) {
@@ -62,8 +62,8 @@ int main() {
     {
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
-            *box, cyphys::Transform{{0, 0, 0}, cyskalyr::Quat::identity()},
-            *box, cyphys::Transform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
+            *box, cyskalyr::RigidTransform{{0, 0, 0}, cyskalyr::Quat::identity()},
+            *box, cyskalyr::RigidTransform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
             0.0f, manifolds);
         CHECK(manifolds.size() == 1);
         CHECK(manifolds[0].pointCount == 4);
@@ -108,7 +108,7 @@ int main() {
     cyphys::BodyDesc sliderDesc;
     sliderDesc.motionType = cyphys::MotionType::Dynamic;
     sliderDesc.shape = std::make_shared<cyphys::SphereShape>(50.0f);
-    sliderDesc.transform.position = {0.0, 0.0, 50.0};
+    sliderDesc.transform.translation = {0.0, 0.0, 50.0};
     sliderDesc.linearVelocity = {0.0f, 800.0f, 0.0f};
     sliderDesc.linearDamping = 0.0f;
     sliderDesc.angularDamping = 0.0f;
@@ -122,7 +122,7 @@ int main() {
         const auto v = world.getBodyLinearVelocity(sliderSphere);
         maxVerticalBounce = (cyskalyr::max)(maxVerticalBounce, cyskalyr::abs(v.z));
     }
-    const auto endPos = world.getBodyTransform(sliderSphere).position;
+    const auto endPos = world.getBodyTransform(sliderSphere).translation;
     const auto endVel = world.getBodyLinearVelocity(sliderSphere);
     CHECK(endPos.y > 1000.0); // crossed 10+ triangle seams smoothly!
     CHECK(cyskalyr::abs(endPos.z - 50.0) < 5.0);
@@ -140,12 +140,12 @@ int main() {
     cyphys::BodyDesc ballDesc;
     ballDesc.motionType = cyphys::MotionType::Dynamic;
     ballDesc.shape = sphere;
-    ballDesc.transform.position = {350.0, 350.0, 200.0};
+    ballDesc.transform.translation = {350.0, 350.0, 200.0};
     auto ball = hfWorld.createBody(ballDesc);
     for (int f = 0; f < 120; ++f) {
         hfWorld.step(1.0f / 60.0f);
     }
-    const auto ballPos = hfWorld.getBodyTransform(ball).position;
+    const auto ballPos = hfWorld.getBodyTransform(ball).translation;
     CHECK(ballPos.z > 35.0 && ballPos.z < 65.0);
 
     if (gFailures == 0) {

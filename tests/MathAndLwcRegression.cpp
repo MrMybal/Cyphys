@@ -1,6 +1,7 @@
 #include "cyphys/core/Cpu.h"
 #include "cyphys/dynamics/InertiaTensor.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "math/DeterminismMath.h"
 
 #include <cyskalyr/linear/Mat3.h>
@@ -61,14 +62,14 @@ int main() {
     // sx=600, sy=200, sz=400 -> Iy = 1*(600^2+400^2) = 520000
     CHECK(cyskalyr::abs(iBox.matrix.c1.y - 520000.0f) < 1.0f);
 
-    // 4. LWC at 10^8 km (= 10^13 cm): sub-millimeter precision inside IslandFrame
-    // IEEE-754 double ULP at 1e13 cm is ~0.02 mm, so IslandFrame preserves sub-0.05 mm accuracy.
+    // 4. LWC at 10^8 km (= 10^13 cm): sub-millimeter precision relative to an island origin
+    // IEEE-754 double ULP at 1e13 cm is ~0.02 mm, so the island-relative f32 frame preserves sub-0.05 mm accuracy.
     const cyskalyr::DVec3 deepSpace{2.5e13, 1.0e13, -5.0e12};
     const cyskalyr::DVec3 bodyA = deepSpace + cyskalyr::DVec3{50.0, 12.5, -25.0};
     const cyskalyr::DVec3 bodyB = deepSpace + cyskalyr::DVec3{50.0, 12.55, -25.0}; // 0.5 mm away!
-    const cyphys::IslandFrame frame{deepSpace};
-    const cyskalyr::Vec3 locA = frame.toLocal(bodyA);
-    const cyskalyr::Vec3 locB = frame.toLocal(bodyB);
+    const cyskalyr::DVec3 islandOrigin = deepSpace;
+    const cyskalyr::Vec3 locA = cyskalyr::toCameraRelative(bodyA, islandOrigin);
+    const cyskalyr::Vec3 locB = cyskalyr::toCameraRelative(bodyB, islandOrigin);
     const float distMm = cyskalyr::length(locB - locA) * 10.0f;
     CHECK(cyskalyr::abs(distMm - 0.5f) < 0.05f);
 

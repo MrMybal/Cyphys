@@ -33,14 +33,14 @@ int main() {
         cyphys::BodyDesc wallDesc;
         wallDesc.motionType = cyphys::MotionType::Static;
         wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{500.0f, 2.5f, 500.0f}); // 5 cm thick!
-        wallDesc.transform.position = {0.0, 500.0, 0.0};
+        wallDesc.transform.translation = {0.0, 500.0, 0.0};
         wallDesc.material.restitution = 0.5f;
         (void)world.createBody(wallDesc);
 
         cyphys::BodyDesc bulletDesc;
         bulletDesc.motionType = cyphys::MotionType::Dynamic;
         bulletDesc.shape = std::make_shared<cyphys::SphereShape>(5.0f);
-        bulletDesc.transform.position = {0.0, 0.0, 0.0};
+        bulletDesc.transform.translation = {0.0, 0.0, 0.0};
         bulletDesc.linearVelocity = {0.0f, 50000.0f, 0.0f}; // moves 833 cm per frame (166x wall thickness!)
         bulletDesc.enableCcd = true;
         bulletDesc.material.restitution = 0.5f;
@@ -49,7 +49,7 @@ int main() {
         bool tunneled = false;
         for (int f = 0; f < 10; ++f) {
             world.step(1.0f / 60.0f);
-            if (world.getBodyTransform(bullet).position.y > 500.0) {
+            if (world.getBodyTransform(bullet).translation.y > 500.0) {
                 tunneled = true;
             }
         }
@@ -70,7 +70,7 @@ int main() {
         cyphys::BodyDesc anchorDesc;
         anchorDesc.motionType = cyphys::MotionType::Static;
         anchorDesc.shape = linkShape;
-        anchorDesc.transform.position = {0.0, 0.0, 2000.0};
+        anchorDesc.transform.translation = {0.0, 0.0, 2000.0};
         cyphys::BodyId prev = world.createBody(anchorDesc);
 
         std::vector<cyphys::BodyId> links;
@@ -78,7 +78,7 @@ int main() {
             cyphys::BodyDesc bd;
             bd.motionType = cyphys::MotionType::Dynamic;
             bd.shape = linkShape;
-            bd.transform.position = {0.0, 0.0, 2000.0 - static_cast<double>(i) * 60.0};
+            bd.transform.translation = {0.0, 0.0, 2000.0 - static_cast<double>(i) * 60.0};
             bd.massOverride = 1.0f;
             bd.allowSleep = false;
             auto cur = world.createBody(bd);
@@ -88,8 +88,8 @@ int main() {
             jd.type = cyphys::JointType::Point;
             jd.bodyA = prev;
             jd.bodyB = cur;
-            jd.localFrameA.position = {0.0f, 0.0f, -30.0f};
-            jd.localFrameB.position = {0.0f, 0.0f, 30.0f};
+            jd.localFrameA.translation = {0.0f, 0.0f, -30.0f};
+            jd.localFrameB.translation = {0.0f, 0.0f, 30.0f};
             auto jid = joints.createJoint(jd);
             CHECK(jid.valid());
             prev = cur;
@@ -103,7 +103,7 @@ int main() {
         }
 
         // Verify zero NaN and bounded chain length (~1200 cm below anchor at z=2000 -> z >= 700)
-        const auto tailPos = world.getBodyTransform(links.back()).position;
+        const auto tailPos = world.getBodyTransform(links.back()).translation;
         CHECK(cyskalyr::isFinite(tailPos));
         CHECK(tailPos.z > 700.0 && tailPos.z < 1050.0);
     }
@@ -121,13 +121,13 @@ int main() {
         cyphys::BodyDesc statDesc;
         statDesc.motionType = cyphys::MotionType::Static;
         statDesc.shape = box;
-        statDesc.transform.position = {0.0, 0.0, 500.0};
+        statDesc.transform.translation = {0.0, 0.0, 500.0};
         auto hub = world.createBody(statDesc);
 
         cyphys::BodyDesc rotorDesc;
         rotorDesc.motionType = cyphys::MotionType::Dynamic;
         rotorDesc.shape = box;
-        rotorDesc.transform.position = {0.0, 0.0, 350.0};
+        rotorDesc.transform.translation = {0.0, 0.0, 350.0};
         rotorDesc.gravityFactor = 0.0f;
         auto rotor = world.createBody(rotorDesc);
 
@@ -146,13 +146,13 @@ int main() {
 
         // 3b. Breakable Fixed Joint snaps under heavy load
         cyphys::BodyDesc ceilDesc = statDesc;
-        ceilDesc.transform.position = {0.0, 1000.0, 500.0};
+        ceilDesc.transform.translation = {0.0, 1000.0, 500.0};
         auto ceilBody = world.createBody(ceilDesc);
 
         cyphys::BodyDesc weightDesc;
         weightDesc.motionType = cyphys::MotionType::Dynamic;
         weightDesc.shape = box;
-        weightDesc.transform.position = {0.0, 1000.0, 400.0};
+        weightDesc.transform.translation = {0.0, 1000.0, 400.0};
         weightDesc.massOverride = 50.0f; // weight = 49050 kg.cm/s^2 (490.5 N)!
         auto heavyWeight = world.createBody(weightDesc);
 
@@ -160,8 +160,8 @@ int main() {
         breakableDesc.type = cyphys::JointType::Fixed;
         breakableDesc.bodyA = ceilBody;
         breakableDesc.bodyB = heavyWeight;
-        breakableDesc.localFrameA.position = {0.0f, 0.0f, -50.0f};
-        breakableDesc.localFrameB.position = {0.0f, 0.0f, 50.0f};
+        breakableDesc.localFrameA.translation = {0.0f, 0.0f, -50.0f};
+        breakableDesc.localFrameB.translation = {0.0f, 0.0f, 50.0f};
         breakableDesc.breakForce = 10000.0f; // 49050 >> 10000 kg.cm/s^2 -> must snap!
         auto breakableId = joints.createJoint(breakableDesc);
 
@@ -171,13 +171,13 @@ int main() {
 
         CHECK(world.getBodyAngularVelocity(rotor).y > 2.5f);
         CHECK(joints.isBroken(breakableId));
-        CHECK(world.getBodyTransform(heavyWeight).position.z < 200.0);
+        CHECK(world.getBodyTransform(heavyWeight).translation.z < 200.0);
     }
 
     // 4. LocalPhysicsGrid moving at 20 km/s (2e6 cm/s) at 10^8 km (= 10^13 cm) from origin!
     {
         cyphys::LocalGridConfig gridCfg;
-        gridCfg.initialTransform.position = {2.0e13, 1.0e13, -5.0e12}; // 10^8 km!
+        gridCfg.initialTransform.translation = {2.0e13, 1.0e13, -5.0e12}; // 10^8 km!
         gridCfg.initialLinearVelocity = {0.0f, 2.0e6f, 0.0f};          // 20 km/s!
         gridCfg.localGravity = {0.0f, 0.0f, -981.0f};
         gridCfg.worldConfig.workerThreads = 1;
@@ -187,7 +187,7 @@ int main() {
         cyphys::BodyDesc deckDesc;
         deckDesc.motionType = cyphys::MotionType::Static;
         deckDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 50.0f});
-        deckDesc.transform.position = {0.0, 0.0, -50.0};
+        deckDesc.transform.translation = {0.0, 0.0, -50.0};
         (void)ship.localWorld().createBody(deckDesc);
 
         // Stack of 5 crates on deck inside ship
@@ -197,7 +197,7 @@ int main() {
             cyphys::BodyDesc cd;
             cd.motionType = cyphys::MotionType::Dynamic;
             cd.shape = crateShape;
-            cd.transform.position = {0.0, 0.0, 50.0 + static_cast<double>(i) * 100.0};
+            cd.transform.translation = {0.0, 0.0, 50.0 + static_cast<double>(i) * 100.0};
             crates.push_back(ship.localWorld().createBody(cd));
         }
 
@@ -206,10 +206,10 @@ int main() {
             ship.step(1.0f / 60.0f);
         }
 
-        const auto topLocal = ship.localWorld().getBodyTransform(crates.back()).position;
+        const auto topLocal = ship.localWorld().getBodyTransform(crates.back()).translation;
         CHECK(std::fabs(topLocal.y) < 5.0);
         CHECK(std::fabs(topLocal.z - 450.0) < 15.0);
-        CHECK(std::fabs(ship.gridTransform().position.y - (1.0e13 + 4.0e6)) < 100.0);
+        CHECK(std::fabs(ship.gridTransform().translation.y - (1.0e13 + 4.0e6)) < 100.0);
 
         // Seamless airlock transition: eject top crate into global space world!
         cyphys::PhysicsWorldConfig spaceCfg;

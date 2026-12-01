@@ -2,7 +2,8 @@
 
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 #include <memory>
@@ -25,7 +26,7 @@ struct PhysicsMaterial {
 
 struct BodyDesc {
     MotionType motionType = MotionType::Dynamic;
-    WorldTransform transform = WorldTransform::identity();
+    cyskalyr::WorldRigidTransform transform = cyskalyr::WorldRigidTransform::identity();
     cyskalyr::Vec3 linearVelocity = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 angularVelocity = cyskalyr::Vec3::zero();
     std::shared_ptr<const Shape> shape;

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 
@@ -20,7 +21,7 @@ struct GjkConvex {
 
     Kind kind = Kind::Shape;
     const Shape* shape = nullptr;
-    Transform transform = Transform::identity();
+    cyskalyr::RigidTransform transform = cyskalyr::RigidTransform::identity();
     const cyskalyr::Vec3* points = nullptr;
     uint32_t pointCount = 0;
     cyskalyr::Vec3 core[2] = {};
@@ -28,9 +29,9 @@ struct GjkConvex {
     float radius = 0.0f;
 
     /// Core proxy when possible (sphere -> point + r, capsule -> segment + r), full shape support otherwise.
-    [[nodiscard]] static GjkConvex fromShapeCore(const Shape& s, const Transform& tf) noexcept;
+    [[nodiscard]] static GjkConvex fromShapeCore(const Shape& s, const cyskalyr::RigidTransform& tf) noexcept;
     /// Full-support proxy (radius folded into the support function), used by EPA.
-    [[nodiscard]] static GjkConvex fromShapeFull(const Shape& s, const Transform& tf) noexcept;
+    [[nodiscard]] static GjkConvex fromShapeFull(const Shape& s, const cyskalyr::RigidTransform& tf) noexcept;
     /// Explicit point set (e.g. a triangle) in the common frame. `pts` must outlive the proxy.
     [[nodiscard]] static GjkConvex fromPoints(const cyskalyr::Vec3* pts, uint32_t count) noexcept;
 

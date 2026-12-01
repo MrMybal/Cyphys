@@ -118,7 +118,7 @@ size_t IslandBuilder::build(
         isl.constraintIndices.clear();
         isl.allSleeping = true;
         isl.touchesMovingKinematic = false;
-        isl.frame = IslandFrame{bodies.positionAt(root)};
+        isl.origin = bodies.positionAt(root);
         rootToIsland_[root] = id;
         return id;
     };

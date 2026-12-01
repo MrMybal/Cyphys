@@ -47,8 +47,8 @@ public:
     bool destroyBody(BodyId id);
     [[nodiscard]] bool isBodyValid(BodyId id) const noexcept;
 
-    [[nodiscard]] WorldTransform getBodyTransform(BodyId id) const noexcept;
-    void setBodyTransform(BodyId id, const WorldTransform& tf);
+    [[nodiscard]] cyskalyr::WorldRigidTransform getBodyTransform(BodyId id) const noexcept;
+    void setBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& tf);
 
     [[nodiscard]] cyskalyr::Vec3 getBodyLinearVelocity(BodyId id) const noexcept;
     [[nodiscard]] cyskalyr::Vec3 getBodyAngularVelocity(BodyId id) const noexcept;

@@ -3,7 +3,8 @@
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
 #include "cyphys/constraints/Joints.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -30,12 +31,12 @@ struct SkeletalBoneSetup {
     int32_t parentIndex = -1;
     std::shared_ptr<const Shape> shape;
     /// Transform from bone pivot to collision shape center (e.g., capsule centered along limb segment).
-    Transform shapeLocalOffset = Transform::identity();
-    WorldTransform bindWorldTransform = WorldTransform::identity();
+    cyskalyr::RigidTransform shapeLocalOffset = cyskalyr::RigidTransform::identity();
+    cyskalyr::WorldRigidTransform bindWorldTransform = cyskalyr::WorldRigidTransform::identity();
     float mass = 4.0f;
     JointType jointType = JointType::ConeTwist;
-    Transform parentAnchor = Transform::identity();
-    Transform childAnchor = Transform::identity();
+    cyskalyr::RigidTransform parentAnchor = cyskalyr::RigidTransform::identity();
+    cyskalyr::RigidTransform childAnchor = cyskalyr::RigidTransform::identity();
     float swingLimitY = 0.7f;
     float swingLimitZ = 0.7f;
     float twistLower = -0.45f;
@@ -79,7 +80,7 @@ public:
     /// so two characters on the same channel collide with each other.
     bool instantiate(
         const SkeletalPhysicsAsset& asset,
-        const WorldTransform& rootWorldTransform = WorldTransform::identity(),
+        const cyskalyr::WorldRigidTransform& rootWorldTransform = cyskalyr::WorldRigidTransform::identity(),
         SkeletalBodyMode initialMode = SkeletalBodyMode::Kinematic,
         CollisionChannel selfChannel = CollisionChannel::Custom0);
 
@@ -89,10 +90,10 @@ public:
     /// Kinematic bones are driven by velocity only (linear + angular) so that after the step they sit exactly
     /// on the animated pose (and push dynamic objects with the true animation velocity). PhysicalAnimation
     /// bones get their joint drive target set to the animated parent-relative rotation.
-    void syncFromAnimationPose(const std::vector<WorldTransform>& boneWorldTransforms, float dt);
+    void syncFromAnimationPose(const std::vector<cyskalyr::WorldRigidTransform>& boneWorldTransforms, float dt);
 
     /// Teleports every Kinematic bone onto the given pose with zero velocity (no sweep through the world).
-    void teleportToAnimationPose(const std::vector<WorldTransform>& boneWorldTransforms);
+    void teleportToAnimationPose(const std::vector<cyskalyr::WorldRigidTransform>& boneWorldTransforms);
 
     /// Switches all bones to the requested mode, seamlessly transferring animation velocities into ragdoll!
     void setMode(SkeletalBodyMode mode);
@@ -101,7 +102,7 @@ public:
     void setBranchMode(size_t rootBoneIndex, SkeletalBodyMode mode);
 
     /// Reads back current bone pivot transforms in world space (for animation blending / rendering).
-    void readBackBoneTransforms(std::vector<WorldTransform>& outBoneWorldTransforms) const;
+    void readBackBoneTransforms(std::vector<cyskalyr::WorldRigidTransform>& outBoneWorldTransforms) const;
 
     /// Fast lookup from a hit `BodyId` (e.g. RaycastHit / ContactEvent) to bone index (-1 if not part of skeleton).
     [[nodiscard]] int32_t findBoneByBody(BodyId id) const noexcept;
@@ -111,14 +112,14 @@ public:
     [[nodiscard]] ConstraintId boneJoint(size_t boneIndex) const noexcept;
     [[nodiscard]] SkeletalBodyMode boneMode(size_t boneIndex) const noexcept;
     [[nodiscard]] uint32_t boneHitboxTag(size_t boneIndex) const noexcept;
-    [[nodiscard]] WorldTransform boneWorldTransform(size_t boneIndex) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform boneWorldTransform(size_t boneIndex) const noexcept;
     [[nodiscard]] bool isFinite() const noexcept;
 
 private:
     void applyBoneMode(size_t idx, SkeletalBodyMode mode);
     [[nodiscard]] cyskalyr::Quat driveTargetFromPose(size_t idx, const cyskalyr::Quat& parentBoneRot, const cyskalyr::Quat& childBoneRot) const noexcept;
-    [[nodiscard]] WorldTransform boneToBodyTransform(size_t idx, const WorldTransform& boneWorldTf) const noexcept;
-    [[nodiscard]] WorldTransform bodyToBoneTransform(size_t idx, const WorldTransform& bodyWorldTf) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform boneToBodyTransform(size_t idx, const cyskalyr::WorldRigidTransform& boneWorldTf) const noexcept;
+    [[nodiscard]] cyskalyr::WorldRigidTransform bodyToBoneTransform(size_t idx, const cyskalyr::WorldRigidTransform& bodyWorldTf) const noexcept;
 
     PhysicsWorld& world_;
     JointManager& joints_;
@@ -126,7 +127,7 @@ private:
     std::vector<BodyId> boneBodies_;
     std::vector<ConstraintId> boneJoints_;
     std::vector<SkeletalBodyMode> boneModes_;
-    std::vector<WorldTransform> lastBodyTransforms_;
+    std::vector<cyskalyr::WorldRigidTransform> lastBodyTransforms_;
     std::vector<cyskalyr::Vec3> lastLinearVelocities_;
     std::vector<cyskalyr::Vec3> lastAngularVelocities_;
     std::unordered_map<uint64_t, int32_t> bodyToBone_;

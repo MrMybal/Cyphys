@@ -3,7 +3,8 @@
 #include "cyphys/collision/BroadPhase.h"
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Poses.h"
+#include <cyskalyr/linear/RigidTransform.h>
+#include <cyskalyr/lwc/WorldRigidTransform.h>
 
 #include <cstdint>
 #include <functional>
@@ -71,7 +72,7 @@ struct OverlapHit {
 /// Body proxy record used by SceneQueries (supports separate Simple, Complex, and Visibility shapes).
 struct QueryBodyEntry {
     BodyId bodyId = BodyId::invalid();
-    WorldTransform transform = WorldTransform::identity();
+    cyskalyr::WorldRigidTransform transform = cyskalyr::WorldRigidTransform::identity();
     CollisionFilter filter{};
     BroadPhaseLayer layer = BroadPhaseLayer::Static;
     std::shared_ptr<const Shape> simpleShape;
@@ -106,7 +107,7 @@ public:
     void upsertBody(const QueryBodyEntry& entry);
     /// Fast path: moves an existing body (shapes, filter and layer unchanged). Returns false if unknown.
     /// Caller holds lockForWrite().
-    bool updateBodyTransform(BodyId id, const WorldTransform& transform);
+    bool updateBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform);
     /// Caller holds lockForWrite().
     void removeBody(BodyId id);
     /// Caller holds lockForWrite().
@@ -132,7 +133,7 @@ public:
     /// shapes are ignored, since CCD relies on shape casts).
     [[nodiscard]] bool shapeCast(
         const Shape& castShape,
-        const WorldTransform& startTransform,
+        const cyskalyr::WorldRigidTransform& startTransform,
         const cyskalyr::Vec3& direction,
         float maxDistance,
         const QueryFilter& queryFilter,
@@ -140,7 +141,7 @@ public:
 
     void overlap(
         const Shape& queryShape,
-        const WorldTransform& transform,
+        const cyskalyr::WorldRigidTransform& transform,
         const QueryFilter& queryFilter,
         std::vector<OverlapHit>& outHits) const;
 

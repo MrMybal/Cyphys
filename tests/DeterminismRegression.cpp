@@ -38,7 +38,7 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = floorShape;
-    floorDesc.transform.position = {0.0, 0.0, -100.0};
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
@@ -55,7 +55,7 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
             else if (k % 3 == 1) bd.shape = sphereShape;
             else bd.shape = capsuleShape;
 
-            bd.transform.position = {
+            bd.transform.translation = {
                 static_cast<double>(((cluster + k) % 3) - 1) * 10.0,
                 baseY + static_cast<double>((k % 2) * 15.0 - 7.5),
                 100.0 + static_cast<double>(k) * 110.0,
@@ -93,7 +93,7 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{6000.0f, 6000.0f, 100.0f});
-    floorDesc.transform.position = {0.0, 0.0, -100.0};
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     // Joint frames: the joint axis is the frame's local X; jointFrame takes it to world +Y (X->Y, Y->Z, Z->X).
@@ -103,13 +103,13 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
         cyphys::BodyDesc anchor;
         anchor.motionType = (chain % 2 == 0) ? cyphys::MotionType::Static : cyphys::MotionType::Kinematic;
         anchor.shape = link;
-        anchor.transform.position = {0.0, static_cast<double>(chain) * 400.0 - 600.0, 800.0};
+        anchor.transform.translation = {0.0, static_cast<double>(chain) * 400.0 - 600.0, 800.0};
         if (chain % 2 == 1) anchor.linearVelocity = {0.0f, 30.0f, 0.0f};
         cyphys::BodyId prev = world.createBody(anchor);
         for (int i = 1; i <= 6; ++i) {
             cyphys::BodyDesc bd;
             bd.shape = link;
-            bd.transform.position = {0.0, static_cast<double>(chain) * 400.0 - 600.0 + 5.0 * i, 800.0 - 60.0 * i};
+            bd.transform.translation = {0.0, static_cast<double>(chain) * 400.0 - 600.0 + 5.0 * i, 800.0 - 60.0 * i};
             bd.angularVelocity = {0.3f * static_cast<float>(chain), 0.0f, 0.0f};
             const cyphys::BodyId cur = world.createBody(bd);
             cyphys::JointDesc jd;
@@ -117,8 +117,8 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
                     : (i % 3 == 1) ? cyphys::JointType::Point : cyphys::JointType::Hinge;
             jd.bodyA = prev;
             jd.bodyB = cur;
-            jd.localFrameA = cyphys::Transform{{0.0f, 0.0f, -30.0f}, jointFrame};
-            jd.localFrameB = cyphys::Transform{{0.0f, 0.0f, 30.0f}, jointFrame};
+            jd.localFrameA = cyskalyr::RigidTransform{{0.0f, 0.0f, -30.0f}, jointFrame};
+            jd.localFrameB = cyskalyr::RigidTransform{{0.0f, 0.0f, 30.0f}, jointFrame};
             jd.enableLimits = true;
             jd.lowerLimit = -0.5f;
             jd.upperLimit = 0.7f;
@@ -135,18 +135,18 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
 
     // Off-centre compound bodies and fast CCD spheres.
     std::vector<cyphys::SubShape> children;
-    children.push_back(cyphys::SubShape{std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 10.0f}), cyphys::Transform::identity(), 0});
-    children.push_back(cyphys::SubShape{std::make_shared<cyphys::SphereShape>(30.0f), cyphys::Transform{{0.0f, 50.0f, 40.0f}, cyskalyr::Quat::identity()}, 1});
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 10.0f}), cyskalyr::RigidTransform::identity(), 0});
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::SphereShape>(30.0f), cyskalyr::RigidTransform{{0.0f, 50.0f, 40.0f}, cyskalyr::Quat::identity()}, 1});
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(children));
     for (int k = 0; k < 6; ++k) {
         cyphys::BodyDesc bd;
         bd.shape = compound;
-        bd.transform.position = {600.0, static_cast<double>(k) * 150.0 - 400.0, 100.0 + 20.0 * k};
+        bd.transform.translation = {600.0, static_cast<double>(k) * 150.0 - 400.0, 100.0 + 20.0 * k};
         bd.material.restitution = 0.4f;
         (void)world.createBody(bd);
         cyphys::BodyDesc ball;
         ball.shape = std::make_shared<cyphys::SphereShape>(10.0f);
-        ball.transform.position = {-600.0, static_cast<double>(k) * 150.0 - 400.0, 50.0};
+        ball.transform.translation = {-600.0, static_cast<double>(k) * 150.0 - 400.0, 50.0};
         ball.linearVelocity = {300.0f, 2500.0f * static_cast<float>(k % 2 == 0 ? 1 : -1), 0.0f};
         ball.enableCcd = true;
         ball.material.restitution = 0.6f;

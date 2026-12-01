@@ -29,7 +29,7 @@ int main() {
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
         floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 100.0f});
-        floorDesc.transform.position = {0.0, 0.0, -100.0};
+        floorDesc.transform.translation = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         cyphys::XpbdSettings s{};
@@ -80,14 +80,14 @@ int main() {
         cyphys::BodyDesc wallDesc;
         wallDesc.motionType = cyphys::MotionType::Static;
         wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{500.0f, 50.0f, 500.0f});
-        wallDesc.transform.position = {0.0, 150.0, 0.0};
+        wallDesc.transform.translation = {0.0, 150.0, 0.0};
         (void)world.createBody(wallDesc);
 
         // Heavy fast ram hitting from -Y
         cyphys::BodyDesc ramDesc;
         ramDesc.motionType = cyphys::MotionType::Kinematic;
         ramDesc.shape = std::make_shared<cyphys::SphereShape>(45.0f);
-        ramDesc.transform.position = {0.0, -120.0, 0.0};
+        ramDesc.transform.translation = {0.0, -120.0, 0.0};
         ramDesc.linearVelocity = {0.0f, 600.0f, 0.0f};
         auto ram = world.createBody(ramDesc);
 
@@ -123,7 +123,7 @@ int main() {
         cyphys::BodyDesc moverDesc;
         moverDesc.motionType = cyphys::MotionType::Kinematic;
         moverDesc.shape = std::make_shared<cyphys::CapsuleShape>(30.0f, 50.0f);
-        moverDesc.transform.position = {0.0, 0.0, 200.0};
+        moverDesc.transform.translation = {0.0, 0.0, 200.0};
         moverDesc.linearVelocity = {0.0f, 300.0f, 0.0f};
         auto mover = world.createBody(moverDesc);
 
@@ -137,7 +137,7 @@ int main() {
         }
 
         CHECK(rope.allFinite());
-        const auto anchorWorld = world.getBodyTransform(mover).transformPoint(cyskalyr::Vec3{0.0f, 0.0f, 50.0f});
+        const auto anchorWorld = cyskalyr::transformPoint(world.getBodyTransform(mover), cyskalyr::Vec3{0.0f, 0.0f, 50.0f});
         const auto pinnedPos = rope.particleWorldPosition(0);
         // Pinned particle tracks the moving capsule exactly (~300 cm traveled!)
         CHECK(cyskalyr::length(pinnedPos - anchorWorld) < 5.0);

@@ -38,7 +38,7 @@ BodyId addFloor(PhysicsWorld& world, float friction = 0.5f, float halfSize = 100
     BodyDesc d;
     d.motionType = MotionType::Static;
     d.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{halfSize, halfSize, 100.0f});
-    d.transform.position = {0.0, 0.0, -100.0};
+    d.transform.translation = {0.0, 0.0, -100.0};
     d.material.friction = friction;
     return world.createBody(d);
 }
@@ -47,7 +47,7 @@ BodyDesc dynamicDesc(std::shared_ptr<const Shape> shape, const cyskalyr::DVec3& 
     BodyDesc d;
     d.motionType = MotionType::Dynamic;
     d.shape = std::move(shape);
-    d.transform.position = pos;
+    d.transform.translation = pos;
     d.linearDamping = 0.0f;
     d.angularDamping = 0.0f;
     return d;
@@ -55,7 +55,7 @@ BodyDesc dynamicDesc(std::shared_ptr<const Shape> shape, const cyskalyr::DVec3& 
 
 cyskalyr::DVec3 comOf(const PhysicsWorld& world, BodyId id) {
     const auto tf = world.getBodyTransform(id);
-    return tf.position + cyskalyr::DVec3(cyskalyr::rotate(tf.rotation, world.bodies().localCom[id.index]));
+    return tf.translation + cyskalyr::DVec3(cyskalyr::rotate(tf.rotation, world.bodies().localCom[id.index]));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ void testRestitution() {
         const BodyId ball = world.createBody(d);
         world.step(kDt);
         const float vz = world.getBodyLinearVelocity(ball).z;
-        const double z = world.getBodyTransform(ball).position.z;
+        const double z = world.getBodyTransform(ball).translation.z;
         std::printf("  speculative: vz=%.4f z=%.4f\n", vz, z);
         CHECK(std::fabs(vz + 60.0f) < 2.0f);
         CHECK(std::fabs(z - (26.5 - 60.0 * kDt)) < 0.1);
@@ -143,7 +143,7 @@ void testSpeculativeLanding() {
     std::printf("  speculative landing: vz after 1 step=%.4f\n", vz1);
     CHECK(std::fabs(vz1 + 50.0f) < 2.0f);
     for (int f = 0; f < 10; ++f) world.step(kDt);
-    const double z = world.getBodyTransform(ball).position.z;
+    const double z = world.getBodyTransform(ball).translation.z;
     CHECK(z < 25.15 && z > 24.0);
 }
 
@@ -192,9 +192,9 @@ bool toppleTest(float upperOffsetY) {
     PhysicsWorld world(serialConfig());
     addFloor(world, 0.8f);
     std::vector<SubShape> children;
-    children.push_back(SubShape{std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 5.0f}), Transform{cyskalyr::Vec3::zero(), cyskalyr::Quat::identity()}, 0});
+    children.push_back(SubShape{std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 5.0f}), cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), cyskalyr::Quat::identity()}, 0});
     children.push_back(SubShape{std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f}),
-                                Transform{cyskalyr::Vec3{0.0f, upperOffsetY, 160.0f}, cyskalyr::Quat::identity()}, 1});
+                                cyskalyr::RigidTransform{cyskalyr::Vec3{0.0f, upperOffsetY, 160.0f}, cyskalyr::Quat::identity()}, 1});
     auto compound = std::make_shared<CompoundShape>(std::move(children));
     BodyDesc d = dynamicDesc(compound, {0.0, 0.0, 5.0});
     const BodyId body = world.createBody(d);
@@ -208,7 +208,7 @@ bool toppleTest(float upperOffsetY) {
 void testCenterOfMass() {
     {
         std::vector<SubShape> children;
-        children.push_back(SubShape{std::make_shared<SphereShape>(50.0f), Transform{cyskalyr::Vec3{0.0f, 100.0f, 0.0f}, cyskalyr::Quat::identity()}, 0});
+        children.push_back(SubShape{std::make_shared<SphereShape>(50.0f), cyskalyr::RigidTransform{cyskalyr::Vec3{0.0f, 100.0f, 0.0f}, cyskalyr::Quat::identity()}, 0});
         freeFlight(std::make_shared<CompoundShape>(std::move(children)), "compound");
     }
     auto hull = offsetCube(cyskalyr::Vec3{0.0f, 200.0f, 0.0f}, 40.0f);
@@ -238,7 +238,7 @@ void testCcd() {
             world.step(kDt);
             minSpeed = std::fmin(minSpeed, world.getBodyLinearVelocity(ball).y);
         }
-        const auto pos = world.getBodyTransform(ball).position;
+        const auto pos = world.getBodyTransform(ball).translation;
         std::printf("  ccd rolling: min vy=%.3f y=%.2f z=%.3f\n", minSpeed, pos.y, pos.z);
         CHECK(minSpeed > 2800.0f);
         CHECK(pos.y > -30000.0 + 2800.0);
@@ -249,7 +249,7 @@ void testCcd() {
         BodyDesc wall;
         wall.motionType = MotionType::Static;
         wall.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{200.0f, 1.0f, 200.0f}); // 2 cm thick
-        wall.transform.position = {0.0, 500.0, 0.0};
+        wall.transform.translation = {0.0, 500.0, 0.0};
         (void)world.createBody(wall);
         BodyDesc d = dynamicDesc(std::make_shared<SphereShape>(0.5f), {0.0, 0.0, 0.0}); // 1 cm bullet
         d.enableCcd = true;
@@ -258,9 +258,9 @@ void testCcd() {
         bool passed = false;
         for (int f = 0; f < 20; ++f) {
             world.step(kDt);
-            if (world.getBodyTransform(bullet).position.y > 499.0) passed = true;
+            if (world.getBodyTransform(bullet).translation.y > 499.0) passed = true;
         }
-        std::printf("  ccd bullet: y=%.4f vy=%.2f\n", world.getBodyTransform(bullet).position.y,
+        std::printf("  ccd bullet: y=%.4f vy=%.2f\n", world.getBodyTransform(bullet).translation.y,
                     world.getBodyLinearVelocity(bullet).y);
         CHECK(!passed);
     }
@@ -270,18 +270,18 @@ void testCcd() {
         BodyDesc wall;
         wall.motionType = MotionType::Static;
         wall.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{200.0f, 1.0f, 200.0f});
-        wall.transform.position = {0.0, 500.0, 0.0};
+        wall.transform.translation = {0.0, 500.0, 0.0};
         (void)world.createBody(wall);
         BodyDesc trigger;
         trigger.motionType = MotionType::Static;
         trigger.isTrigger = true;
         trigger.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{200.0f, 50.0f, 200.0f});
-        trigger.transform.position = {0.0, 200.0, 0.0};
+        trigger.transform.translation = {0.0, 200.0, 0.0};
         (void)world.createBody(trigger);
         BodyDesc ghost;
         ghost.motionType = MotionType::Static;
         ghost.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{200.0f, 20.0f, 200.0f});
-        ghost.transform.position = {0.0, 350.0, 0.0};
+        ghost.transform.translation = {0.0, 350.0, 0.0};
         const BodyId ghostId = world.createBody(ghost);
         BodyDesc d = dynamicDesc(std::make_shared<SphereShape>(0.5f), {0.0, 0.0, 0.0});
         d.enableCcd = true;
@@ -292,11 +292,11 @@ void testCcd() {
         bool stoppedEarly = false;
         for (int f = 0; f < 20; ++f) {
             world.step(kDt);
-            const double y = world.getBodyTransform(bullet).position.y;
+            const double y = world.getBodyTransform(bullet).translation.y;
             if (y > 499.0) passed = true;
             if (f == 19 && y < 450.0) stoppedEarly = true;
         }
-        std::printf("  ccd bullet behind trigger/excluded: y=%.4f\n", world.getBodyTransform(bullet).position.y);
+        std::printf("  ccd bullet behind trigger/excluded: y=%.4f\n", world.getBodyTransform(bullet).translation.y);
         CHECK(!passed);
         CHECK(!stoppedEarly); // flew through the trigger and the excluded body, stopped by the wall
     }
@@ -343,14 +343,14 @@ void testVariableDtWarmStart() {
         box = world.createBody(d);
     }
     for (int f = 0; f < 240; ++f) world.step(kDt);
-    const double z0 = world.getBodyTransform(box).position.z;
+    const double z0 = world.getBodyTransform(box).translation.z;
     float maxVz = 0.0f;
     double maxDz = 0.0;
     const float dts[] = {1.0f / 30.0f, 1.0f / 240.0f, 1.0f / 60.0f, 1.0f / 144.0f};
     for (int f = 0; f < 200; ++f) {
         world.step(dts[f % 4]);
         maxVz = std::fmax(maxVz, std::fabs(world.getBodyLinearVelocity(box).z));
-        maxDz = std::fmax(maxDz, std::fabs(world.getBodyTransform(box).position.z - z0));
+        maxDz = std::fmax(maxDz, std::fabs(world.getBodyTransform(box).translation.z - z0));
     }
     std::printf("  variable dt: max|vz|=%.5f max|dz|=%.5f\n", maxVz, maxDz);
     CHECK(maxVz < 2.0f);
@@ -426,7 +426,7 @@ void setupRig(DriveRig& rig) {
     BodyDesc a;
     a.motionType = MotionType::Static;
     a.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{10.0f, 10.0f, 10.0f});
-    a.transform.position = {0.0, 0.0, 0.0};
+    a.transform.translation = {0.0, 0.0, 0.0};
     rig.anchor = rig.world.createBody(a);
     BodyDesc b = dynamicDesc(std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f}), {0.0, 0.0, 200.0});
     b.massOverride = 1.0f; // I = 1e4/6 kg.cm^2 about every axis
@@ -444,8 +444,8 @@ void testMotorLimits() {
         jd.type = JointType::ConeTwist;
         jd.bodyA = rig.anchor;
         jd.bodyB = rig.body;
-        jd.localFrameA = Transform{cyskalyr::Vec3{0.0f, 0.0f, 200.0f}, kJointFrameXToY};
-        jd.localFrameB = Transform{cyskalyr::Vec3::zero(), kJointFrameXToY}; // anchor at B's COM: the point constraint applies no torque
+        jd.localFrameA = cyskalyr::RigidTransform{cyskalyr::Vec3{0.0f, 0.0f, 200.0f}, kJointFrameXToY};
+        jd.localFrameB = cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), kJointFrameXToY}; // anchor at B's COM: the point constraint applies no torque
         jd.twistLowerLimit = -3.0f;
         jd.twistUpperLimit = 3.0f;
         jd.swingLimitY = 1.5f;
@@ -480,8 +480,8 @@ void testMotorLimits() {
         jd.type = JointType::SixDof;
         jd.bodyA = rig.anchor;
         jd.bodyB = rig.body;
-        jd.localFrameA = Transform{cyskalyr::Vec3{0.0f, 0.0f, 200.0f}, kJointFrameXToY};
-        jd.localFrameB = Transform{cyskalyr::Vec3::zero(), kJointFrameXToY};
+        jd.localFrameA = cyskalyr::RigidTransform{cyskalyr::Vec3{0.0f, 0.0f, 200.0f}, kJointFrameXToY};
+        jd.localFrameB = cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), kJointFrameXToY};
         jd.angularAxes[0].motion = AxisMotion::Free;
         jd.angularAxes[0].enableMotor = true;
         jd.angularAxes[0].motorTargetVelocity = 100.0f;
@@ -532,8 +532,8 @@ void testSliderLongExtension() {
     jd.type = JointType::Slider;
     jd.bodyA = bodyA;
     jd.bodyB = bodyB;
-    jd.localFrameA = Transform{cyskalyr::Vec3::zero(), kJointFrameXToY};
-    jd.localFrameB = Transform{cyskalyr::Vec3::zero(), kJointFrameXToY};
+    jd.localFrameA = cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), kJointFrameXToY};
+    jd.localFrameB = cyskalyr::RigidTransform{cyskalyr::Vec3::zero(), kJointFrameXToY};
     jd.enableLimits = true;
     jd.lowerLimit = 400.0f;
     jd.upperLimit = 550.0f;
@@ -596,7 +596,7 @@ int jointedOverlapContacts(bool collideConnected) {
         CHECK(world.isCollisionExcluded(a, b));
         CHECK(joints.destroyJoint(jid));
         CHECK(!world.isCollisionExcluded(a, b));
-        world.setBodyTransform(b, WorldTransform{{0.0, 80.0, 0.0}, cyskalyr::Quat::identity()});
+        world.setBodyTransform(b, cyskalyr::WorldRigidTransform{{0.0, 80.0, 0.0}, cyskalyr::Quat::identity()});
         world.setBodyLinearVelocity(b, cyskalyr::Vec3::zero());
         world.setBodyLinearVelocity(a, cyskalyr::Vec3::zero());
         world.step(kDt);
@@ -619,7 +619,7 @@ void testDestroyJointWakes() {
     BodyDesc ceil;
     ceil.motionType = MotionType::Static;
     ceil.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 10.0f});
-    ceil.transform.position = {0.0, 0.0, 500.0};
+    ceil.transform.translation = {0.0, 0.0, 500.0};
     const BodyId c = world.createBody(ceil);
     BodyDesc ld = dynamicDesc(std::make_shared<BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 30.0f}), {0.0, 0.0, 400.0});
     ld.linearDamping = 0.5f;
@@ -629,8 +629,8 @@ void testDestroyJointWakes() {
     jd.type = JointType::Point;
     jd.bodyA = c;
     jd.bodyB = lamp;
-    jd.localFrameA.position = {0.0f, 0.0f, -50.0f};
-    jd.localFrameB.position = {0.0f, 0.0f, 50.0f};
+    jd.localFrameA.translation = {0.0f, 0.0f, -50.0f};
+    jd.localFrameB.translation = {0.0f, 0.0f, 50.0f};
     const ConstraintId jid = joints.createJoint(jd);
     bool slept = false;
     for (int f = 0; f < 600 && !slept; ++f) {
@@ -638,11 +638,11 @@ void testDestroyJointWakes() {
         slept = world.isBodySleeping(lamp);
     }
     CHECK(slept);
-    const double z0 = world.getBodyTransform(lamp).position.z;
+    const double z0 = world.getBodyTransform(lamp).translation.z;
     CHECK(joints.destroyJoint(jid));
     CHECK(!world.isBodySleeping(lamp));
     for (int f = 0; f < 30; ++f) world.step(kDt);
-    const double z1 = world.getBodyTransform(lamp).position.z;
+    const double z1 = world.getBodyTransform(lamp).translation.z;
     std::printf("  destroyJoint wake: z %.3f -> %.3f\n", z0, z1);
     CHECK(z1 < z0 - 50.0);
 }
@@ -656,7 +656,7 @@ void testJointedToKinematicWakes() {
     BodyDesc kd;
     kd.motionType = MotionType::Kinematic;
     kd.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{20.0f, 20.0f, 20.0f});
-    kd.transform.position = {0.0, 0.0, 500.0};
+    kd.transform.translation = {0.0, 0.0, 500.0};
     const BodyId crane = world.createBody(kd);
     BodyDesc ld = dynamicDesc(std::make_shared<BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 30.0f}), {0.0, 0.0, 400.0});
     ld.linearDamping = 0.5f;
@@ -666,8 +666,8 @@ void testJointedToKinematicWakes() {
     jd.type = JointType::Point;
     jd.bodyA = crane;
     jd.bodyB = load;
-    jd.localFrameA.position = {0.0f, 0.0f, -50.0f};
-    jd.localFrameB.position = {0.0f, 0.0f, 50.0f};
+    jd.localFrameA.translation = {0.0f, 0.0f, -50.0f};
+    jd.localFrameB.translation = {0.0f, 0.0f, 50.0f};
     (void)joints.createJoint(jd);
     bool slept = false;
     for (int f = 0; f < 600 && !slept; ++f) {
@@ -677,7 +677,7 @@ void testJointedToKinematicWakes() {
     CHECK(slept);
     world.setBodyLinearVelocity(crane, {0.0f, 100.0f, 0.0f});
     for (int f = 0; f < 60; ++f) world.step(kDt);
-    const auto pos = world.getBodyTransform(load).position;
+    const auto pos = world.getBodyTransform(load).translation;
     std::printf("  jointed to kinematic: load y=%.3f sleeping=%d\n", pos.y, world.isBodySleeping(load) ? 1 : 0);
     CHECK(pos.y > 50.0);
     CHECK(!world.isBodySleeping(load));
@@ -688,7 +688,7 @@ void testSlowPlatform() {
     BodyDesc pd;
     pd.motionType = MotionType::Kinematic;
     pd.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{300.0f, 300.0f, 10.0f});
-    pd.transform.position = {0.0, 0.0, 0.0};
+    pd.transform.translation = {0.0, 0.0, 0.0};
     pd.material.friction = 0.8f;
     const BodyId platform = world.createBody(pd);
     BodyDesc bd = dynamicDesc(std::make_shared<BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 30.0f}), {0.0, 0.0, 40.0});
@@ -697,7 +697,7 @@ void testSlowPlatform() {
     for (int f = 0; f < 60; ++f) world.step(kDt);
     world.setBodyLinearVelocity(platform, {0.0f, 2.0f, 0.0f});
     for (int f = 0; f < 30; ++f) world.step(kDt);
-    const double y0 = world.getBodyTransform(box).position.y;
+    const double y0 = world.getBodyTransform(box).translation.y;
     int sleepingFrames = 0;
     int stalledFrames = 0;
     double prevY = y0;
@@ -705,11 +705,11 @@ void testSlowPlatform() {
     for (int f = 0; f < frames; ++f) {
         world.step(kDt);
         if (world.isBodySleeping(box)) ++sleepingFrames;
-        const double y = world.getBodyTransform(box).position.y;
+        const double y = world.getBodyTransform(box).translation.y;
         if (y - prevY < 0.5 * 2.0 * kDt) ++stalledFrames;
         prevY = y;
     }
-    const double moved = world.getBodyTransform(box).position.y - y0;
+    const double moved = world.getBodyTransform(box).translation.y - y0;
     std::printf("  slow platform: moved=%.4f (expected %.4f) sleeping frames=%d stalled frames=%d\n", moved,
                 2.0 * frames * kDt, sleepingFrames, stalledFrames);
     CHECK(sleepingFrames == 0);
@@ -734,10 +734,10 @@ void testRotatingGrid() {
     const BodyId body = station.localWorld().createBody(d);
     const int frames = 120;
     for (int f = 0; f < frames; ++f) station.step(kDt);
-    const WorldTransform local = station.localWorld().getBodyTransform(body);
-    const cyskalyr::DVec3 worldPos = station.localToWorld(local).position;
+    const cyskalyr::WorldRigidTransform local = station.localWorld().getBodyTransform(body);
+    const cyskalyr::DVec3 worldPos = station.localToWorld(local).translation;
     const double err = cyskalyr::length(worldPos - cyskalyr::DVec3{0.0, 500.0, 0.0});
-    const double localDrift = cyskalyr::length(local.position - cyskalyr::DVec3{0.0, 500.0, 0.0});
+    const double localDrift = cyskalyr::length(local.translation - cyskalyr::DVec3{0.0, 500.0, 0.0});
     std::printf("  rotating grid: world error=%.4f cm (local displacement %.3f cm)\n", err, localDrift);
     CHECK(localDrift > 200.0); // it really moved in the rotating frame (about 1 rad of rotation)
     CHECK(err < 10.0);
@@ -750,7 +750,7 @@ void testRotatingGrid() {
     const BodyId body2 = station2.localWorld().createBody(d2);
     const cyskalyr::Vec3 vWorld = station2.localVelocityToWorld(cyskalyr::Vec3{0.0f, 300.0f, 0.0f}, cyskalyr::Vec3::zero());
     for (int f = 0; f < frames; ++f) station2.step(kDt);
-    const cyskalyr::DVec3 p2 = station2.localToWorld(station2.localWorld().getBodyTransform(body2)).position;
+    const cyskalyr::DVec3 p2 = station2.localToWorld(station2.localWorld().getBodyTransform(body2)).translation;
     const double t = frames * static_cast<double>(kDt);
     const cyskalyr::DVec3 expected{vWorld.x * t, 300.0 + vWorld.y * t, vWorld.z * t};
     const double err2 = cyskalyr::length(p2 - expected);

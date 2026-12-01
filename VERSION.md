@@ -1,6 +1,6 @@
-# Cyphys 0.1.0
+# Cyphys 0.2.0
 
-Source version: **0.1.0**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.2.0**. No Alpha, Beta or Stable designation is established for this version.
 
 ## Available in the source tree
 
@@ -10,7 +10,14 @@ Source version: **0.1.0**. No Alpha, Beta or Stable designation is established f
 - Character, ragdoll, vehicle, XPBD cloth/rope and fracture systems.
 - Optional integration with Cyprisme and a bilingual offline manual generated with CyDoc 0.2.0.
 
-## Behaviour and API changes in the working tree
+## Changes in 0.2.0: Cyngine's common base
+
+- Built on CySokl 0.2 and CySkalyr 0.9 (`find_package(CySkalyr 0.9)`), in static or shared form, with Cyprisme 0.4 for the bridge.
+- Cyngine's frame and unit: +X forward, +Y right, +Z up (left-handed), 1 unit = 1 cm. Gravity is (0, 0, -981); forces in kg·cm/s², inertia in kg·cm², densities in kg/cm³ (`cyphys/core/Units.h`).
+- The public API uses CySkalyr's types: `cyskalyr::Vec3`, `DVec3`, `Quat`, `Mat3`, `Mat4`, `Aabb`, `DAabb`, `RigidTransform` (local frames) and `WorldRigidTransform` (world poses: f64 translation, f32 rotation). Cyphys' own maths types and the `cyphys/math/` headers are removed, as are `IslandFrame` (now `Island::origin`, `XpbdSoftBody::origin()`) and `SectorCoord` (CySkalyr's `lwc/Sectors.h`).
+- `.cyphys` format version 2. Version 1 files (Y up, metres) are refused with `UnsupportedVersion`: cook them again.
+
+## Earlier behaviour and API changes
 
 - `readSnapshot()` is a single-consumer triple buffer published once per `step()`; `createBody` no longer publishes.
 - Contact events are emitted once per body pair; `onContactRemoved` receives the pair; `normalImpulse` is the impulse summed over substeps and `approachSpeed` is measured before the solve.
