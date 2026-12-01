@@ -4,6 +4,7 @@
 #include <limits>
 #include <utility>
 #include "math/DeterminismMath.h"
+#include "math/PointBounds.h"
 
 namespace cyphys {
 
@@ -21,10 +22,7 @@ ConvexHullShape::ConvexHullShape(
       centerOfMass_(centerOfMass),
       unitInertia_(unitInertia) {
     flags_ = ShapeFlag_SimpleCollision;
-    bounds_ = cyskalyr::Aabb::empty();
-    for (const cyskalyr::Vec3& v : vertices_) {
-        bounds_.expand(v);
-    }
+    bounds_ = detail::boundsOfPoints(vertices_.data(), vertices_.size());
     if (bounds_.isEmpty()) {
         bounds_ = cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }

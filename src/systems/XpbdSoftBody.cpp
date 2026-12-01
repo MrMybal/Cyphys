@@ -9,6 +9,7 @@
 #include <set>
 #include <utility>
 #include "math/DeterminismMath.h"
+#include "math/PointBounds.h"
 
 namespace cyphys {
 
@@ -360,11 +361,11 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
 
     // Soft-body bounds over the substep (start and predicted positions), inflated by the particle radius plus
     // the distance a particle may still travel through constraint corrections during the iterations.
-    cyskalyr::Aabb softBox = cyskalyr::Aabb::empty();
+    cyskalyr::Aabb softBox = cyskalyr::merged(
+        detail::boundsOfPoints(&particles_[0].position, particles_.size(), sizeof(XpbdParticle)),
+        detail::boundsOfPoints(&particles_[0].prevPosition, particles_.size(), sizeof(XpbdParticle)));
     float maxSpeed = 0.0f;
     for (const auto& p : particles_) {
-        softBox.expand(p.position);
-        softBox.expand(p.prevPosition);
         maxSpeed = (cyskalyr::max)(maxSpeed, cyskalyr::lengthSquared(p.velocity));
     }
     const float pRad = settings_.particleRadius;
