@@ -66,7 +66,7 @@ if(CYPHYS_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCHES
         endif()
     endforeach()
 endif()
-find_package(CySkalyr 0.9 CONFIG REQUIRED)
+find_package(CySkalyr 0.10 CONFIG REQUIRED)
 get_target_property(_cyphys_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(CYPHYS_CYSKALYR_SHARED AND NOT _cyphys_cyskalyr_type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "CYPHYS_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyphys_cyskalyr_type} "

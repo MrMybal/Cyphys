@@ -54,12 +54,12 @@ bool SkeletalPhysicsInstance::instantiate(
     const MotionType initMotion = (initialMode == SkeletalBodyMode::Kinematic)
         ? MotionType::Kinematic : MotionType::Dynamic;
 
+    // The root is a frame for the bind poses (f64 translations, possibly far from it): rotation widened once.
+    const cyskalyr::DRigidTransform rootFrame = rootWorldTransform.widened();
     for (size_t i = 0; i < n; ++i) {
         const auto& b = asset_.bones[i];
-        const cyskalyr::WorldRigidTransform boneWorld{
-            cyskalyr::transformPoint(rootWorldTransform, b.bindWorldTransform.translation),
-            cyskalyr::normalizeOr(rootWorldTransform.rotation * b.bindWorldTransform.rotation, cyskalyr::Quat::identity(), 1e-6f),
-        };
+        const cyskalyr::WorldRigidTransform boneWorld =
+            cyskalyr::normalizedOr(rootFrame * b.bindWorldTransform, cyskalyr::Quat::identity(), 1e-6f);
         const cyskalyr::WorldRigidTransform bodyTf = boneToBodyTransform(i, boneWorld);
 
         BodyDesc bd{};

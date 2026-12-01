@@ -57,18 +57,17 @@ void LocalPhysicsGrid::step(float dt) {
     localWorld_.step(dt);
 }
 
+// The grid is a frame for the poses inside it, whose f64 translations may be far from its centre: its rotation
+// brought back to unit length in f64 (widened()) keeps localToWorld and worldToLocal inverse to each other there.
+// The products are not renormalised by CySkalyr: Cyphys does it on the stored pose.
 cyskalyr::WorldRigidTransform LocalPhysicsGrid::localToWorld(const cyskalyr::WorldRigidTransform& localTf) const noexcept {
-    return cyskalyr::WorldRigidTransform{
-        cyskalyr::transformPoint(transform_, localTf.translation),
-        cyskalyr::normalizeOr(transform_.rotation * localTf.rotation, cyskalyr::Quat::identity(), 1e-6f),
-    };
+    const cyskalyr::DRigidTransform frame = transform_.widened();
+    return cyskalyr::normalizedOr(frame * localTf, cyskalyr::Quat::identity(), 1e-6f);
 }
 
 cyskalyr::WorldRigidTransform LocalPhysicsGrid::worldToLocal(const cyskalyr::WorldRigidTransform& worldTf) const noexcept {
-    return cyskalyr::WorldRigidTransform{
-        cyskalyr::inverseTransformPoint(transform_.widened(), worldTf.translation),
-        cyskalyr::normalizeOr(cyskalyr::conjugate(transform_.rotation) * worldTf.rotation, cyskalyr::Quat::identity(), 1e-6f),
-    };
+    const cyskalyr::DRigidTransform frame = transform_.widened();
+    return cyskalyr::normalizedOr(cyskalyr::relativeToFrame(worldTf, frame), cyskalyr::Quat::identity(), 1e-6f);
 }
 
 cyskalyr::Vec3 LocalPhysicsGrid::localVelocityToWorld(const cyskalyr::Vec3& localPos, const cyskalyr::Vec3& localVel) const noexcept {

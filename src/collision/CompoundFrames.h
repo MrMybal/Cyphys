@@ -10,8 +10,7 @@ namespace cyphys {
 /// the solver carries contacts from one step to the next. A degenerate child rotation gives the identity.
 [[nodiscard]] inline cyskalyr::RigidTransform childPose(const cyskalyr::RigidTransform& parent,
                                                        const cyskalyr::RigidTransform& child) noexcept {
-    const cyskalyr::RigidTransform pose = parent * child;
-    return {pose.translation, cyskalyr::normalizeOr(pose.rotation, cyskalyr::Quat::identity(), 1e-6f)};
+    return cyskalyr::normalizedOr(parent * child, cyskalyr::Quat::identity(), 1e-6f);
 }
 
 } // namespace cyphys
