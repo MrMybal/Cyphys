@@ -132,7 +132,6 @@ add_library(CyphysRuntime STATIC
     src/core/Hash.cpp
     src/core/FrameAllocator.cpp
     src/core/JobSystem.cpp
-    src/math/DeterminismMath.cpp
     src/collision/Primitives.cpp
     src/collision/ConvexHullShape.cpp
     src/collision/CompoundShape.cpp

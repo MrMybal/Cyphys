@@ -4,7 +4,6 @@
 #include <cmath>
 #include <limits>
 #include <vector>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -163,7 +162,7 @@ void TgsSoftSolver::solveIslands(
     const SolverSettings& settings,
     IJobSystem& jobSystem,
     const SubstepConstraintHooks* constraintHooks) {
-    if (dt <= math::kSmallEpsilon || activeIslandCount == 0) {
+    if (dt <= 1e-12f || activeIslandCount == 0) {
         return;
     }
 
@@ -400,7 +399,7 @@ void TgsSoftSolver::solveSingleIsland(
                 const cyskalyr::Vec3 rnA = cyskalyr::cross(pt.anchorA, axis);
                 const cyskalyr::Vec3 rnB = cyskalyr::cross(pt.anchorB, axis);
                 const float k = A.invMass + B.invMass + cyskalyr::dot(rnA, A.invI * rnA) + cyskalyr::dot(rnB, B.invI * rnB);
-                return (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
+                return (k > 1e-12f) ? (1.0f / k) : 0.0f;
             };
             pt.normalMass = effMass(cc.normal);
             pt.tangentMass1 = effMass(cc.tangent1);

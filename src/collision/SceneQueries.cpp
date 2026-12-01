@@ -9,7 +9,6 @@
 #include <cmath>
 #include <utility>
 #include "collision/CompoundFrames.h"
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -442,7 +441,7 @@ bool SceneQueries::raycast(
     const QueryFilter& queryFilter,
     RaycastHit& outHit) const {
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
-    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
         return false;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
@@ -531,7 +530,7 @@ void SceneQueries::raycastAll(
     std::vector<RaycastHit>& outHits) const {
     outHits.clear();
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
-    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
         return;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
@@ -603,7 +602,7 @@ bool SceneQueries::shapeCast(
     const QueryFilter& queryFilter,
     ShapeCastHit& outHit) const {
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
-    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
         return false;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);

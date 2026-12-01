@@ -4,10 +4,10 @@ title: Cyphys
 description: Choisir un parcours avec le moteur physique C++20.
 section: Manuel
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 ---
 
-Cyphys 0.1.0 est une bibliothèque physique 3D autonome en C++20 pour les jeux, moteurs et outils. Runtime et Cook utilisent uniquement la bibliothèque standard C++. Le rendu reste à la charge de l'application hôte.
+Cyphys 0.2.0 est une bibliothèque physique 3D en C++20 pour les jeux, moteurs et outils. Runtime et Cook reposent sur la base commune de Cyngine, CySokl 0.2 (types de base) et CySkalyr 0.9 (maths), et n'ont besoin de rien d'autre. Le rendu reste à la charge de l'application hôte.
 
 ## Commencer {#start}
 
@@ -17,6 +17,12 @@ Cyphys 0.1.0 est une bibliothèque physique 3D autonome en C++20 pour les jeux, 
 4. [Interroger les collisions et la visibilité](doc:queries).
 
 Pour les intérieurs mobiles, consultez les [grands mondes et grilles locales](doc:worlds). Ajoutez des [personnages, véhicules et autres systèmes](doc:systems) selon vos besoins. Préparez les ressources avec la [cuisson et la sérialisation](doc:cooking), ou utilisez l'[outil en ligne de commande](doc:cli).
+
+## Repère, unités et types {#units}
+
+Cyphys travaille dans le repère et l'unité de Cyngine, comme toutes les bibliothèques Cyngine : +X avant, +Y droite, +Z haut (main gauche), et 1 unité = 1 cm. Les masses sont en kg, les temps en s et les angles en radians. La gravité par défaut vaut (0, 0, -981) cm/s² ; les forces sont en kg·cm/s² (1 N = 100) et les moments d'inertie en kg·cm². `cyphys/core/Units.h` liste toutes les unités dérivées.
+
+L'API prend et rend les types de CySkalyr : `cyskalyr::Vec3` pour les points et directions locaux, `cyskalyr::DVec3` pour les positions du monde (f64), `cyskalyr::Quat`, `cyskalyr::Aabb` / `cyskalyr::DAabb` pour les boîtes englobantes, `cyskalyr::RigidTransform` pour les repères locaux et `cyskalyr::WorldRigidTransform` (translation f64, rotation f32) pour la pose des corps.
 
 ## Composants {#components}
 

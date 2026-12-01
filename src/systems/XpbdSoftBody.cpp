@@ -8,7 +8,6 @@
 #include <limits>
 #include <set>
 #include <utility>
-#include "math/DeterminismMath.h"
 #include "math/PointBounds.h"
 
 namespace cyphys {
@@ -63,7 +62,7 @@ uint32_t XpbdSoftBody::addParticle(const cyskalyr::Vec3& localPos, float mass) {
     p.position = localPos;
     p.prevPosition = localPos;
     p.velocity = cyskalyr::Vec3::zero();
-    p.invMass = (mass > math::kSmallEpsilon) ? (1.0f / mass) : 0.0f;
+    p.invMass = (mass > 1e-12f) ? (1.0f / mass) : 0.0f;
     const uint32_t id = static_cast<uint32_t>(particles_.size());
     particles_.push_back(p);
     return id;
@@ -303,7 +302,7 @@ void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2,
         const cyskalyr::Vec3 targetLocal = cyskalyr::toCameraRelative(cyskalyr::transformPoint(bodyTf, att.localAnchor), origin_);
         auto& pt = particles_[att.particleIndex];
 
-        if (att.compliance <= math::kSmallEpsilon) {
+        if (att.compliance <= 1e-12f) {
             // Hard pin directly tracks rigid body / skeletal bone anchor. It is applied once per substep before
             // the solve; during the solve the particle has an effective inverse mass of 0 (solveInvMass_), so
             // it is never moved and its neighbours take the full correction.
@@ -319,11 +318,11 @@ void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2,
 
         const cyskalyr::Vec3 delta = pt.position - targetLocal;
         const float dist = cyskalyr::length(delta);
-        if (dist <= math::kSmallEpsilon) continue;
+        if (dist <= 1e-12f) continue;
 
         const float bodyInvMass = world.bodies().invMass[att.bodyId.index];
         const float wSum = pW + bodyInvMass;
-        if (wSum <= math::kSmallEpsilon) continue;
+        if (wSum <= 1e-12f) continue;
 
         const float alphaTilde = att.compliance * invH2;
         const float dLambda = (-dist - alphaTilde * attachLambdas_[ai]) / (wSum + alphaTilde);
@@ -347,7 +346,7 @@ void XpbdSoftBody::updateSolveInvMasses(const PhysicsWorld& world) {
         solveInvMass_[i] = particles_[i].invMass;
     }
     for (const auto& att : attachments_) {
-        if (att.compliance <= math::kSmallEpsilon && att.particleIndex < particles_.size()
+        if (att.compliance <= 1e-12f && att.particleIndex < particles_.size()
             && world.isBodyValid(att.bodyId)) {
             solveInvMass_[att.particleIndex] = 0.0f;
         }
@@ -440,7 +439,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 if (dSq >= pRad * pRad) continue;
 
                 cyskalyr::Vec3 localN;
-                if (dSq > math::kSmallEpsilon) {
+                if (dSq > 1e-12f) {
                     const float dist = cyskalyr::sqrt(dSq);
                     localN = diff * (1.0f / dist);
                     pen = pRad - dist;
@@ -527,7 +526,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
             if (pen <= 0.0f) continue;
 
             const float wSum = pW + bodyInvMass;
-            if (wSum <= math::kSmallEpsilon) continue;
+            if (wSum <= 1e-12f) continue;
             const float corrP = pen * (pW / wSum);
             cyskalyr::Vec3 corr = pushNormal * corrP;
 
@@ -536,7 +535,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 const cyskalyr::Vec3 relDisp = (pt.position + corr - pt.prevPosition) - bodyVel * subDt;
                 const cyskalyr::Vec3 tangDisp = relDisp - pushNormal * cyskalyr::dot(relDisp, pushNormal);
                 const float tangLen = cyskalyr::length(tangDisp);
-                if (tangLen > math::kSmallEpsilon) {
+                if (tangLen > 1e-12f) {
                     const float maxFric = (cyskalyr::min)(tangLen, settings_.friction * corrP);
                     corr -= tangDisp * (maxFric / tangLen);
                 }
@@ -557,7 +556,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
 }
 
 void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
-    if (dt <= math::kSmallEpsilon || particles_.empty()) {
+    if (dt <= 1e-12f || particles_.empty()) {
         return;
     }
 
@@ -604,14 +603,14 @@ void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
                 const float wA = w[c.i];
                 const float wB = w[c.j];
                 const float wSum = wA + wB;
-                if (wSum <= math::kSmallEpsilon) continue;
+                if (wSum <= 1e-12f) continue;
 
                 const cyskalyr::Vec3 delta = pB.position - pA.position;
                 const float dist = cyskalyr::length(delta);
-                if (dist <= math::kSmallEpsilon) continue;
+                if (dist <= 1e-12f) continue;
 
                 // Optional plastic deformation: permanently shift restLength when strain exceeds plasticYieldStrain
-                if (settings_.plasticYieldStrain > 0.0f && c.initialRestLength > math::kSmallEpsilon) {
+                if (settings_.plasticYieldStrain > 0.0f && c.initialRestLength > 1e-12f) {
                     const float curStrain = (dist - c.restLength) / c.initialRestLength;
                     const float absStrain = cyskalyr::abs(curStrain);
                     if (absStrain > settings_.plasticYieldStrain) {
@@ -655,7 +654,7 @@ void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
                                  + w1 * cyskalyr::lengthSquared(g1)
                                  + w2 * cyskalyr::lengthSquared(g2)
                                  + w3 * cyskalyr::lengthSquared(g3);
-                if (wTot <= math::kSmallEpsilon) continue;
+                if (wTot <= 1e-12f) continue;
 
                 const float vol = signedTetVolume(p0.position, p1.position, p2.position, p3.position);
                 const float targetVol = tc.restVolume * (cyskalyr::max)(settings_.volumePressureScale, 0.1f);
@@ -724,7 +723,7 @@ float XpbdSoftBody::averagePlasticStrain() const noexcept {
     if (constraints_.empty()) return 0.0f;
     float sum = 0.0f;
     for (const auto& c : constraints_) {
-        if (c.initialRestLength > math::kSmallEpsilon) {
+        if (c.initialRestLength > 1e-12f) {
             sum += cyskalyr::abs(c.restLength - c.initialRestLength) / c.initialRestLength;
         }
     }

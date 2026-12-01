@@ -5,7 +5,7 @@ description: Choose CMake targets and connect engine services.
 section: Manual
 order: 20
 parent: quickstart
-revision: 2
+revision: 3
 ---
 
 ## Install and consume {#cmake}
@@ -16,17 +16,17 @@ After building, install into a prefix of your choice:
 cmake --install build/windows-x64-tests --config Release --prefix build/install
 ```
 
-Add the absolute installation prefix to the consumer's `CMAKE_PREFIX_PATH`. In its `CMakeLists.txt`:
+Add the absolute installation prefix to the consumer's `CMAKE_PREFIX_PATH`, together with the CySkalyr and CySokl prefixes Cyphys was built with (the same variant: static or shared). In its `CMakeLists.txt`:
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyGame LANGUAGES CXX)
-find_package(Cyphys 0.1 CONFIG REQUIRED)
+find_package(Cyphys 0.2 CONFIG REQUIRED)
 add_executable(MyGame main.cpp)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
 
-Alternatively, add the checkout with `add_subdirectory` before linking its targets. Choose `Cyphys::Runtime` when cooking is unnecessary. Install matching Debug and Release configurations when the consumer needs both; use a consistent C++ toolchain and runtime library.
+Alternatively, add the checkout with `add_subdirectory` before linking its targets. Choose `Cyphys::Runtime` when cooking is unnecessary. Installed prefixes are Release builds, like those of CySkalyr and CySokl. For a Debug consumer, build Cyphys from source: `scripts/build_deps.py` builds matching Debug dependencies. Use a consistent C++ toolchain and runtime library.
 
 ## Host services {#host}
 

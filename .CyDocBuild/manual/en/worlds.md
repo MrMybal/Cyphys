@@ -5,14 +5,14 @@ description: Preserve precision and transfer bodies between moving frames.
 section: Manual
 order: 50
 parent: simulation
-revision: 1
+revision: 2
 ---
 
 ## Global and local coordinates {#coordinates}
 
-`WorldPos` stores a double-precision global position. `SectorCoord` combines integer sectors and local offsets for distant locations. Solver islands use an `IslandFrame` to convert nearby positions to local float coordinates, keeping SIMD work near the local origin.
+A world position is a `cyskalyr::DVec3` (f64, cm) and a body pose a `cyskalyr::WorldRigidTransform` (f64 translation, f32 rotation). Each solver island has an origin (`Island::origin`): nearby positions are converted to f32 relative to it (`cyskalyr::toCameraRelative`), keeping the solver's work near a local origin. For integer sectors over very large distances, use CySkalyr's `cyskalyr/lwc/Sectors.h` (sectors of 65 536 cm).
 
-Keep global positions in `WorldPos` throughout integration. Converting them to single precision before passing them to Cyphys loses detail the solver cannot recover. Use relative positions for a float-based renderer.
+Keep global positions in f64 throughout integration. Converting them to single precision before passing them to Cyphys loses detail the solver cannot recover. Use positions relative to the camera for a float-based renderer.
 
 ## Create a moving interior {#grid}
 

@@ -13,45 +13,24 @@ function(cyphys_configure_simd target_name)
     set(cyphys_neon 0)
     set(cyphys_sve 0)
 
-    target_sources(${target_name} PRIVATE
-        src/simd/Scalar.cpp
-        src/simd/SimdDispatch.cpp
-    )
-
+    # Cyphys keeps one SIMD kernel of its own (src/simd/Avx2.cpp, the 8-box overlap of a BVH8 node, faster than
+    # CySkalyr's where AVX2 runs); every other batch operation is CySkalyr's. The flags below still tell
+    # resolveBackend() which instruction sets this build may report.
     if(CYPHYS_ENABLE_SIMD)
         if(cyphys_processor MATCHES "^(amd64|x86_64|x64|x86|i[3-6]86)$")
             set(cyphys_sse2 1)
             set(cyphys_avx2 1)
-            target_sources(${target_name} PRIVATE
-                src/simd/Sse2.cpp
-                src/simd/Avx2.cpp
-            )
+            target_sources(${target_name} PRIVATE src/simd/Avx2.cpp)
             if(CYPHYS_ENABLE_AVX512 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
                 set(cyphys_avx512 1)
-                target_sources(${target_name} PRIVATE src/simd/Avx512.cpp)
-                # No -mno-fma here: AVX-512F implies FMA in LLVM/GCC, so -mno-fma would also disable AVX-512.
-                # Contraction is already forbidden target-wide by -ffp-contract=off (deterministic builds).
-                if(MSVC)
-                    set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-                else()
-                    set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512cd;-mavx512bw;-mavx512vl")
-                endif()
             endif()
             if(MSVC)
                 set_source_files_properties(src/simd/Avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-                if(CMAKE_SIZEOF_VOID_P EQUAL 4)
-                    set_source_files_properties(src/simd/Sse2.cpp PROPERTIES COMPILE_OPTIONS "/arch:SSE2")
-                endif()
             else()
-                set_source_files_properties(src/simd/Sse2.cpp PROPERTIES COMPILE_OPTIONS "-msse2")
                 set_source_files_properties(src/simd/Avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mno-fma")
             endif()
         elseif(cyphys_processor MATCHES "^(arm64|aarch64|armv[7-8].*|arm)$")
             set(cyphys_neon 1)
-            target_sources(${target_name} PRIVATE src/simd/Neon.cpp)
-            if(NOT MSVC AND NOT cyphys_processor MATCHES "^(arm64|aarch64)$")
-                set_source_files_properties(src/simd/Neon.cpp PROPERTIES COMPILE_OPTIONS "-mfpu=neon")
-            endif()
         endif()
     endif()
 

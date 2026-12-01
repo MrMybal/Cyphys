@@ -5,14 +5,14 @@ description: Préserver la précision et transférer les corps entre repères mo
 section: Manuel
 order: 50
 parent: simulation
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Coordonnées globales et locales {#coordinates}
 
-`WorldPos` stocke une position globale en double précision. `SectorCoord` combine des secteurs entiers et décalages locaux pour les lieux éloignés. Les îlots du solveur utilisent un `IslandFrame` pour convertir les positions voisines en coordonnées flottantes locales, gardant les calculs SIMD près de l'origine locale.
+Une position du monde est un `cyskalyr::DVec3` (f64, cm) et la pose d'un corps un `cyskalyr::WorldRigidTransform` (translation f64, rotation f32). Chaque îlot du solveur a une origine (`Island::origin`) : les positions voisines sont converties en f32 relativement à elle (`cyskalyr::toCameraRelative`), ce qui garde les calculs du solveur près d'une origine locale. Pour des secteurs entiers sur de très grandes distances, utilisez `cyskalyr/lwc/Sectors.h` de CySkalyr (secteurs de 65 536 cm).
 
-Conservez les positions globales en `WorldPos` dans l'intégration. Les convertir en simple précision avant Cyphys perd des détails que le solveur ne peut récupérer. Utilisez des positions relatives pour un rendu en float.
+Conservez les positions globales en f64 dans toute l'intégration. Les convertir en simple précision avant Cyphys perd des détails que le solveur ne peut récupérer. Utilisez des positions relatives à la caméra pour un rendu en float.
 
 ## Créer un intérieur mobile {#grid}
 

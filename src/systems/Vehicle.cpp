@@ -1,7 +1,6 @@
 #include "cyphys/systems/Vehicle.h"
 
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -16,7 +15,7 @@ float VehicleController::forwardSpeed() const noexcept {
 }
 
 void VehicleController::update(const VehicleInput& input, float dt) {
-    if (dt <= math::kSmallEpsilon || !world_.isBodyValid(desc_.chassisBody) || desc_.wheels.empty()) {
+    if (dt <= 1e-12f || !world_.isBodyValid(desc_.chassisBody) || desc_.wheels.empty()) {
         return;
     }
 
@@ -191,7 +190,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
                     const cyskalyr::Vec3& axis = ws.longitudinalAxis;
                     const cyskalyr::Vec3 rxa = cyskalyr::cross(r, axis);
                     const float k = invMass + cyskalyr::dot(axis, cyskalyr::cross(invInertia * rxa, r));
-                    if (k <= math::kSmallEpsilon) continue;
+                    if (k <= 1e-12f) continue;
                     const cyskalyr::Vec3 v = world_.getBodyLinearVelocity(desc_.chassisBody);
                     const cyskalyr::Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
                     const float err = cyskalyr::dot(v + cyskalyr::cross(w, r) + gravityDv, axis);

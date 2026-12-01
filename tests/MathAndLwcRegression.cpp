@@ -1,8 +1,9 @@
+#include "cyphys/collision/TriangleMeshShape.h"
+#include "cyphys/cook/BvhCooker.h"
 #include "cyphys/core/Cpu.h"
 #include "cyphys/dynamics/InertiaTensor.h"
 #include <cyskalyr/linear/RigidTransform.h>
 #include <cyskalyr/lwc/WorldRigidTransform.h>
-#include "math/DeterminismMath.h"
 
 #include <cyskalyr/linear/Mat3.h>
 #include <cyskalyr/linear/Quat.h>
@@ -33,10 +34,6 @@ int main() {
     // 1. Safe math: zero NaN on degenerate divisions / normalizations
     CHECK(cyskalyr::isFinite(cyskalyr::normalizeOr(cyskalyr::Vec3::zero(), cyskalyr::Vec3::zero(), 1e-6f)));
     CHECK(cyskalyr::normalizeOr(cyskalyr::Vec3::zero(), cyskalyr::Vec3::zero(), 1e-6f) == cyskalyr::Vec3::zero());
-    volatile float zeroF = 0.0f;
-    CHECK(cyskalyr::isFinite(cyphys::math::safeDiv(1.0f, static_cast<float>(zeroF))));
-    CHECK(cyskalyr::isFinite(cyphys::math::safeSqrt(-10.0f)));
-    CHECK(cyskalyr::isFinite(cyphys::math::safeAcos(2.5f)));
     CHECK((cyskalyr::normalizeOr(cyskalyr::Quat{0, 0, 0, 0}, cyskalyr::Quat::identity(), 1e-6f).w == 1.0f));
 
     // 2. Quaternion rotation, mat3 round-trip, swing-twist decomposition
@@ -73,64 +70,45 @@ int main() {
     const float distMm = cyskalyr::length(locB - locA) * 10.0f;
     CHECK(cyskalyr::abs(distMm - 0.5f) < 0.05f);
 
-    // 5. Strict bit-exact SIMD vs Scalar parity across all available backends
-    constexpr size_t kCount = 1031; // non-multiple of 8/16 to test tails
-    std::vector<float> a(kCount), b(kCount), refOut(kCount), testOut(kCount);
-    for (size_t i = 0; i < kCount; ++i) {
-        a[i] = static_cast<float>((static_cast<int>(i * 37 % 200) - 100)) * 0.125f;
-        b[i] = static_cast<float>((static_cast<int>(i * 53 % 200) - 100)) * 0.0625f;
-    }
-
-    cyphys::simd::mulAddFloat(refOut.data(), a.data(), b.data(), 0.75f, kCount, cyphys::CpuBackend::scalar);
-    const float refDot = cyphys::simd::dotFloat(a.data(), b.data(), kCount, cyphys::CpuBackend::scalar);
-
-    const float rayOrigin[3] = {-500.0f, 0.0f, 0.0f};
-    const float rayInvDir[3] = {1.0f / 1.0f, 1.0f / 0.1f, 1.0f / -0.05f};
-    const float minX[8] = {0, 100, 200, 300, 400, 500, 600, 700};
-    const float minY[8] = {-100, 200, -200, 20, -100, 500, -50, 10};
-    const float minZ[8] = {-100, -100, -200, -100, 200, -100, -50, -50};
-    const float maxX[8] = {200, 300, 400, 500, 600, 700, 800, 900};
-    const float maxY[8] = {100, 300, 200, 150, 100, 600, 150, 200};
-    const float maxZ[8] = {100, 100, 200, 100, 300, 100, 50, 50};
-    float refT4[4] = {}, refT8[8] = {};
-    const uint32_t refMask4 = cyphys::simd::intersectRayAabb4(
-        rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, refT4, cyphys::CpuBackend::scalar);
-    const uint32_t refMask8 = cyphys::simd::intersectRayAabb8(
-        rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, refT8, cyphys::CpuBackend::scalar);
-
-    const cyphys::CpuBackend backends[] = {
-        cyphys::CpuBackend::sse2,
-        cyphys::CpuBackend::avx2,
-        cyphys::CpuBackend::avx512,
-        cyphys::CpuBackend::neon,
-    };
-
-    for (auto backend : backends) {
-        if (!cyphys::isBackendAvailable(backend)) {
-            continue;
-        }
-        cyphys::simd::mulAddFloat(testOut.data(), a.data(), b.data(), 0.75f, kCount, backend);
-        for (size_t i = 0; i < kCount; ++i) {
-            CHECK(std::bit_cast<uint32_t>(testOut[i]) == std::bit_cast<uint32_t>(refOut[i]));
-        }
-        const float testDot = cyphys::simd::dotFloat(a.data(), b.data(), kCount, backend);
-        CHECK(std::bit_cast<uint32_t>(testDot) == std::bit_cast<uint32_t>(refDot));
-
-        float testT4[4] = {}, testT8[8] = {};
-        const uint32_t m4 = cyphys::simd::intersectRayAabb4(
-            rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, testT4, backend);
-        const uint32_t m8 = cyphys::simd::intersectRayAabb8(
-            rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, testT8, backend);
-        CHECK(m4 == refMask4);
-        CHECK(m8 == refMask8);
-        for (int i = 0; i < 4; ++i) {
-            if ((m4 & (1u << i)) != 0) {
-                CHECK(std::bit_cast<uint32_t>(testT4[i]) == std::bit_cast<uint32_t>(refT4[i]));
+    // 5. Mesh box queries find the same triangles, in the same order, on every instruction set: Cyphys' AVX2
+    //    8-box overlap kernel where AVX2 runs, cyskalyr::overlapAabbs elsewhere (scalar requested here).
+    {
+        cyphys::cook::MeshInput in;
+        constexpr int n = 24;
+        for (int y = 0; y <= n; ++y) {
+            for (int x = 0; x <= n; ++x) {
+                const float h = static_cast<float>(((x * 37 + y * 11) % 23) - 11) * 3.0f;
+                in.vertices.push_back({static_cast<float>(x) * 50.0f, static_cast<float>(y) * 50.0f, h});
             }
         }
-        for (int i = 0; i < 8; ++i) {
-            if ((m8 & (1u << i)) != 0) {
-                CHECK(std::bit_cast<uint32_t>(testT8[i]) == std::bit_cast<uint32_t>(refT8[i]));
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                const uint32_t a = static_cast<uint32_t>(y * (n + 1) + x), b = a + 1;
+                const uint32_t c = a + static_cast<uint32_t>(n + 1), d = c + 1;
+                in.indices.insert(in.indices.end(), {a, c, b, b, c, d});
+            }
+        }
+        const auto mesh = cyphys::cook::cookTriangleMesh(in).value;
+        CHECK(mesh != nullptr);
+        uint32_t seed = 12345u;
+        auto next = [&seed](float lo, float hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * static_cast<float>(seed >> 8) * (1.0f / 16777216.0f);
+        };
+        for (int k = 0; mesh && k < 400; ++k) {
+            // Some boxes end exactly on vertex coordinates (touching boxes overlap on both paths).
+            const float cx = (k % 3 == 0) ? 50.0f * static_cast<float>(k % n) : next(0.0f, n * 50.0f);
+            const float cy = next(0.0f, n * 50.0f);
+            const float h = (k % 3 == 0) ? 50.0f : next(5.0f, 200.0f);
+            const cyskalyr::Aabb box{{cx - h, cy - h, -40.0f}, {cx + h, cy + h, 40.0f}};
+            std::vector<uint32_t> ref;
+            mesh->queryAabbLocal(box, [&](uint32_t t) { ref.push_back(t); }, cyphys::CpuBackend::scalar);
+            for (auto backend : {cyphys::CpuBackend::sse2, cyphys::CpuBackend::avx2, cyphys::CpuBackend::avx512,
+                                 cyphys::CpuBackend::neon}) {
+                if (!cyphys::isBackendAvailable(backend)) continue;
+                std::vector<uint32_t> got;
+                mesh->queryAabbLocal(box, [&](uint32_t t) { got.push_back(t); }, backend);
+                CHECK(got == ref);
             }
         }
     }

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -53,7 +52,7 @@ bool CharacterController::isWalkableSupport(
     // contact point (on the far side of the edge): a step top is walkable, a steep slope is not.
     const cyskalyr::Vec3 nh{n.x, n.y, 0.0f};
     const float nhLen = cyskalyr::length(nh);
-    if (nhLen <= math::kEpsilon) {
+    if (nhLen <= 1e-6f) {
         return false;
     }
     const cyskalyr::DVec3 sphereCenter = castStart
@@ -263,7 +262,7 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const cyskalyr::Vec3&
 }
 
 void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt) {
-    if (dt <= math::kSmallEpsilon) {
+    if (dt <= 1e-12f) {
         return;
     }
 

@@ -16,6 +16,7 @@ Source version: **0.2.0**. No Alpha, Beta or Stable designation is established f
 - Cyngine's frame and unit: +X forward, +Y right, +Z up (left-handed), 1 unit = 1 cm. Gravity is (0, 0, -981); forces in kg·cm/s², inertia in kg·cm², densities in kg/cm³ (`cyphys/core/Units.h`).
 - The public API uses CySkalyr's types: `cyskalyr::Vec3`, `DVec3`, `Quat`, `Mat3`, `Mat4`, `Aabb`, `DAabb`, `RigidTransform` (local frames) and `WorldRigidTransform` (world poses: f64 translation, f32 rotation). Cyphys' own maths types and the `cyphys/math/` headers are removed, as are `IslandFrame` (now `Island::origin`, `XpbdSoftBody::origin()`) and `SectorCoord` (CySkalyr's `lwc/Sectors.h`).
 - `.cyphys` format version 2. Version 1 files (Y up, metres) are refused with `UnsupportedVersion`: cook them again.
+- Cyphys' own maths library is gone: no `cyphys::math::`, and the public `cyphys::simd::` batch functions (`mulAddFloat`, `dotFloat`, `intersectRayAabb4/8`) are removed. Batch work uses CySkalyr's kernels; Cyphys keeps one internal kernel (the 8-box overlap of a BVH8 node, where AVX2 runs). CPU detection (`CpuBackend`, `resolveBackend`) stays.
 
 ## Earlier behaviour and API changes
 

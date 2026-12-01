@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Installer et consommer {#cmake}
@@ -16,17 +16,17 @@ Après compilation, installez dans le préfixe de votre choix :
 cmake --install build/windows-x64-tests --config Release --prefix build/install
 ```
 
-Ajoutez le préfixe d'installation absolu au `CMAKE_PREFIX_PATH` du consommateur. Dans son `CMakeLists.txt` :
+Ajoutez le préfixe d'installation absolu au `CMAKE_PREFIX_PATH` du consommateur, avec les préfixes de CySkalyr et CySokl utilisés pour construire Cyphys (la même variante : statique ou partagée). Dans son `CMakeLists.txt` :
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyGame LANGUAGES CXX)
-find_package(Cyphys 0.1 CONFIG REQUIRED)
+find_package(Cyphys 0.2 CONFIG REQUIRED)
 add_executable(MyGame main.cpp)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
 
-Vous pouvez aussi ajouter les sources avec `add_subdirectory` avant de lier les cibles. Choisissez `Cyphys::Runtime` si la cuisson est inutile. Installez les configurations Debug et Release correspondantes si le consommateur utilise les deux ; gardez une chaîne C++ et une bibliothèque d'exécution cohérentes.
+Vous pouvez aussi ajouter les sources avec `add_subdirectory` avant de lier les cibles. Choisissez `Cyphys::Runtime` si la cuisson est inutile. Les préfixes installés sont des builds Release, comme ceux de CySkalyr et CySokl. Pour un consommateur Debug, construisez Cyphys depuis ses sources : `scripts/build_deps.py` construit les dépendances Debug correspondantes. Gardez une chaîne C++ et une bibliothèque d'exécution cohérentes.
 
 ## Services de l'hôte {#host}
 

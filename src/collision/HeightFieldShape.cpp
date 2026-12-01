@@ -4,7 +4,6 @@
 #include <cmath>
 #include <limits>
 #include <utility>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -135,7 +134,7 @@ float HeightFieldShape::interpolateHeight(float x, float y) const noexcept {
 MassProperties HeightFieldShape::computeMassProperties(float density) const noexcept {
     const cyskalyr::Vec3 e = bounds_.extents();
     const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
 

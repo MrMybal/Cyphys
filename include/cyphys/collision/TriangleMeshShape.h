@@ -121,7 +121,7 @@ public:
         CpuBackend simdBackend = CpuBackend::automatic,
         const LocalAlphaTestFn& alphaTest = {}) const override;
 
-    /// Explicit BVH4 traversal (uses intersectRayAabb4 SIMD kernel).
+    /// Explicit BVH4 traversal (node tests by cyskalyr::intersectAabbs).
     [[nodiscard]] bool raycastBvh4Local(
         const cyskalyr::Vec3& origin,
         const cyskalyr::Vec3& dir,

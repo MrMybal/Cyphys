@@ -13,7 +13,6 @@
 #include <limits>
 #include <vector>
 #include "collision/CompoundFrames.h"
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -418,7 +417,7 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
             pb += s.v[i].pB * s.w[i];
             wsum += s.w[i];
         }
-        if (wsum > math::kSmallEpsilon) {
+        if (wsum > 1e-12f) {
             pa = pa * (1.0f / wsum);
             pb = pb * (1.0f / wsum);
         }
@@ -732,7 +731,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         bv = cyskalyr::clamp((d00 * d21 - d01 * d20) / denom, 0.0f, 1.0f);
         bw = cyskalyr::clamp(1.0f - bu - bv, 0.0f, 1.0f);
         const float sum = bw + bu + bv;
-        if (sum > math::kSmallEpsilon) {
+        if (sum > 1e-12f) {
             bw /= sum;
             bu /= sum;
             bv /= sum;
@@ -2024,7 +2023,7 @@ bool collideConvexTriangle(
     const cyskalyr::Vec3& w1 = w[1];
     const cyskalyr::Vec3& w2 = w[2];
     const cyskalyr::Vec3 triNormal = cyskalyr::normalizeOr(cyskalyr::cross(w1 - w0, w2 - w0), cyskalyr::Vec3::zero(), 1e-6f);
-    if (cyskalyr::lengthSquared(triNormal) <= math::kSmallEpsilon) {
+    if (cyskalyr::lengthSquared(triNormal) <= 1e-12f) {
         return false;
     }
 

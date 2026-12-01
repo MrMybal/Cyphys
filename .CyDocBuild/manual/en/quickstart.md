@@ -5,12 +5,12 @@ description: Compile the library and run a first simulation.
 section: Manual
 order: 10
 parent: overview
-revision: 1
+revision: 2
 ---
 
 ## Requirements {#requirements}
 
-Use CMake 3.24 or later and a C++20 compiler. Windows presets require Visual Studio 2022 with the C++ workload. Run commands from the repository root with CMake on PATH. Runtime and Cook require no third-party download during configuration.
+Use CMake 3.24 or later and a C++20 compiler. Windows presets require Visual Studio 2022 with the C++ workload. Run commands from the repository root with CMake on PATH. Runtime and Cook require no third-party download during configuration; they find CySokl 0.2 and CySkalyr 0.9 through `CMAKE_PREFIX_PATH`, by default in the sibling `CySokl/build/install` and `CySkalyr/build/install` checkouts.
 
 ## Build on Windows {#build}
 
@@ -39,19 +39,19 @@ int main() {
     cyphys::PhysicsWorld world(config);
     cyphys::BodyDesc floor;
     floor.motionType = cyphys::MotionType::Static;
-    floor.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{10, 1, 10});
-    floor.transform.position = {0, -1, 0};
+    floor.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{1000, 1000, 100}); // half extents, cm
+    floor.transform.translation = {0, 0, -100};
     (void)world.createBody(floor);
     cyphys::BodyDesc sphere;
-    sphere.shape = std::make_shared<cyphys::SphereShape>(0.5f);
-    sphere.transform.position = {0, 3, 0};
+    sphere.shape = std::make_shared<cyphys::SphereShape>(50.0f);
+    sphere.transform.translation = {0, 0, 300};
     const auto id = world.createBody(sphere);
     for (int frame = 0; frame < 300; ++frame) world.step(1.0f / 60.0f);
-    std::cout << world.getBodyTransform(id).position.y << '\n';
+    std::cout << world.getBodyTransform(id).translation.z << '\n';
 }
 ```
 
-The sphere should settle near a center height of 0.5 metres. Use metres, seconds and consistent mass units throughout your scene.
+The sphere (radius 50 cm) should settle with its centre near 50 cm above the floor. Lengths are in centimetres and +Z is up; see [frame, units and types](doc:overview#units).
 
 ## Examples {#examples}
 

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <limits>
 #include <utility>
-#include "math/DeterminismMath.h"
 #include "math/PointBounds.h"
 
 namespace cyphys {
@@ -161,7 +160,7 @@ cyskalyr::Vec3 ConvexHullShape::support(const cyskalyr::Vec3& dir) const noexcep
 MassProperties ConvexHullShape::computeMassProperties(float density) const noexcept {
     const float mass = volume_ * density;
     if (!(mass > 0.0f) || !cyskalyr::isFinite(mass)) {
-        return MassProperties{math::kEpsilon, volume_, centerOfMass_, InertiaTensor{unitInertia_.matrix * (cyskalyr::max)(density, 0.0f)}};
+        return MassProperties{1e-6f, volume_, centerOfMass_, InertiaTensor{unitInertia_.matrix * (cyskalyr::max)(density, 0.0f)}};
     }
     const cyskalyr::Mat3 scaledInertia = unitInertia_.matrix * density;
     return MassProperties{mass, volume_, centerOfMass_, InertiaTensor{scaledInertia}};
@@ -188,7 +187,7 @@ bool ConvexHullShape::raycastLocal(
         const float num = f.distance - cyskalyr::dot(f.normal, origin);
         const float den = cyskalyr::dot(f.normal, dir);
 
-        if (cyskalyr::abs(den) <= math::kSmallEpsilon) {
+        if (cyskalyr::abs(den) <= 1e-12f) {
             if (num < 0.0f) {
                 return false;
             }

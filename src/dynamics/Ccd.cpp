@@ -1,7 +1,6 @@
 #include "cyphys/dynamics/Ccd.h"
 
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -40,7 +39,7 @@ void CcdSystem::resolveFastBodies(
     float dt,
     const CcdSettings& settings,
     std::vector<CcdImpact>* outImpacts) const {
-    if (dt <= math::kSmallEpsilon) {
+    if (dt <= 1e-12f) {
         return;
     }
 
@@ -147,7 +146,8 @@ void CcdSystem::resolveFastBodies(
                 hitVel = bodies.linearVelocityAt(hitIdx);
                 invMassHit = bodies.invMass[hitIdx];
                 restitution = (cyskalyr::max)(restitution, bodies.materials[hitIdx].restitution);
-                friction = math::safeSqrt(friction * bodies.materials[hitIdx].friction);
+                const float product = friction * bodies.materials[hitIdx].friction;
+                friction = (product > 0.0f) ? cyskalyr::sqrt(product) : 0.0f;
                 threshold = (cyskalyr::min)(threshold, bodies.materials[hitIdx].restitutionThreshold);
             }
 
@@ -155,7 +155,7 @@ void CcdSystem::resolveFastBodies(
             const float vn = cyskalyr::dot(relVel, normal);
             if (vn < 0.0f) {
                 const float invMassSum = bodies.invMass[i] + invMassHit;
-                if (invMassSum > math::kSmallEpsilon) {
+                if (invMassSum > 1e-12f) {
                     const float e = (-vn > threshold) ? restitution : 0.0f;
                     const float jN = -(1.0f + e) * vn / invMassSum;
                     const cyskalyr::Vec3 impN = normal * jN;

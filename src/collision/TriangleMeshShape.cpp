@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstring>
 #include <utility>
-#include "math/DeterminismMath.h"
 #include "math/PointBounds.h"
 
 namespace cyphys {
@@ -39,35 +38,21 @@ inline uint32_t intersectChildren(const cyskalyr::RaySlabs& slabs, float tMax, c
     return static_cast<uint32_t>(mask);
 }
 
-inline void computeSafeInvDir(const cyskalyr::Vec3& dir, float outInvDir[3]) noexcept {
-    constexpr float kLarge = 1e30f;
-    outInvDir[0] = (cyskalyr::abs(dir.x) > 1e-30f) ? (1.0f / dir.x) : (dir.x < 0.0f ? -kLarge : kLarge);
-    outInvDir[1] = (cyskalyr::abs(dir.y) > 1e-30f) ? (1.0f / dir.y) : (dir.y < 0.0f ? -kLarge : kLarge);
-    outInvDir[2] = (cyskalyr::abs(dir.z) > 1e-30f) ? (1.0f / dir.z) : (dir.z < 0.0f ? -kLarge : kLarge);
-}
-
 using OverlapAabb8Fn = uint32_t (*)(const float[3], const float[3], const float[8], const float[8], const float[8],
                                     const float[8], const float[8], const float[8]) noexcept;
 
+/// Cyphys' 8-box overlap kernel where AVX2 runs (3.15 ms for 20000 queries on a 32768-triangle terrain against
+/// 3.52 with cyskalyr::overlapAabbs), nullptr elsewhere: cyskalyr::overlapAabbs is then as fast (SSE2: 3.42
+/// against 3.52) or faster (scalar: 4.99). Comparisons only, with the same rule (touching boxes overlap): the
+/// same masks on every machine.
 OverlapAabb8Fn overlapKernelFor(CpuBackend resolved) noexcept {
-    switch (resolved) {
 #if defined(CYPHYS_HAS_AVX2) && CYPHYS_HAS_AVX2
-    case CpuBackend::avx512: // comparisons only: the AVX2 kernel is bit-identical on AVX-512 hosts
-    case CpuBackend::avx2:
+    if (resolved == CpuBackend::avx2 || resolved == CpuBackend::avx512) {
         return &simd::detail::overlapAabb8Avx2;
-#endif
-#if defined(CYPHYS_HAS_SSE2) && CYPHYS_HAS_SSE2
-    case CpuBackend::sse2:
-        return &simd::detail::overlapAabb8Sse2;
-#endif
-#if defined(CYPHYS_HAS_NEON) && CYPHYS_HAS_NEON
-    case CpuBackend::neon:
-        return &simd::detail::overlapAabb8Neon;
-#endif
-    case CpuBackend::scalar:
-    default:
-        return &simd::detail::overlapAabb8Scalar;
     }
+#endif
+    static_cast<void>(resolved);
+    return nullptr;
 }
 
 // Resolved once per backend slot (CPU detection is not re-run per query / node).
@@ -228,7 +213,7 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
 MassProperties TriangleMeshShape::computeMassProperties(float density) const noexcept {
     const cyskalyr::Vec3 e = bounds_.extents();
     const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
 
@@ -332,8 +317,6 @@ namespace {
 template <uint32_t Arity, typename Node, typename IntersectFn, typename LeafFn>
 bool traverseRayWide(
     const std::vector<Node>& nodes,
-    const float rayO[3],
-    const float rayInvD[3],
     float& bestT,
     IntersectFn&& intersect,
     LeafFn&& leaf) {
@@ -353,7 +336,7 @@ bool traverseRayWide(
         const Node& node = nodes[cur.nodeIdx];
 
         alignas(32) float childT[Arity] = {};
-        uint32_t mask = intersect(rayO, rayInvD, bestT, node, childT);
+        uint32_t mask = intersect(bestT, node, childT);
         const uint32_t validMask = (node.childCount >= Arity) ? ((1u << Arity) - 1u) : ((1u << node.childCount) - 1u);
         mask &= validMask;
 
@@ -413,19 +396,18 @@ bool TriangleMeshShape::raycastLocal(
         return raycastBruteForceLocal(origin, dir, maxT, outHit, alphaTest);
     }
 
-    const float rayO[3] = {origin.x, origin.y, origin.z};
-    float rayInvD[3];
-    computeSafeInvDir(dir, rayInvD);
+    const cyskalyr::RaySlabs slabs = slabsOf(origin, dir);
+    static_cast<void>(simdBackend); // CySkalyr picks its own instruction set, with the same results on each
 
     bool hit = false;
     float bestT = maxT;
     LocalRayHit best{};
     const bool complete = traverseRayWide<8u>(
-        bvh8Nodes_, rayO, rayInvD, bestT,
-        [&](const float o[3], const float inv[3], float tMax, const Bvh8Node& node, float* childT) {
-            // Cyphys' 8-wide kernel: 4.95 ns per node against 5.40 for cyskalyr::intersectAabbs (same masks).
-            return simd::intersectRayAabb8(o, inv, tMax, node.minX, node.minY, node.minZ,
-                                           node.maxX, node.maxY, node.maxZ, childT, simdBackend);
+        bvh8Nodes_, bestT,
+        [&](float tMax, const Bvh8Node& node, float* childT) {
+            // cyskalyr::intersectAabbs: 5.5 ns per 8-child node on every x86-64 machine; Cyphys' former kernels
+            // took 4.9 (AVX-512), 6.0 (AVX2), 8.4 (SSE2) and 21.6 (scalar), with the same masks.
+            return intersectChildren(slabs, tMax, node, childT);
         },
         [&](uint32_t first, uint32_t count) {
             for (uint32_t k = 0; k < count; ++k) {
@@ -464,9 +446,6 @@ bool TriangleMeshShape::raycastBvh4Local(
         return raycastBruteForceLocal(origin, dir, maxT, outHit, alphaTest);
     }
 
-    const float rayO[3] = {origin.x, origin.y, origin.z};
-    float rayInvD[3];
-    computeSafeInvDir(dir, rayInvD);
     const cyskalyr::RaySlabs slabs = slabsOf(origin, dir);
     static_cast<void>(simdBackend); // CySkalyr picks its own instruction set, with the same results on each
 
@@ -474,9 +453,8 @@ bool TriangleMeshShape::raycastBvh4Local(
     float bestT = maxT;
     LocalRayHit best{};
     const bool complete = traverseRayWide<4u>(
-        bvh4Nodes_, rayO, rayInvD, bestT,
-        [&](const float*, const float*, float tMax, const Bvh4Node& node, float* childT) {
-            // cyskalyr::intersectAabbs: 4.31 ns per 4-child node against 4.88 for Cyphys' kernel (same masks).
+        bvh4Nodes_, bestT,
+        [&](float tMax, const Bvh4Node& node, float* childT) {
             return intersectChildren(slabs, tMax, node, childT);
         },
         [&](uint32_t first, uint32_t count) {
@@ -528,9 +506,7 @@ void TriangleMeshShape::queryAabbLocal(
         return;
     }
 
-    // Cyphys' 8-wide kernel: 3.14 ms for 20000 queries on a 32768-triangle terrain against 3.48 with
-    // cyskalyr::overlapAabbs (the same triangles found).
-    const OverlapAabb8Fn overlap = overlapKernel(simdBackend);
+    const OverlapAabb8Fn overlap = overlapKernel(simdBackend); // nullptr: cyskalyr::overlapAabbs
     const float qMin[3] = {queryBox.lower.x, queryBox.lower.y, queryBox.lower.z};
     const float qMax[3] = {queryBox.upper.x, queryBox.upper.y, queryBox.upper.z};
 
@@ -540,8 +516,16 @@ void TriangleMeshShape::queryAabbLocal(
 
     while (sp > 0) {
         const Bvh8Node& node = bvh8Nodes_[stack[--sp]];
-        uint32_t mask = overlap(qMin, qMax, node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ);
-        mask &= (node.childCount >= 8u) ? 0xFFu : ((1u << node.childCount) - 1u);
+        uint32_t mask = 0;
+        if (overlap != nullptr) {
+            mask = overlap(qMin, qMax, node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ);
+            mask &= (node.childCount >= 8u) ? 0xFFu : ((1u << node.childCount) - 1u);
+        } else {
+            uint64_t bits = 0;
+            cyskalyr::overlapAabbs(queryBox, {node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ}, &bits,
+                                   node.childCount);
+            mask = static_cast<uint32_t>(bits);
+        }
         while (mask != 0u) {
             const uint32_t c = static_cast<uint32_t>(std::countr_zero(mask));
             mask &= mask - 1u;

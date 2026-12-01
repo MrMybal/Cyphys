@@ -1,5 +1,4 @@
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -14,7 +13,7 @@ LocalPhysicsGrid::LocalPhysicsGrid(const LocalGridConfig& config)
 }
 
 void LocalPhysicsGrid::step(float dt) {
-    if (dt <= math::kSmallEpsilon) {
+    if (dt <= 1e-12f) {
         return;
     }
 
@@ -46,7 +45,7 @@ void LocalPhysicsGrid::step(float dt) {
     linearVelocity_ += linearAcceleration_ * dt;
     angularVelocity_ += angularAcceleration_ * dt;
     transform_.translation += cyskalyr::DVec3(linearVelocity_) * static_cast<double>(dt);
-    if (cyskalyr::lengthSquared(angularVelocity_) > math::kSmallEpsilon) {
+    if (cyskalyr::lengthSquared(angularVelocity_) > 1e-12f) {
         transform_.rotation = cyskalyr::integrateRotation(transform_.rotation, angularVelocity_, dt);
     }
 
@@ -103,7 +102,7 @@ BodyId LocalPhysicsGrid::transferBodyToWorld(BodyId localBodyId, PhysicsWorld& g
     desc.visibilityShape = src.visibilityShapes[idx];
     desc.material = src.materials[idx];
     desc.filter = src.filters[idx];
-    desc.massOverride = (src.invMass[idx] > math::kSmallEpsilon) ? (1.0f / src.invMass[idx]) : 0.0f;
+    desc.massOverride = (src.invMass[idx] > 1e-12f) ? (1.0f / src.invMass[idx]) : 0.0f;
     desc.linearDamping = src.linearDamping[idx];
     desc.angularDamping = src.angularDamping[idx];
     desc.gravityFactor = src.gravityFactor[idx];
@@ -136,7 +135,7 @@ BodyId LocalPhysicsGrid::transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld
     desc.visibilityShape = src.visibilityShapes[idx];
     desc.material = src.materials[idx];
     desc.filter = src.filters[idx];
-    desc.massOverride = (src.invMass[idx] > math::kSmallEpsilon) ? (1.0f / src.invMass[idx]) : 0.0f;
+    desc.massOverride = (src.invMass[idx] > 1e-12f) ? (1.0f / src.invMass[idx]) : 0.0f;
     desc.linearDamping = src.linearDamping[idx];
     desc.angularDamping = src.angularDamping[idx];
     desc.gravityFactor = src.gravityFactor[idx];

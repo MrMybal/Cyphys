@@ -5,12 +5,12 @@ description: Compiler la bibliothèque et lancer une première simulation.
 section: Manuel
 order: 10
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Prérequis {#requirements}
 
-Utilisez CMake 3.24 ou ultérieur et un compilateur C++20. Les préréglages Windows nécessitent Visual Studio 2022 avec les outils C++. Exécutez les commandes à la racine du dépôt avec CMake dans le PATH. Runtime et Cook ne téléchargent aucune dépendance tierce à la configuration.
+Utilisez CMake 3.24 ou ultérieur et un compilateur C++20. Les préréglages Windows nécessitent Visual Studio 2022 avec les outils C++. Exécutez les commandes à la racine du dépôt avec CMake dans le PATH. Runtime et Cook ne téléchargent aucune dépendance tierce à la configuration ; ils trouvent CySokl 0.2 et CySkalyr 0.9 par `CMAKE_PREFIX_PATH`, par défaut dans les dépôts voisins `CySokl/build/install` et `CySkalyr/build/install`.
 
 ## Compiler sous Windows {#build}
 
@@ -39,19 +39,19 @@ int main() {
     cyphys::PhysicsWorld world(config);
     cyphys::BodyDesc floor;
     floor.motionType = cyphys::MotionType::Static;
-    floor.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{10, 1, 10});
-    floor.transform.position = {0, -1, 0};
+    floor.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{1000, 1000, 100}); // half extents, cm
+    floor.transform.translation = {0, 0, -100};
     (void)world.createBody(floor);
     cyphys::BodyDesc sphere;
-    sphere.shape = std::make_shared<cyphys::SphereShape>(0.5f);
-    sphere.transform.position = {0, 3, 0};
+    sphere.shape = std::make_shared<cyphys::SphereShape>(50.0f);
+    sphere.transform.translation = {0, 0, 300};
     const auto id = world.createBody(sphere);
     for (int frame = 0; frame < 300; ++frame) world.step(1.0f / 60.0f);
-    std::cout << world.getBodyTransform(id).position.y << '\n';
+    std::cout << world.getBodyTransform(id).translation.z << '\n';
 }
 ```
 
-La sphère doit se stabiliser avec son centre à environ 0,5 mètre. Utilisez des mètres, des secondes et des unités de masse cohérentes dans toute la scène.
+La sphère (rayon 50 cm) doit se stabiliser avec son centre à environ 50 cm au-dessus du sol. Les longueurs sont en centimètres et +Z pointe vers le haut ; voir [repère, unités et types](doc:overview#units).
 
 ## Exemples {#examples}
 

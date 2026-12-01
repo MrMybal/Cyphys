@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -20,7 +19,7 @@ cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskal
 
 inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const cyskalyr::Vec3& n, const cyskalyr::Vec3& jA, const cyskalyr::Vec3& jB) noexcept {
     const float k = (A.invMass + B.invMass) * cyskalyr::dot(n, n) + cyskalyr::dot(jA, A.invI * jA) + cyskalyr::dot(jB, B.invI * jB);
-    return (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
+    return (k > 1e-12f) ? (1.0f / k) : 0.0f;
 }
 
 inline void applyLinearImpulse(SolverBody& A, SolverBody& B, const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
@@ -506,7 +505,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         const float k12 = cyskalyr::dot(b1, Ib2);
         const float k22 = cyskalyr::dot(b2, Ib2);
         const float det = k11 * k22 - k12 * k12;
-        const float invDet = (cyskalyr::abs(det) > math::kSmallEpsilon) ? (1.0f / det) : 0.0f;
+        const float invDet = (cyskalyr::abs(det) > 1e-12f) ? (1.0f / det) : 0.0f;
         c.hingeK[0] = k22 * invDet;
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
@@ -552,7 +551,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         const cyskalyr::Vec3 swing = computeRelativeAngles(cyskalyr::Quat::identity(), qSwing);
         const float sy = swing.y;
         const float sz = swing.z;
-        const float r = math::safeSqrt(sy * sy + sz * sz);
+        const float r = cyskalyr::sqrt(sy * sy + sz * sz);
         Row& swingRow = c.rows[kRowSwing];
         if (r > 1e-4f) {
             const float limY = (cyskalyr::max)(desc.swingLimitY, 1e-3f);
@@ -574,7 +573,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             for (int ax = 0; ax < 3; ++ax) {
                 const cyskalyr::Vec3 axis = c.driveFrame[ax];
                 const float k = cyskalyr::dot(axis, c.sumInvI * axis) + c.driveGamma;
-                c.driveMass[ax] = (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
+                c.driveMass[ax] = (k > 1e-12f) ? (1.0f / k) : 0.0f;
                 c.driveBias[ax] = err[ax] * c.driveBiasCoeff;
             }
         }

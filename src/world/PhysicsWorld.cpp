@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -305,7 +304,7 @@ void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& pre
 
 void PhysicsWorld::step(float dt) {
     // Rejects zero, negative, NaN and infinite timesteps (NaN would poison the whole state).
-    if (!(dt > math::kSmallEpsilon) || !cyskalyr::isFinite(dt)) {
+    if (!(dt > 1e-12f) || !cyskalyr::isFinite(dt)) {
         return;
     }
 
@@ -409,7 +408,8 @@ void PhysicsWorld::step(float dt) {
 
                 const auto& matA = bodies_.materials[iA];
                 const auto& matB = bodies_.materials[iB];
-                const float combinedFriction = math::safeSqrt(matA.friction * matB.friction);
+                const float frictionProduct = matA.friction * matB.friction;
+                const float combinedFriction = (frictionProduct > 0.0f) ? cyskalyr::sqrt(frictionProduct) : 0.0f;
                 const float combinedRestitution = (cyskalyr::max)(matA.restitution, matB.restitution);
                 const float combinedThresh = (cyskalyr::min)(matA.restitutionThreshold, matB.restitutionThreshold);
                 const bool trigger = (response == CollisionResponse::Overlap)

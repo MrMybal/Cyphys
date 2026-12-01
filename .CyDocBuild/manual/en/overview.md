@@ -4,10 +4,10 @@ title: Cyphys
 description: Choose a workflow for the C++20 physics engine.
 section: Manual
 order: 0
-revision: 1
+revision: 2
 ---
 
-Cyphys 0.1.0 is a standalone C++20 3D physics library for games, engines and tools. Runtime and Cook use only the C++ standard library. Rendering remains the responsibility of your host application.
+Cyphys 0.2.0 is a C++20 3D physics library for games, engines and tools. Runtime and Cook are built on Cyngine's common base, CySokl 0.2 (core types) and CySkalyr 0.9 (maths), and need nothing else. Rendering remains the responsibility of your host application.
 
 ## Start here {#start}
 
@@ -17,6 +17,12 @@ Cyphys 0.1.0 is a standalone C++20 3D physics library for games, engines and too
 4. [Query collisions and visibility](doc:queries).
 
 For moving interiors, read [large worlds and local grids](doc:worlds). Add [characters, vehicles and other systems](doc:systems) when needed. Prepare collision assets with [cooking and serialization](doc:cooking), or use the [command-line tool](doc:cli).
+
+## Frame, units and types {#units}
+
+Cyphys works in Cyngine's frame and unit, like every Cyngine library: +X forward, +Y right, +Z up (left-handed), and 1 unit = 1 cm. Masses are in kg, times in s and angles in radians. Default gravity is (0, 0, -981) cm/s²; forces are in kg·cm/s² (1 N = 100) and moments of inertia in kg·cm². `cyphys/core/Units.h` lists every derived unit.
+
+The API takes and returns CySkalyr's types: `cyskalyr::Vec3` for local points and directions, `cyskalyr::DVec3` for world positions (f64), `cyskalyr::Quat`, `cyskalyr::Aabb` / `cyskalyr::DAabb` for bounds, `cyskalyr::RigidTransform` for local frames and `cyskalyr::WorldRigidTransform` (f64 translation, f32 rotation) for body poses.
 
 ## Components {#components}
 

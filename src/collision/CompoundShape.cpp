@@ -1,7 +1,6 @@
 #include "cyphys/collision/CompoundShape.h"
 
 #include <utility>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -39,7 +38,7 @@ MassProperties CompoundShape::computeMassProperties(float density) const noexcep
         weightedCom += childCom * mp.mass;
     }
 
-    if (totalMass <= math::kSmallEpsilon) {
+    if (totalMass <= 1e-12f) {
         return MassProperties{};
     }
 

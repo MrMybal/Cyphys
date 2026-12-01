@@ -5,14 +5,14 @@ description: Prepare convex and mesh collision data and serialize it.
 section: Manual
 order: 70
 parent: overview
-revision: 1
+revision: 2
 ---
 
 ## Choose a shape {#shapes}
 
 Use primitives for inexpensive simple collision. Convex cooking builds hulls and compound decompositions. Triangle-mesh cooking builds BVH4/BVH8 acceleration structures and active-edge information for detailed collision and queries. Height fields are available for terrain.
 
-Link `Cyphys::Cook` or `Cyphys::Cyphys`. Public entry points are in `cyphys/cook/ConvexCooker.h`, `cyphys/cook/BvhCooker.h` and `cyphys/cook/BinaryCodec.h`. Supply consistent units, valid indices and the material/UV data required by your queries.
+Link `Cyphys::Cook` or `Cyphys::Cyphys`. Public entry points are in `cyphys/cook/ConvexCooker.h`, `cyphys/cook/BvhCooker.h` and `cyphys/cook/BinaryCodec.h`. Supply geometry in centimetres with +Z up, valid indices and the material/UV data required by your queries.
 
 ## Serialize a shape {#codec}
 
@@ -20,7 +20,7 @@ With the umbrella header included:
 
 ```cpp
 std::vector<uint8_t> bytes;
-const cyphys::SphereShape sphere(0.5f);
+const cyphys::SphereShape sphere(50.0f); // radius, cm
 const auto status = cyphys::cook::serializeShape(sphere, bytes);
 if (status.ok()) {
     const auto loaded = cyphys::cook::deserializeShape(bytes);
@@ -33,7 +33,7 @@ if (status.ok()) {
 
 `Status` contains a code and message; `Result<T>` contains a status and value. Check `ok()` before using a result. File I/O around the byte vector is the caller's responsibility, or use [the CLI](doc:cli).
 
-The `.cyphys` container is little-endian, with magic `0x48505943`, format version `1`, shape payload and a 64-bit integrity hash. The decoder checks magic, version and checksum. The format version differs from the library version; the hash is not cryptographic authentication.
+The `.cyphys` container is little-endian, with magic `0x48505943`, format version `2` (Cyngine's frame, centimetres), shape payload and a 64-bit integrity hash. The decoder checks magic, version and checksum; a version 1 file (Y up, metres, Cyphys 0.1) is refused with `UnsupportedVersion` and must be cooked again. The format version differs from the library version; the hash is not cryptographic authentication.
 
 ## Cyprisme user chunks {#bridge}
 

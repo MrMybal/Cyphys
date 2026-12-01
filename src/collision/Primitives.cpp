@@ -1,14 +1,13 @@
 #include "cyphys/collision/Primitives.h"
 
 #include <cmath>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
 MassProperties SphereShape::computeMassProperties(float density) const noexcept {
     const float r = radius_;
     const float vol = (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::sphere(mass, r)};
 }
 
@@ -20,7 +19,7 @@ bool SphereShape::raycastLocal(
     CpuBackend,
     const LocalAlphaTestFn&) const {
     const float a = cyskalyr::dot(dir, dir);
-    if (a <= math::kSmallEpsilon) {
+    if (a <= 1e-12f) {
         return false;
     }
     const float b = cyskalyr::dot(origin, dir);
@@ -51,7 +50,7 @@ bool SphereShape::raycastLocal(
 
 MassProperties BoxShape::computeMassProperties(float density) const noexcept {
     const float vol = 8.0f * halfExtents_.x * halfExtents_.y * halfExtents_.z;
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::box(mass, halfExtents_)};
 }
 
@@ -71,7 +70,7 @@ bool BoxShape::raycastLocal(
         const float o = origin[axis];
         const float d = dir[axis];
         const float he = halfExtents_[axis];
-        if (cyskalyr::abs(d) <= math::kSmallEpsilon) {
+        if (cyskalyr::abs(d) <= 1e-12f) {
             if (o < -he || o > he) {
                 return false;
             }
@@ -121,7 +120,7 @@ MassProperties CapsuleShape::computeMassProperties(float density) const noexcept
     const float r = radius_;
     const float h = 2.0f * halfHeight_;
     const float vol = cyskalyr::kPi * r * r * h + (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::capsuleZ(mass, r, halfHeight_)};
 }
 
@@ -152,7 +151,7 @@ bool CapsuleShape::raycastLocal(
     const float a = dir.y * dir.y + dir.x * dir.x;
     const float b = origin.y * dir.y + origin.x * dir.x;
     const float c = origin.y * origin.y + origin.x * origin.x - radius_ * radius_;
-    if (a > math::kSmallEpsilon) {
+    if (a > 1e-12f) {
         const float disc = b * b - a * c;
         if (disc >= 0.0f) {
             const float t = (-b - cyskalyr::sqrt(disc)) / a;
@@ -171,7 +170,7 @@ bool CapsuleShape::raycastLocal(
     // 2. Top & bottom spherical caps
     const float capZs[2] = {halfHeight_, -halfHeight_};
     const float dDotD = cyskalyr::dot(dir, dir);
-    if (dDotD > math::kSmallEpsilon) {
+    if (dDotD > 1e-12f) {
         for (float cz : capZs) {
             const cyskalyr::Vec3 oc = origin - cyskalyr::Vec3{0.0f, 0.0f, cz};
             const float sb = cyskalyr::dot(oc, dir);
@@ -200,7 +199,7 @@ bool CapsuleShape::raycastLocal(
 
 MassProperties CylinderShape::computeMassProperties(float density) const noexcept {
     const float vol = cyskalyr::kPi * radius_ * radius_ * (2.0f * halfHeight_);
-    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, 1e-6f);
     return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::cylinderZ(mass, radius_, halfHeight_)};
 }
 
@@ -226,7 +225,7 @@ bool CylinderShape::raycastLocal(
     const float a = dir.y * dir.y + dir.x * dir.x;
     const float b = origin.y * dir.y + origin.x * dir.x;
     const float c = origin.y * origin.y + origin.x * origin.x - radius_ * radius_;
-    if (a > math::kSmallEpsilon) {
+    if (a > 1e-12f) {
         const float disc = b * b - a * c;
         if (disc >= 0.0f) {
             const float t = (-b - cyskalyr::sqrt(disc)) / a;
@@ -243,7 +242,7 @@ bool CylinderShape::raycastLocal(
     }
 
     // Flat circular caps at +/- halfHeight_
-    if (cyskalyr::abs(dir.z) > math::kSmallEpsilon) {
+    if (cyskalyr::abs(dir.z) > 1e-12f) {
         const float capZs[2] = {halfHeight_, -halfHeight_};
         const float capSigns[2] = {1.0f, -1.0f};
         for (int i = 0; i < 2; ++i) {

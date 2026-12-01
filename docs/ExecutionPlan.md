@@ -1,5 +1,7 @@
 # Cyphys — Plan d'Architecture & Spécification Complète
 
+> **Note (0.2.0).** Ce plan décrit la conception d'origine. Depuis la 0.2.0, Cyphys est construit sur la base commune de Cyngine : les maths sont celles de CySkalyr (les en-têtes `math/` et les noyaux de `src/simd/` décrits plus bas n'existent plus, sauf le test de recouvrement de 8 boîtes en AVX2), le repère est +X avant, +Y droite, +Z haut et l'unité le centimètre. Voir `ConsumerHandoff.md` et `VERSION.fr.md`.
+
 > **Document de référence & brief d'implémentation** destiné à guider le développement complet de **Cyphys** dans son dépôt dédié, aligné sur les standards d'ingénierie de **`CyDSP`**, **`Cyprisme`** et **`Cyveyl`**.
 >
 > **Indépendance & Séquencement** : `Cyphys` est une librairie **100 % standalone** qui peut démarrer **immédiatement** (elle ne dépend pas de `Cyveyl`, et le pont `Cyphys::CyprismeBridge` est optionnel et activable dès que `Cyprisme` atteint son Jalon 5).

@@ -1,5 +1,4 @@
 // Regression tests for the Core / World fixes from the 2026-11 code audit.
-#include "math/DeterminismMath.h"
 #include "cyphys/Cyphys.h"
 #include "cyphys/cook/ConvexCooker.h"
 
@@ -40,7 +39,7 @@ void testDeterministicTrig() {
         maxErr = std::fmax(maxErr, std::fabs(static_cast<double>(cyskalyr::sin(x)) - std::sin(xd)));
         maxErr = std::fmax(maxErr, std::fabs(static_cast<double>(cyskalyr::cos(x)) - std::cos(xd)));
         const float y = static_cast<float>((i * 7919) % 2001 - 1000) * 0.01f;
-        maxErr = std::fmax(maxErr, std::fabs(static_cast<double>(math::detAtan2(y, x)) - std::atan2(static_cast<double>(y), xd)));
+        maxErr = std::fmax(maxErr, std::fabs(static_cast<double>(cyskalyr::atan2(y, x)) - std::atan2(static_cast<double>(y), xd)));
         maxErr = std::fmax(maxErr, std::fabs(static_cast<double>(cyskalyr::atan(x)) - std::atan(xd)));
     }
     for (int i = -1000; i <= 1000; ++i) {
@@ -56,15 +55,14 @@ void testDeterministicTrig() {
 
     CHECK(cyskalyr::sin(0.0f) == 0.0f);
     CHECK(cyskalyr::cos(0.0f) == 1.0f);
-    CHECK(math::detAtan2(0.0f, 1.0f) == 0.0f);
-    CHECK(math::detAtan2(0.0f, -1.0f) == cyskalyr::kPi);
-    CHECK(math::detAtan2(-0.0f, -1.0f) == -cyskalyr::kPi);
-    CHECK(math::detAtan2(1.0f, 0.0f) == cyskalyr::kHalfPi);
-    CHECK(math::detAtan2(-1.0f, 0.0f) == -cyskalyr::kHalfPi);
+    CHECK(cyskalyr::atan2(0.0f, 1.0f) == 0.0f);
+    CHECK(cyskalyr::atan2(0.0f, -1.0f) == cyskalyr::kPi);
+    CHECK(cyskalyr::atan2(-0.0f, -1.0f) == -cyskalyr::kPi);
+    CHECK(cyskalyr::atan2(1.0f, 0.0f) == cyskalyr::kHalfPi);
+    CHECK(cyskalyr::atan2(-1.0f, 0.0f) == -cyskalyr::kHalfPi);
     CHECK(std::isnan(cyskalyr::sin(std::numeric_limits<float>::infinity())));
-    CHECK(std::isnan(math::detAtan2(std::numeric_limits<float>::quiet_NaN(), 1.0f)));
+    CHECK(std::isnan(cyskalyr::atan2(std::numeric_limits<float>::quiet_NaN(), 1.0f)));
     CHECK(std::isfinite(cyskalyr::sin(1.0e30f)));
-    CHECK(math::safeAcos(1.5f) == 0.0f);
 }
 
 // ---------------------------------------------------------------------------------------------

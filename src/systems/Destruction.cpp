@@ -3,7 +3,6 @@
 
 #include <cmath>
 #include <queue>
-#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -94,7 +93,7 @@ void FractureCluster::buildBoxGrid(
 }
 
 void FractureCluster::applyExplosion(const cyskalyr::DVec3& epicenter, float impulseStrength, float radius) {
-    if (radius <= math::kSmallEpsilon) return;
+    if (radius <= 1e-12f) return;
     for (BodyId id : chunks_) {
         if (!world_.isBodyValid(id)) continue;
         const cyskalyr::DVec3 delta = world_.getBodyTransform(id).translation - epicenter;
