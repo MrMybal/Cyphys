@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>Cyphys</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.0</strong></a><br><sub>C++20 sources</sub></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.1</strong></a><br><sub>C++20 sources</sub></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 **Standalone C++20 3D physics engine** for game, engine and tool developers. Cyphys separates simulation, shape cooking and optional integrations, with no graphics dependency.
 
-> **0.3.0** — Read the [version notes and limitations](VERSION.md). No Alpha, Beta or Stable designation is currently established.
+> **0.3.1** — Read the [version notes and limitations](VERSION.md). No Alpha, Beta or Stable designation is currently established.
 
 ## Using Cyphys
 

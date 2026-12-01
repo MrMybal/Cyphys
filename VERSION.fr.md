@@ -1,6 +1,6 @@
-# Cyphys 0.3.0
+# Cyphys 0.3.1
 
-Version des sources : **0.3.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
+Version des sources : **0.3.1**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
 
 ## Disponible dans les sources
 
@@ -9,6 +9,13 @@ Version des sources : **0.3.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Coordonnées de grands mondes, grilles locales mobiles et sélection SIMD à l'exécution.
 - Systèmes de personnage, ragdoll, véhicule, tissus/cordes XPBD et fragmentation.
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
+
+## Changements de la 0.3.1 : correctif d'installation
+
+- Le `cyphys_cli` installé dans le préfixe Linux de la 0.3.0 construit avec le CySkalyr partagé ne démarrait pas : il n'avait aucun chemin d'exécution, et ne trouvait ni la bibliothèque de CySkalyr ni les copies installées à côté de lui. Les installations avaient été annoncées comme vérifiées ; pour la 0.3.0, cette vérification construisait et lançait un consommateur des bibliothèques contre chaque préfixe, mais ne lançait pas l'outil installé, et l'échec est passé inaperçu. Il trouve désormais `libcyskalyr` et `libcysokl` dans leurs propres préfixes par son chemin d'exécution, et le préfixe Linux n'en contient plus de copie.
+- Sous Windows, des copies de `cyskalyr.dll` et `cysokl.dll` restent à côté de `cyphys_cli.exe`. Ne mettez jamais ce `bin/` dans le `PATH` d'une application (voir `docs/ConsumerHandoff.md`).
+- `cyphys_cli --version` affiche la version. `scripts/validate.py` vérifie chaque installation : la version annoncée à CMake, l'outil installé, et `ldd` sous Linux.
+- Rien d'autre ne change : les bibliothèques, leur API et leurs résultats sont ceux de la 0.3.0.
 
 ## Changements de la 0.3.0 : plus de maths par lots propres
 

@@ -4,10 +4,10 @@ title: Cyphys
 description: Choose a workflow for the C++20 physics engine.
 section: Manual
 order: 0
-revision: 4
+revision: 5
 ---
 
-Cyphys 0.3.0 is a C++20 3D physics library for games, engines and tools. Runtime and Cook are built on Cyngine's common base, CySokl 0.2 (core types) and CySkalyr 0.10 (maths), and need nothing else. Rendering remains the responsibility of your host application.
+Cyphys 0.3.1 is a C++20 3D physics library for games, engines and tools. Runtime and Cook are built on Cyngine's common base, CySokl 0.2 (core types) and CySkalyr 0.10 (maths), and need nothing else. Rendering remains the responsibility of your host application.
 
 ## Start here {#start}
 

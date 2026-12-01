@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>Cyphys</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.3.0</strong></a><br><sub>Sources C++20</sub></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.3.1</strong></a><br><sub>Sources C++20</sub></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 **Moteur physique 3D autonome en C++20** pour les développeurs de jeux, de moteurs et d’outils. Cyphys sépare la simulation, la préparation des formes et les intégrations optionnelles, sans dépendance graphique.
 
-> **0.3.0** — Consultez les [notes de version et limites](VERSION.fr.md). Aucun statut Alpha, Beta ou Stable n’est actuellement établi.
+> **0.3.1** — Consultez les [notes de version et limites](VERSION.fr.md). Aucun statut Alpha, Beta ou Stable n’est actuellement établi.
 
 ## Utiliser Cyphys
 

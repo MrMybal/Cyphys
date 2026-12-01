@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Cyphys VERSION 0.3.0 LANGUAGES CXX)
+project(Cyphys VERSION 0.3.1 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC requires a dedicated Cyphys ABI/dispatch implementation")

@@ -1,6 +1,6 @@
-# Cyphys 0.3.0
+# Cyphys 0.3.1
 
-Source version: **0.3.0**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.3.1**. No Alpha, Beta or Stable designation is established for this version.
 
 ## Available in the source tree
 
@@ -9,6 +9,13 @@ Source version: **0.3.0**. No Alpha, Beta or Stable designation is established f
 - Large World Coordinates, moving local grids and runtime SIMD dispatch.
 - Character, ragdoll, vehicle, XPBD cloth/rope and fracture systems.
 - Optional integration with Cyprisme and a bilingual offline manual generated with CyDoc 0.2.0.
+
+## Changes in 0.3.1: installation fix
+
+- The installed `cyphys_cli` of the shared-CySkalyr Linux prefix of 0.3.0 did not start: it had no run path, and found neither CySkalyr's library nor the copies installed beside it. The installations were reported as checked; for 0.3.0 that check built and ran a consumer of the libraries against each prefix, but did not run the installed tool, so the failure went unseen. It now finds `libcyskalyr` and `libcysokl` in their own prefixes through its run path, and the Linux prefix holds no copy of them any more.
+- On Windows, copies of `cyskalyr.dll` and `cysokl.dll` stay next to `cyphys_cli.exe`. Never put this `bin/` on an application's `PATH` (see `docs/ConsumerHandoff.md`).
+- `cyphys_cli --version` prints the version. `scripts/validate.py` checks every installation: the version announced to CMake, the installed tool, and `ldd` on Linux.
+- No other change: the libraries, their API and their results are those of 0.3.0.
 
 ## Changes in 0.3.0: no batch maths of its own
 
