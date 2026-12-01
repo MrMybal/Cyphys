@@ -12,6 +12,7 @@ Version des sources : **0.3.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 
 ## Changements de la 0.3.0 : plus de maths par lots propres
 
+- Nécessite CySkalyr 0.10 (`find_package(CySkalyr 0.10)`). Les poses d'une grille mobile et la pose de liaison d'un squelette sont composées avec les fonctions de repère de CySkalyr (`repère * pose`, `relativeToFrame`), dont la rotation en f64 garde `LocalPhysicsGrid::localToWorld` et `worldToLocal` inverses l'un de l'autre loin du centre de la grille.
 - Les fonctions par lots publiques de `cyphys/core/Cpu.h` sont retirées : `cyphys::simd::mulAddFloat`, `dotFloat`, `intersectRayAabb4` et `intersectRayAabb8`. Utilisez les noyaux par lots de CySkalyr (`cyskalyr/batch/Kernels.h`), comme `intersectAabbs`. La détection du processeur (`CpuBackend`, `detectCpuFeatures`, `resolveBackend`, `backendName`) reste.
 - En interne, la bibliothèque de maths de Cyphys n'existe plus et les traitements par lots utilisent les noyaux de CySkalyr ; Cyphys garde un seul noyau à lui, le test de recouvrement de 8 boîtes d'un nœud BVH8 là où l'AVX2 tourne. Les résultats ne changent pas.
 

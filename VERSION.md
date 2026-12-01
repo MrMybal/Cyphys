@@ -12,6 +12,7 @@ Source version: **0.3.0**. No Alpha, Beta or Stable designation is established f
 
 ## Changes in 0.3.0: no batch maths of its own
 
+- Requires CySkalyr 0.10 (`find_package(CySkalyr 0.10)`). The poses of a moving grid and of a skeleton's bind pose are composed with CySkalyr's frame functions (`frame * pose`, `relativeToFrame`), whose f64 rotation keeps `LocalPhysicsGrid::localToWorld` and `worldToLocal` inverse to each other far from the grid's centre.
 - The public batch functions of `cyphys/core/Cpu.h` are removed: `cyphys::simd::mulAddFloat`, `dotFloat`, `intersectRayAabb4` and `intersectRayAabb8`. Use CySkalyr's batch kernels (`cyskalyr/batch/Kernels.h`), such as `intersectAabbs`. CPU detection (`CpuBackend`, `detectCpuFeatures`, `resolveBackend`, `backendName`) stays.
 - Internally, Cyphys' maths library is gone and batch work uses CySkalyr's kernels; Cyphys keeps one kernel of its own, the 8-box overlap test of a BVH8 node where AVX2 runs. Results are unchanged.
 

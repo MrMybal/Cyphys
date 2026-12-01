@@ -5,12 +5,12 @@ description: Compile the library and run a first simulation.
 section: Manual
 order: 10
 parent: overview
-revision: 2
+revision: 3
 ---
 
 ## Requirements {#requirements}
 
-Use CMake 3.24 or later and a C++20 compiler. Windows presets require Visual Studio 2022 with the C++ workload. Run commands from the repository root with CMake on PATH. Runtime and Cook require no third-party download during configuration; they find CySokl 0.2 and CySkalyr 0.9 through `CMAKE_PREFIX_PATH`, by default in the sibling `CySokl/build/install` and `CySkalyr/build/install` checkouts.
+Use CMake 3.24 or later and a C++20 compiler. Windows presets require Visual Studio 2022 with the C++ workload. Run commands from the repository root with CMake on PATH. Runtime and Cook require no third-party download during configuration; they find CySokl 0.2 and CySkalyr 0.10 through `CMAKE_PREFIX_PATH`, by default in the sibling `CySokl/build/install` and `CySkalyr/build/install` checkouts.
 
 ## Build on Windows {#build}
 

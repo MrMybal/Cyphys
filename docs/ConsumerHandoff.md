@@ -28,7 +28,7 @@ Capsules and cylinders lie along their local Z axis. A height field is a grid in
 The public API takes and returns CySkalyr's types, written in full: `cyskalyr::Vec3` (local positions,
 directions, velocities, f32), `cyskalyr::DVec3` (world positions, f64), `cyskalyr::Quat`, `cyskalyr::Mat3`,
 `cyskalyr::Mat4`, `cyskalyr::Aabb` (local bounds, `lower` / `upper`, empty box at +-infinity) and
-`cyskalyr::DAabb` (world bounds). Poses are CySkalyr's rigid transforms (0.9): a body, a query shape,
+`cyskalyr::DAabb` (world bounds). Poses are CySkalyr's rigid transforms (0.9, frame functions 0.10): a body, a query shape,
 a ragdoll bone or an animation bone in the world is a `cyskalyr::WorldRigidTransform` (f64 translation,
 f32 rotation); a local frame (joint frame, shape in a compound, anchor) is a `cyskalyr::RigidTransform`.
 Their products do not renormalise the rotation; Cyphys renormalises where it stores a product.

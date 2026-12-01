@@ -4,10 +4,10 @@ title: Cyphys
 description: Choisir un parcours avec le moteur physique C++20.
 section: Manuel
 order: 0
-sourceRevision: 3
+sourceRevision: 4
 ---
 
-Cyphys 0.3.0 est une bibliothèque physique 3D en C++20 pour les jeux, moteurs et outils. Runtime et Cook reposent sur la base commune de Cyngine, CySokl 0.2 (types de base) et CySkalyr 0.9 (maths), et n'ont besoin de rien d'autre. Le rendu reste à la charge de l'application hôte.
+Cyphys 0.3.0 est une bibliothèque physique 3D en C++20 pour les jeux, moteurs et outils. Runtime et Cook reposent sur la base commune de Cyngine, CySokl 0.2 (types de base) et CySkalyr 0.10 (maths), et n'ont besoin de rien d'autre. Le rendu reste à la charge de l'application hôte.
 
 ## Commencer {#start}
 
