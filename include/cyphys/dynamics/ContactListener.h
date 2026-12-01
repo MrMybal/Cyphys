@@ -9,7 +9,7 @@ struct ContactEvent {
     BodyId bodyA = BodyId::invalid();
     BodyId bodyB = BodyId::invalid();
     WorldPos worldPoint = WorldPos::zero();
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     float normalImpulse = 0.0f;
     float approachSpeed = 0.0f;
     bool isTrigger = false;

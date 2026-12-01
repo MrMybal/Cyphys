@@ -30,6 +30,8 @@ Create a `PhysicsWorld`, add bodies and advance the simulation with a fixed time
 - Scalar/SSE2/AVX2/AVX-512/NEON dispatch according to the architecture and CPU capabilities.
 - Optional `Cyphys::CyprismeBridge` for cooking shapes from Cyprisme assets.
 
+Cyphys uses Cyngine's frame and unit, like every Cyngine library: +X forward, +Y right, +Z up (left-handed), 1 unit = 1 cm. Masses are in kg and times in s, so velocities are in cm/s, gravity is (0, 0, -981) cm/s², forces are in kg·cm/s² (1 N = 100), torques in kg·cm²/s² (1 N·m = 10⁴), moments of inertia in kg·cm² and densities in kg/cm³ (water: 10⁻³). `cyphys/core/Units.h` lists every derived unit.
+
 Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed timestep; it is not a guarantee across all architectures and compilers.
 
 ---

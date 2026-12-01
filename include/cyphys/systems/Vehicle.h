@@ -9,12 +9,12 @@
 namespace cyphys {
 
 struct WheelDesc {
-    Vec3 chassisAttachment = Vec3::zero(); // local position on chassis
-    float suspensionRestLength = 0.45f;
-    float wheelRadius = 0.35f;
-    float suspensionStiffness = 28000.0f;
-    float suspensionDamping = 3200.0f;
-    float maxSuspensionForce = 18000.0f;
+    Vec3 chassisAttachment = Vec3::zero(); // local position on the chassis, cm (chassis frame: +X forward, +Y right, +Z up)
+    float suspensionRestLength = 45.0f; // cm
+    float wheelRadius = 35.0f; // cm
+    float suspensionStiffness = 28000.0f; // kg/s^2 (N/m)
+    float suspensionDamping = 3200.0f; // kg/s (N.s/m)
+    float maxSuspensionForce = 1.8e6f; // kg.cm/s^2 (18 kN)
     float tireGripLongitudinal = 1.1f;
     float tireGripLateral = 1.25f;
     bool isSteerable = false;
@@ -32,12 +32,12 @@ struct WheelState {
     float spinAngle = 0.0f;
     float angularVelocity = 0.0f;
     WorldPos contactPoint = WorldPos::zero();
-    Vec3 contactNormal = Vec3::unitY();
+    Vec3 contactNormal = Vec3::unitZ();
     /// Steered wheel forward axis projected on the contact plane (brake constraint axis).
-    Vec3 longitudinalAxis = Vec3::unitZ();
+    Vec3 longitudinalAxis = Vec3::unitX();
     /// Brake impulse bound for this update: min(brake torque / radius, longitudinal grip * load) * dt.
     float brakeImpulseLimit = 0.0f;
-    /// Accumulated brake impulse applied during the last update (N*s, signed along longitudinalAxis).
+    /// Accumulated brake impulse applied during the last update (kg.cm/s, signed along longitudinalAxis).
     float brakeImpulse = 0.0f;
 };
 
@@ -51,9 +51,9 @@ struct VehicleInput {
 struct VehicleDesc {
     BodyId chassisBody = BodyId::invalid();
     std::vector<WheelDesc> wheels;
-    float maxEngineTorque = 420.0f;
-    float maxBrakeTorque = 900.0f;
-    float antiRollStiffness = 5000.0f;
+    float maxEngineTorque = 4.2e6f; // kg.cm^2/s^2 (420 N.m)
+    float maxBrakeTorque = 9.0e6f; // kg.cm^2/s^2 (900 N.m)
+    float antiRollStiffness = 5000.0f; // kg/s^2 (N/m of compression difference)
     float finalDriveRatio = 3.6f;
     std::vector<float> gearRatios = {3.2f, 2.1f, 1.45f, 1.05f, 0.82f};
     /// Gear ratio used when throttle < 0 (multiplied by finalDriveRatio like the forward gears).

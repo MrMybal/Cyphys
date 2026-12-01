@@ -32,18 +32,18 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 1.0f, 50.0f});
-        floorDesc.transform.position = {0.0, -1.0, 0.0};
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{5000.0f, 5000.0f, 100.0f});
+        floorDesc.transform.position = {0.0, 0.0, -100.0};
         floorDesc.material.friction = 0.7f;
         (void)world.createBody(floorDesc);
 
-        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 0.5f, 0.5f});
+        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
         std::vector<cyphys::BodyId> stack;
         for (int i = 0; i < 20; ++i) {
             cyphys::BodyDesc bd;
             bd.motionType = cyphys::MotionType::Dynamic;
             bd.shape = boxShape;
-            bd.transform.position = {0.0, 0.5 + static_cast<double>(i) * 1.0, 0.0};
+            bd.transform.position = {0.0, 0.0, 50.0 + static_cast<double>(i) * 100.0};
             bd.material.friction = 0.7f;
             bd.material.restitution = 0.0f;
             bd.massOverride = 1.0f;
@@ -56,11 +56,11 @@ int main() {
 
         const auto topPos = world.getBodyTransform(stack.back()).position;
         const auto topVel = world.getBodyLinearVelocity(stack.back());
-        // Top box center of a 20-box stack (1m each) sits at Y = 19.5m
-        CHECK(std::fabs(topPos.x) < 0.25);
-        CHECK(std::fabs(topPos.z) < 0.25);
-        CHECK(topPos.y > 19.0 && topPos.y < 19.7);
-        CHECK(topVel.length() < 0.1f);
+        // Top box center of a 20-box stack (100 cm each) sits at Z = 1950 cm
+        CHECK(std::fabs(topPos.x) < 25.0);
+        CHECK(std::fabs(topPos.y) < 25.0);
+        CHECK(topPos.z > 1900.0 && topPos.z < 1970.0);
+        CHECK(topVel.length() < 10.0f);
 
         // Verify lock-free snapshot matches world body count
         const auto snap = world.readSnapshot();
@@ -85,23 +85,23 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{20.0f, 1.0f, 20.0f});
-        floorDesc.transform.position = {0.0, -1.0, 0.0};
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{2000.0f, 2000.0f, 100.0f});
+        floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
-        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 0.5f, 0.5f});
+        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
 
         cyphys::BodyDesc lightDesc;
         lightDesc.motionType = cyphys::MotionType::Dynamic;
         lightDesc.shape = boxShape;
-        lightDesc.transform.position = {0.0, 0.5, 0.0};
+        lightDesc.transform.position = {0.0, 0.0, 50.0};
         lightDesc.massOverride = 1.0f;
         auto lightBox = world.createBody(lightDesc);
 
         cyphys::BodyDesc heavyDesc;
         heavyDesc.motionType = cyphys::MotionType::Dynamic;
         heavyDesc.shape = boxShape;
-        heavyDesc.transform.position = {0.0, 1.5, 0.0};
+        heavyDesc.transform.position = {0.0, 0.0, 150.0};
         heavyDesc.massOverride = 100.0f;
         auto heavyBox = world.createBody(heavyDesc);
 
@@ -112,8 +112,8 @@ int main() {
         const auto lightPos = world.getBodyTransform(lightBox).position;
         const auto heavyPos = world.getBodyTransform(heavyBox).position;
         CHECK(lightPos.isFinite() && heavyPos.isFinite());
-        CHECK(lightPos.y > 0.35 && lightPos.y < 0.65);
-        CHECK(heavyPos.y > 1.30 && heavyPos.y < 1.65);
+        CHECK(lightPos.z > 35.0 && lightPos.z < 65.0);
+        CHECK(heavyPos.z > 130.0 && heavyPos.z < 165.0);
     }
 
     if (gFailures == 0) {

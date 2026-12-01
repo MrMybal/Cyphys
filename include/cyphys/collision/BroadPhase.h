@@ -77,7 +77,7 @@ private:
     int32_t root_ = kNullNode;
     int32_t freeList_ = kNullNode;
     size_t leafCount_ = 0;
-    double fatMargin_ = 0.1;
+    double fatMargin_ = 10.0; // cm
 };
 
 /// Multi-layer Broad-Phase separating Static, Dynamic, QueryOnly, and Visibility trees.

@@ -30,6 +30,8 @@ Créez un `PhysicsWorld`, ajoutez des corps et avancez la simulation avec un pas
 - Sélection SIMD Scalar/SSE2/AVX2/AVX-512/NEON selon l'architecture et les capacités du CPU.
 - `Cyphys::CyprismeBridge` optionnel pour préparer les formes depuis des ressources Cyprisme.
 
+Cyphys utilise le repère et l'unité de Cyngine, comme toutes les bibliothèques Cyngine : +X avant, +Y droite, +Z haut (main gauche), 1 unité = 1 cm. Les masses sont en kg et les durées en s : les vitesses sont donc en cm/s, la gravité vaut (0, 0, -981) cm/s², les forces sont en kg·cm/s² (1 N = 100), les couples en kg·cm²/s² (1 N·m = 10⁴), les moments d'inertie en kg·cm² et les densités en kg/cm³ (eau : 10⁻³). `cyphys/core/Units.h` donne toutes les unités dérivées.
+
 Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques et un pas fixe ; il ne constitue pas une garantie entre toutes les architectures et tous les compilateurs.
 
 ---

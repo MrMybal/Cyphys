@@ -21,7 +21,7 @@ Aabb3d computeEntryWorldBounds(const QueryBodyEntry& entry) noexcept {
     if (entry.complexShape) combined.expand(entry.complexShape->localBounds());
     if (entry.visibilityShape) combined.expand(entry.visibilityShape->localBounds());
     if (!combined.isValid()) {
-        combined = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+        combined = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
     return entry.transform.transformAabb(combined);
 }
@@ -169,7 +169,7 @@ bool shapeOverlapLocal(
 // For convex A, B and a linear sweep, d(t) is convex, so the step t += d / (n . disp) never overshoots the
 // time of impact; the loop converges to d <= kToiTolerance without any fixed step count.
 // ----------------------------------------------------------------------------
-constexpr float kToiTolerance = 1e-3f;
+constexpr float kToiTolerance = 1e-1f; // cm
 constexpr int kToiMaxIterations = 64;
 
 struct SweepState {
@@ -180,7 +180,7 @@ struct SweepState {
     bool hit = false;
     float bestT = 1.0f;
     Vec3 point = Vec3::zero();
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     uint32_t subIndex = 0;
     uint32_t childIndex = kNoChild;
 };
@@ -323,7 +323,7 @@ bool sweepShapeLocal(
     uint32_t& outSubIndex,
     uint32_t& outChildIndex) {
     const float dispLen = disp.length();
-    if (dispLen <= math::kSmallEpsilon) {
+    if (dispLen <= 1e-10f) { // cm
         return false;
     }
     SweepState s{};
@@ -504,7 +504,7 @@ bool SceneQueries::raycast(
                 best.bodyId = id;
                 best.distance = localHit.t;
                 best.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
-                best.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitY());
+                best.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitZ());
                 best.subIndex = localHit.subIndex;
                 best.childIndex = localHit.childIndex;
                 best.materialSlotId = localHit.materialSlotId;
@@ -577,7 +577,7 @@ void SceneQueries::raycastAll(
             h.bodyId = id;
             h.distance = localHit.t;
             h.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
-            h.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitY());
+            h.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitZ());
             h.subIndex = localHit.subIndex;
             h.childIndex = localHit.childIndex;
             h.materialSlotId = localHit.materialSlotId;
@@ -643,7 +643,7 @@ bool SceneQueries::shapeCast(
         const Transform localTarget = frame.toLocal(entry.transform);
         float frac = 1.0f;
         Vec3 pt = Vec3::zero();
-        Vec3 norm = Vec3::unitY();
+        Vec3 norm = Vec3::unitZ();
         uint32_t sub = 0;
         uint32_t child = kNoChild;
         if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub, child)) {

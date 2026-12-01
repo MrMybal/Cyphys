@@ -324,7 +324,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         c.angBlock = 3;
         break;
     case JointType::Distance:
-        if (desc.minDistance >= desc.maxDistance - 1e-5f) {
+        if (desc.minDistance >= desc.maxDistance - 1e-3f) { // cm
             setRow(kRowLin, RowKind::Equality);
         } else {
             setRow(kRowLin, RowKind::Lower);
@@ -472,7 +472,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
     }
     if (desc.type == JointType::Distance) {
         const float len = c.d.length();
-        const Vec3 u = (len > math::kEpsilon) ? (c.d * (1.0f / len)) : Vec3::unitY();
+        const Vec3 u = (len > kLengthEpsilon) ? (c.d * (1.0f / len)) : Vec3::unitZ();
         if (has(kRowLinUpper)) {
             setLinRow(kRowLin, u, len - desc.minDistance, 1.0f);
             setLinRow(kRowLinUpper, u, desc.maxDistance - len, -1.0f);

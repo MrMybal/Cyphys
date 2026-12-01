@@ -20,12 +20,12 @@ struct SolverSettings {
     float contactHertz = 30.0f;
     /// Contact damping ratio (1.0 = critically damped, no bounce oscillation).
     float contactDampingRatio = 1.0f;
-    float maxPushOutVelocity = 4.0f;
-    /// Penetration slop (m): penetration below this depth is not pushed out (reduces jitter on resting contacts).
-    float allowedPenetration = 0.002f;
-    float speculativeDistance = 0.02f;
-    float sleepLinearThreshold = 0.04f;
-    float sleepAngularThreshold = 0.04f;
+    float maxPushOutVelocity = 400.0f; // cm/s
+    /// Penetration slop (cm): penetration below this depth is not pushed out (reduces jitter on resting contacts).
+    float allowedPenetration = 0.2f; // cm
+    float speculativeDistance = 2.0f; // cm
+    float sleepLinearThreshold = 4.0f; // cm/s
+    float sleepAngularThreshold = 0.04f; // rad/s
     float sleepTimeThreshold = 0.5f;
     bool warmStarting = true;
 };

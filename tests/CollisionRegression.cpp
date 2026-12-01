@@ -27,16 +27,16 @@ void check(bool cond, const char* expr, int line) {
 
 int main() {
     // 1. All convex & analytical shape combinations generate valid, finite, outward manifolds
-    auto sphere = std::make_shared<cyphys::SphereShape>(0.5f);
-    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 0.5f, 0.5f});
-    auto capsule = std::make_shared<cyphys::CapsuleShape>(0.4f, 0.5f);
-    auto cylinder = std::make_shared<cyphys::CylinderShape>(0.5f, 0.5f);
+    auto sphere = std::make_shared<cyphys::SphereShape>(50.0f);
+    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+    auto capsule = std::make_shared<cyphys::CapsuleShape>(40.0f, 50.0f);
+    auto cylinder = std::make_shared<cyphys::CylinderShape>(50.0f, 50.0f);
 
     std::vector<cyphys::Vec3> hullPts;
     for (int sx : {-1, 1})
         for (int sy : {-1, 1})
             for (int sz : {-1, 1})
-                hullPts.push_back({sx * 0.5f, sy * 0.5f, sz * 0.5f});
+                hullPts.push_back({sx * 50.0f, sy * 50.0f, sz * 50.0f});
     auto hull = cyphys::cook::cookConvexHull(hullPts).value;
 
     const std::vector<std::shared_ptr<const cyphys::Shape>> shapes = {sphere, box, capsule, cylinder, hull};
@@ -44,15 +44,15 @@ int main() {
         for (size_t j = 0; j < shapes.size(); ++j) {
             std::vector<cyphys::ContactManifold> manifolds;
             cyphys::Transform tfA{{0.0f, 0.0f, 0.0f}, cyphys::Quat::identity()};
-            cyphys::Transform tfB{{0.0f, 0.85f, 0.0f}, cyphys::Quat::identity()};
+            cyphys::Transform tfB{{0.0f, 0.0f, 85.0f}, cyphys::Quat::identity()};
             cyphys::collideShapes(*shapes[i], tfA, *shapes[j], tfB, 0.0f, manifolds);
             CHECK(!manifolds.empty());
             if (!manifolds.empty()) {
                 const auto& m = manifolds[0];
                 CHECK(m.pointCount > 0);
                 CHECK(m.normal.isFinite());
-                // Normal points from A(y=0) toward B(y=0.85) => normal.y > 0.5
-                CHECK(m.normal.y > 0.5f);
+                // Normal points from A(z=0) toward B(z=85) => normal.z > 0.5
+                CHECK(m.normal.z > 0.5f);
                 CHECK(m.points[0].separation < 0.0f);
             }
         }
@@ -63,7 +63,7 @@ int main() {
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
             *box, cyphys::Transform{{0, 0, 0}, cyphys::Quat::identity()},
-            *box, cyphys::Transform{{0, 0.95f, 0}, cyphys::Quat::identity()},
+            *box, cyphys::Transform{{0, 0, 95.0f}, cyphys::Quat::identity()},
             0.0f, manifolds);
         CHECK(manifolds.size() == 1);
         CHECK(manifolds[0].pointCount == 4);
@@ -71,24 +71,24 @@ int main() {
 
     // 3. Anti-Ghost Collision Test: Sphere and Box sliding smoothly across a 20-segment flat TriangleMesh!
     cyphys::cook::MeshInput floorInput;
-    constexpr int kNx = 20;
-    constexpr int kNz = 4;
-    for (int z = 0; z <= kNz; ++z) {
-        for (int x = 0; x <= kNx; ++x) {
-            floorInput.vertices.push_back({static_cast<float>(x) - 2.0f, 0.0f, static_cast<float>(z) - 2.0f});
+    constexpr int kNx = 4;
+    constexpr int kNy = 20;
+    for (int x = 0; x <= kNx; ++x) {
+        for (int y = 0; y <= kNy; ++y) {
+            floorInput.vertices.push_back({static_cast<float>(x - 2) * 100.0f, static_cast<float>(y - 2) * 100.0f, 0.0f});
         }
     }
-    for (int z = 0; z < kNz; ++z) {
-        for (int x = 0; x < kNx; ++x) {
-            const uint32_t i00 = static_cast<uint32_t>(z * (kNx + 1) + x);
-            const uint32_t i10 = i00 + 1;
-            const uint32_t i01 = i00 + (kNx + 1);
-            const uint32_t i11 = i01 + 1;
+    for (int x = 0; x < kNx; ++x) {
+        for (int y = 0; y < kNy; ++y) {
+            const uint32_t i00 = static_cast<uint32_t>(x * (kNy + 1) + y);
+            const uint32_t i01 = i00 + 1;         // y + 1
+            const uint32_t i10 = i00 + (kNy + 1); // x + 1
+            const uint32_t i11 = i10 + 1;
             floorInput.indices.push_back(i00);
-            floorInput.indices.push_back(i01);
-            floorInput.indices.push_back(i10);
             floorInput.indices.push_back(i10);
             floorInput.indices.push_back(i01);
+            floorInput.indices.push_back(i01);
+            floorInput.indices.push_back(i10);
             floorInput.indices.push_back(i11);
         }
     }
@@ -107,9 +107,9 @@ int main() {
 
     cyphys::BodyDesc sliderDesc;
     sliderDesc.motionType = cyphys::MotionType::Dynamic;
-    sliderDesc.shape = std::make_shared<cyphys::SphereShape>(0.5f);
-    sliderDesc.transform.position = {0.0, 0.5, 0.0};
-    sliderDesc.linearVelocity = {8.0f, 0.0f, 0.0f};
+    sliderDesc.shape = std::make_shared<cyphys::SphereShape>(50.0f);
+    sliderDesc.transform.position = {0.0, 0.0, 50.0};
+    sliderDesc.linearVelocity = {0.0f, 800.0f, 0.0f};
     sliderDesc.linearDamping = 0.0f;
     sliderDesc.angularDamping = 0.0f;
     sliderDesc.material.friction = 0.0f;
@@ -120,17 +120,17 @@ int main() {
     for (int f = 0; f < 90; ++f) {
         world.step(1.0f / 60.0f);
         const auto v = world.getBodyLinearVelocity(sliderSphere);
-        maxVerticalBounce = cyphys::math::max(maxVerticalBounce, cyphys::math::abs(v.y));
+        maxVerticalBounce = cyphys::math::max(maxVerticalBounce, cyphys::math::abs(v.z));
     }
     const auto endPos = world.getBodyTransform(sliderSphere).position;
     const auto endVel = world.getBodyLinearVelocity(sliderSphere);
-    CHECK(endPos.x > 10.0); // crossed 10+ triangle seams smoothly!
-    CHECK(cyphys::math::abs(endPos.y - 0.5) < 0.05);
-    CHECK(endVel.x > 7.5f); // no horizontal snag!
-    CHECK(maxVerticalBounce < 0.15f); // zero ghost-edge pop!
+    CHECK(endPos.y > 1000.0); // crossed 10+ triangle seams smoothly!
+    CHECK(cyphys::math::abs(endPos.z - 50.0) < 5.0);
+    CHECK(endVel.y > 750.0f); // no horizontal snag!
+    CHECK(maxVerticalBounce < 15.0f); // zero ghost-edge pop!
 
     // 4. HeightField collision check
-    auto hf = std::make_shared<cyphys::HeightFieldShape>(8, 8, 1.0f, 1.0f, std::vector<float>(64, 0.0f));
+    auto hf = std::make_shared<cyphys::HeightFieldShape>(8, 8, 100.0f, 100.0f, std::vector<float>(64, 0.0f));
     cyphys::PhysicsWorld hfWorld(cfg);
     cyphys::BodyDesc hfDesc;
     hfDesc.motionType = cyphys::MotionType::Static;
@@ -140,13 +140,13 @@ int main() {
     cyphys::BodyDesc ballDesc;
     ballDesc.motionType = cyphys::MotionType::Dynamic;
     ballDesc.shape = sphere;
-    ballDesc.transform.position = {3.5, 2.0, 3.5};
+    ballDesc.transform.position = {350.0, 350.0, 200.0};
     auto ball = hfWorld.createBody(ballDesc);
     for (int f = 0; f < 120; ++f) {
         hfWorld.step(1.0f / 60.0f);
     }
     const auto ballPos = hfWorld.getBodyTransform(ball).position;
-    CHECK(ballPos.y > 0.35 && ballPos.y < 0.65);
+    CHECK(ballPos.z > 35.0 && ballPos.z < 65.0);
 
     if (gFailures == 0) {
         std::cout << "[PASS] CollisionRegression\n";

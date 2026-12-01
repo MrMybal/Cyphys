@@ -9,21 +9,22 @@
 
 namespace {
 
+/// n x n grid of 50 cm cells in XY starting at the origin, rolling heights along Z (up to +/-60 cm).
 cyphys::cook::MeshInput makeDenseTerrain(int n) {
     cyphys::cook::MeshInput input;
     input.vertices.reserve(static_cast<size_t>((n + 1) * (n + 1)));
-    for (int z = 0; z <= n; ++z) {
-        for (int x = 0; x <= n; ++x) {
-            const float fx = static_cast<float>(x) * 0.5f;
-            const float fz = static_cast<float>(z) * 0.5f;
-            const float fy = 0.6f * std::sin(fx * 0.4f) * std::cos(fz * 0.4f);
+    for (int ix = 0; ix <= n; ++ix) {
+        for (int iy = 0; iy <= n; ++iy) {
+            const float fx = static_cast<float>(ix) * 50.0f;
+            const float fy = static_cast<float>(iy) * 50.0f;
+            const float fz = 60.0f * std::sin(fy * 0.004f) * std::cos(fx * 0.004f);
             input.vertices.push_back({fx, fy, fz});
         }
     }
     input.indices.reserve(static_cast<size_t>(n * n * 6));
-    for (int z = 0; z < n; ++z) {
-        for (int x = 0; x < n; ++x) {
-            const uint32_t i00 = static_cast<uint32_t>(z * (n + 1) + x);
+    for (int ix = 0; ix < n; ++ix) {
+        for (int iy = 0; iy < n; ++iy) {
+            const uint32_t i00 = static_cast<uint32_t>(ix * (n + 1) + iy);
             const uint32_t i10 = i00 + 1;
             const uint32_t i01 = i00 + static_cast<uint32_t>(n + 1);
             const uint32_t i11 = i01 + 1;
@@ -45,11 +46,11 @@ void benchRaycastsSimd() {
     std::vector<cyphys::Vec3> origins(kRayCount);
     std::vector<cyphys::Vec3> dirs(kRayCount);
     for (int i = 0; i < kRayCount; ++i) {
-        const float ox = 0.5f + static_cast<float>((i * 73) % 230) * 0.1f;
-        const float oz = 0.5f + static_cast<float>((i * 137) % 230) * 0.1f;
-        origins[static_cast<size_t>(i)] = {ox, 10.0f, oz};
+        const float ox = 50.0f + static_cast<float>((i * 137) % 230) * 10.0f;
+        const float oy = 50.0f + static_cast<float>((i * 73) % 230) * 10.0f;
+        origins[static_cast<size_t>(i)] = {ox, oy, 1000.0f};
         dirs[static_cast<size_t>(i)] = cyphys::Vec3{
-            0.02f * static_cast<float>((i % 7) - 3), -1.0f, 0.02f * static_cast<float>((i % 5) - 2)
+            0.02f * static_cast<float>((i % 5) - 2), 0.02f * static_cast<float>((i % 7) - 3), -1.0f
         }.normalized();
     }
 
@@ -68,7 +69,7 @@ void benchRaycastsSimd() {
         int hits8 = 0;
         for (int i = 0; i < kRayCount; ++i) {
             cyphys::LocalRayHit h{};
-            if (mesh->raycastLocal(origins[static_cast<size_t>(i)], dirs[static_cast<size_t>(i)], 25.0f, h, b)) {
+            if (mesh->raycastLocal(origins[static_cast<size_t>(i)], dirs[static_cast<size_t>(i)], 2500.0f, h, b)) {
                 ++hits8;
             }
         }
@@ -80,7 +81,7 @@ void benchRaycastsSimd() {
         int hits4 = 0;
         for (int i = 0; i < kRayCount; ++i) {
             cyphys::LocalRayHit h{};
-            if (mesh->raycastBvh4Local(origins[static_cast<size_t>(i)], dirs[static_cast<size_t>(i)], 25.0f, h, b)) {
+            if (mesh->raycastBvh4Local(origins[static_cast<size_t>(i)], dirs[static_cast<size_t>(i)], 2500.0f, h, b)) {
                 ++hits4;
             }
         }
@@ -110,22 +111,22 @@ void benchScalingMultiCore() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 1.0f, 200.0f});
-        floorDesc.transform.position = {0.0, -1.0, 0.0};
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{20000.0f, 20000.0f, 100.0f});
+        floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
-        auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.4f, 0.4f, 0.4f});
+        auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 40.0f, 40.0f});
         for (int isl = 0; isl < 32; ++isl) {
-            const double cx = static_cast<double>((isl % 8) - 4) * 8.0;
-            const double cz = static_cast<double>((isl / 8) - 2) * 8.0;
+            const double cx = static_cast<double>((isl / 8) - 2) * 800.0;
+            const double cy = static_cast<double>((isl % 8) - 4) * 800.0;
             for (int k = 0; k < 20; ++k) {
                 cyphys::BodyDesc bd;
                 bd.motionType = cyphys::MotionType::Dynamic;
                 bd.shape = box;
                 bd.transform.position = {
-                    cx + static_cast<double>(k % 2) * 0.9,
-                    0.5 + static_cast<double>(k / 2) * 0.85,
-                    cz + static_cast<double>((k / 2) % 2) * 0.05,
+                    cx + static_cast<double>((k / 2) % 2) * 5.0,
+                    cy + static_cast<double>(k % 2) * 90.0,
+                    50.0 + static_cast<double>(k / 2) * 85.0,
                 };
                 (void)world.createBody(bd);
             }
@@ -159,19 +160,19 @@ void benchTenThousandBodies() {
 
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
-    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{500.0f, 1.0f, 500.0f});
-    floorDesc.transform.position = {0.0, -1.0, 0.0};
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50000.0f, 50000.0f, 100.0f});
+    floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
-    auto sphere = std::make_shared<cyphys::SphereShape>(0.4f);
+    auto sphere = std::make_shared<cyphys::SphereShape>(40.0f);
     for (int i = 0; i < kBodies; ++i) {
         cyphys::BodyDesc bd;
         bd.motionType = cyphys::MotionType::Dynamic;
         bd.shape = sphere;
         bd.transform.position = {
-            static_cast<double>((i % 100) - 50) * 2.5,
-            1.0 + static_cast<double>(i / 5000) * 1.2,
-            static_cast<double>(((i / 100) % 50) - 25) * 2.5,
+            static_cast<double>(((i / 100) % 50) - 25) * 250.0,
+            static_cast<double>((i % 100) - 50) * 250.0,
+            100.0 + static_cast<double>(i / 5000) * 120.0,
         };
         (void)world.createBody(bd);
     }

@@ -18,7 +18,7 @@ CompoundShape::CompoundShape(std::vector<SubShape> children)
         childBounds_.push_back(cb);
     }
     if (!bounds_.isValid()) {
-        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
 }
 
@@ -90,7 +90,7 @@ bool CompoundShape::raycastLocal(
             if (childHit.t <= bestT) {
                 bestT = childHit.t;
                 bestHit = childHit;
-                bestHit.normal = c.localTransform.transformDir(childHit.normal).normalized(Vec3::unitY());
+                bestHit.normal = c.localTransform.transformDir(childHit.normal).normalized(Vec3::unitZ());
                 // Keep the leaf feature (triangle index / hull face) and its material slot from the child;
                 // the child index is reported separately (outermost compound wins for nested compounds).
                 bestHit.subIndex = childHit.subIndex;

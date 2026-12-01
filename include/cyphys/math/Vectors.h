@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cyphys/math/DeterminismMath.h"
+#include "cyphys/core/Units.h"
 
 #include <cyskalyr/linear/Mat3.h>
 #include <cyskalyr/linear/Mat4.h>
@@ -340,30 +341,31 @@ struct InertiaTensor {
         });
     }
 
-    [[nodiscard]] static InertiaTensor capsuleY(float mass, float radius, float halfHeight) noexcept {
-        // Capsule along Y axis: cylinder of height 2*halfHeight + 2 hemispheres of radius r.
+    /// Capsule along the Z axis (up): cylinder of height 2*halfHeight + 2 hemispheres of radius r (cm, kg.cm^2).
+    [[nodiscard]] static InertiaTensor capsuleZ(float mass, float radius, float halfHeight) noexcept {
         const float r2 = radius * radius;
         const float h = 2.0f * halfHeight;
         const float vCyl = math::kPi * r2 * h;
         const float vSph = (4.0f / 3.0f) * math::kPi * r2 * radius;
         const float vTot = vCyl + vSph;
-        if (vTot <= math::kSmallEpsilon) {
-            return sphere(mass, math::max(radius, 0.01f));
+        if (vTot <= 1e-6f) { // cm^3
+            return sphere(mass, math::max(radius, 1.0f));
         }
         const float mCyl = mass * (vCyl / vTot);
         const float mSph = mass * (vSph / vTot);
-        const float iy = mCyl * 0.5f * r2 + mSph * 0.4f * r2;
+        const float iz = mCyl * 0.5f * r2 + mSph * 0.4f * r2;
         const float ix = mCyl * (h * h / 12.0f + 0.25f * r2)
                        + mSph * (0.4f * r2 + halfHeight * halfHeight + 0.75f * radius * halfHeight);
-        return fromDiagonal({ix, iy, ix});
+        return fromDiagonal({ix, ix, iz});
     }
 
-    [[nodiscard]] static InertiaTensor cylinderY(float mass, float radius, float halfHeight) noexcept {
+    /// Cylinder along the Z axis (up), cm and kg.cm^2.
+    [[nodiscard]] static InertiaTensor cylinderZ(float mass, float radius, float halfHeight) noexcept {
         const float r2 = radius * radius;
         const float h = 2.0f * halfHeight;
-        const float iy = 0.5f * mass * r2;
+        const float iz = 0.5f * mass * r2;
         const float ix = mass * (3.0f * r2 + h * h) / 12.0f;
-        return fromDiagonal({ix, iy, ix});
+        return fromDiagonal({ix, ix, iz});
     }
 
     [[nodiscard]] Mat3 inverse() const noexcept {

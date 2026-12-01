@@ -13,7 +13,8 @@ namespace cyphys {
 
 using WorldPos = Vec3d;
 
-inline constexpr double kDefaultSectorSize = 4096.0;
+/// Side of a sector, cm: CySkalyr's (65 536 cm = 655.36 m), the same for every Cyngine library.
+inline constexpr double kDefaultSectorSize = cyskalyr::kDefaultSectorSize;
 
 /// Sector-based Large World Coordinate representation: int64 sector indices + double local offset.
 struct SectorCoord {

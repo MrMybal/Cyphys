@@ -70,16 +70,16 @@ void testDeterministicTrig() {
 // 2. Mat3::inverse uses a scale-relative threshold: tiny inertia tensors invert correctly.
 // ---------------------------------------------------------------------------------------------
 void testMat3Inverse() {
-    // 5 cm cube of density 1000: I = m*s^2/6 = 0.125*0.0025/6 ~ 5.2e-5 (det ~ 1.4e-13 < old 1e-12 threshold).
-    const float i5cm = 0.125f * 0.05f * 0.05f / 6.0f;
-    const Mat3 inv = Mat3::diagonal({i5cm, i5cm, i5cm}).inverse();
-    CHECK(std::fabs(inv.c0.x * i5cm - 1.0f) < 1e-5f);
-    CHECK(std::fabs(inv.c2.z * i5cm - 1.0f) < 1e-5f);
+    // Small diagonal tensor: I = 0.125 * 0.05^2 / 6 ~ 5.2e-5 (det ~ 1.4e-13 < old absolute 1e-12 threshold).
+    const float iSmall = 0.125f * 0.05f * 0.05f / 6.0f;
+    const Mat3 inv = Mat3::diagonal({iSmall, iSmall, iSmall}).inverse();
+    CHECK(std::fabs(inv.c0.x * iSmall - 1.0f) < 1e-5f);
+    CHECK(std::fabs(inv.c2.z * iSmall - 1.0f) < 1e-5f);
 
-    // 1 mm pebble (det ~ 1e-39 underflows in float; computed in double).
-    const float i1mm = 1.0e-13f;
-    const Mat3 invTiny = Mat3::diagonal({i1mm, 2.0f * i1mm, 3.0f * i1mm}).inverse();
-    CHECK(std::fabs(invTiny.c1.y * 2.0f * i1mm - 1.0f) < 1e-5f);
+    // Tiny tensor (det ~ 1e-39 underflows in float; computed in double).
+    const float iTiny = 1.0e-13f;
+    const Mat3 invTiny = Mat3::diagonal({iTiny, 2.0f * iTiny, 3.0f * iTiny}).inverse();
+    CHECK(std::fabs(invTiny.c1.y * 2.0f * iTiny - 1.0f) < 1e-5f);
 
     const Mat3 singular{{1.0f, 2.0f, 3.0f}, {2.0f, 4.0f, 6.0f}, {0.0f, 1.0f, 0.0f}};
     const Mat3 zero = singular.inverse();
@@ -102,18 +102,18 @@ void testSmallBodyRotatesAndCom() {
     PhysicsWorld world(cfg);
 
     BodyDesc d;
-    d.shape = std::make_shared<BoxShape>(Vec3{0.025f, 0.025f, 0.025f});
-    d.material.density = 1000.0f;
+    d.shape = std::make_shared<BoxShape>(Vec3{2.5f, 2.5f, 2.5f}); // 5 cm cube
+    d.material.density = 1.0e-3f;                                  // 1000 kg/m^3
     d.angularDamping = 0.0f;
     const BodyId pebble = world.createBody(d);
     CHECK(world.bodies().localInvInertia[pebble.index].c0.x > 0.0f);
-    world.applyImpulseAtPoint(pebble, {0.0f, 0.001f, 0.0f}, WorldPos{0.025, 0.0, 0.0});
+    world.applyImpulseAtPoint(pebble, {0.0f, 0.0f, 0.1f}, WorldPos{0.0, 2.5, 0.0});
     CHECK(world.getBodyAngularVelocity(pebble).lengthSq() > 0.0f);
 
     // Hull whose vertices are offset from the body origin: COM is stored and used as the lever-arm pivot.
     std::vector<Vec3> pts;
     for (int i = 0; i < 8; ++i) {
-        pts.push_back({2.0f + ((i & 1) ? 0.5f : -0.5f), (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f});
+        pts.push_back({(i & 4) ? 50.0f : -50.0f, 200.0f + ((i & 1) ? 50.0f : -50.0f), (i & 2) ? 50.0f : -50.0f});
     }
     auto hull = cook::cookConvexHull(pts);
     CHECK(hull.ok());
@@ -121,12 +121,12 @@ void testSmallBodyRotatesAndCom() {
         BodyDesc hd;
         hd.shape = hull.value;
         hd.angularDamping = 0.0f;
-        hd.transform.position = {0.0, 10.0, 0.0};
+        hd.transform.position = {0.0, 0.0, 1000.0};
         const BodyId hb = world.createBody(hd);
         const Vec3 com = world.bodies().localCom[hb.index];
-        CHECK(std::fabs(com.x - 2.0f) < 1e-3f && std::fabs(com.y) < 1e-3f && std::fabs(com.z) < 1e-3f);
+        CHECK(std::fabs(com.x) < 0.1f && std::fabs(com.y - 200.0f) < 0.1f && std::fabs(com.z) < 0.1f);
         // An impulse through the COM must not create spin.
-        world.applyImpulseAtPoint(hb, {0.0f, 1.0f, 0.0f}, WorldPos{2.0, 10.0, 0.0});
+        world.applyImpulseAtPoint(hb, {0.0f, 0.0f, 100.0f}, WorldPos{0.0, 200.0, 1000.0});
         CHECK(world.getBodyAngularVelocity(hb).length() < 1e-5f);
     }
 }
@@ -152,7 +152,7 @@ void testSnapshotTripleBuffer() {
             const double expected = static_cast<double>(v.stepIndex);
             for (size_t k = 0; k < v.count; ++k) {
                 // Re-read slowly to widen any race window.
-                if (v.data[k].position.x != expected || v.data[k].position.y != expected) {
+                if (v.data[k].position.y != expected || v.data[k].position.z != expected) {
                     torn.fetch_add(1, std::memory_order_relaxed);
                     break;
                 }
@@ -162,7 +162,7 @@ void testSnapshotTripleBuffer() {
     });
     for (uint64_t step = 1; step <= 20000; ++step) {
         for (BodyId id : ids) {
-            storage.setPositionAt(id.index, WorldPos{static_cast<double>(step), static_cast<double>(step), 0.0});
+            storage.setPositionAt(id.index, WorldPos{0.0, static_cast<double>(step), static_cast<double>(step)});
         }
         storage.publishSnapshot(step);
     }
@@ -183,8 +183,8 @@ void testInvalidDt() {
     cfg.jobSystem = &serial;
     PhysicsWorld world(cfg);
     BodyDesc d;
-    d.shape = std::make_shared<SphereShape>(0.5f);
-    d.transform.position = {0.0, 5.0, 0.0};
+    d.shape = std::make_shared<SphereShape>(50.0f);
+    d.transform.position = {0.0, 0.0, 500.0};
     const BodyId b = world.createBody(d);
     world.step(1.0f / 60.0f);
     const uint64_t h = world.stateHash64();
@@ -193,7 +193,7 @@ void testInvalidDt() {
     world.step(-0.016f);
     world.step(0.0f);
     CHECK(world.stateHash64() == h);
-    CHECK(std::isfinite(world.getBodyTransform(b).position.y));
+    CHECK(std::isfinite(world.getBodyTransform(b).position.z));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -236,19 +236,19 @@ void testContactEvents() {
 
     BodyDesc floor;
     floor.motionType = MotionType::Static;
-    floor.shape = std::make_shared<BoxShape>(Vec3{10.0f, 0.5f, 10.0f});
-    floor.transform.position = {0.0, -0.5, 0.0};
+    floor.shape = std::make_shared<BoxShape>(Vec3{1000.0f, 1000.0f, 50.0f});
+    floor.transform.position = {0.0, 0.0, -50.0};
     const BodyId floorId = world.createBody(floor);
 
     // Compound with two separated feet: two manifolds against the floor, but one pair.
     std::vector<SubShape> children(2);
-    children[0].shape = std::make_shared<BoxShape>(Vec3{0.2f, 0.2f, 0.2f});
-    children[0].localTransform.position = {-0.6f, 0.0f, 0.0f};
-    children[1].shape = std::make_shared<BoxShape>(Vec3{0.2f, 0.2f, 0.2f});
-    children[1].localTransform.position = {0.6f, 0.0f, 0.0f};
+    children[0].shape = std::make_shared<BoxShape>(Vec3{20.0f, 20.0f, 20.0f});
+    children[0].localTransform.position = {0.0f, -60.0f, 0.0f};
+    children[1].shape = std::make_shared<BoxShape>(Vec3{20.0f, 20.0f, 20.0f});
+    children[1].localTransform.position = {0.0f, 60.0f, 0.0f};
     BodyDesc table;
     table.shape = std::make_shared<CompoundShape>(std::move(children));
-    table.transform.position = {0.0, 0.6, 0.0};
+    table.transform.position = {0.0, 0.0, 60.0};
     table.allowSleep = false;
     const BodyId tableId = world.createBody(table);
 
@@ -259,11 +259,11 @@ void testContactEvents() {
     CHECK(listener.added == 1);
     CHECK(listener.persisted > 10);
     CHECK(listener.maxAddedOrPersistedPerStep == 1); // one event per pair per step
-    CHECK(listener.maxApproach > 1.0f);                // pre-solve approach speed (~3 m/s at impact)
+    CHECK(listener.maxApproach > 100.0f);              // pre-solve approach speed (~280 cm/s at impact)
     CHECK(listener.maxImpulse > 0.0f);
 
     // Lift the table away: Removed must name the pair.
-    world.setBodyTransform(tableId, WorldTransform{{0.0, 5.0, 0.0}, Quat::identity()});
+    world.setBodyTransform(tableId, WorldTransform{{0.0, 0.0, 500.0}, Quat::identity()});
     world.step(1.0f / 60.0f);
     CHECK(listener.removed.size() == 1);
     if (listener.removed.size() == 1) {
@@ -282,26 +282,26 @@ void testCollisionExclusion() {
     cfg.gravity = Vec3::zero();
     PhysicsWorld world(cfg);
     BodyDesc d;
-    d.shape = std::make_shared<SphereShape>(0.5f);
+    d.shape = std::make_shared<SphereShape>(50.0f);
     d.allowSleep = false;
     d.transform.position = {0.0, 0.0, 0.0};
     const BodyId a = world.createBody(d);
-    d.transform.position = {0.6, 0.0, 0.0};
+    d.transform.position = {0.0, 60.0, 0.0};
     const BodyId b = world.createBody(d);
 
     world.addCollisionExclusion(a, b);
     world.addCollisionExclusion(b, a); // refcount 2
     CHECK(world.isCollisionExcluded(a, b));
-    auto gap = [&]() { return world.getBodyTransform(b).position.x - world.getBodyTransform(a).position.x; };
+    auto gap = [&]() { return world.getBodyTransform(b).position.y - world.getBodyTransform(a).position.y; };
     for (int i = 0; i < 10; ++i) world.step(1.0f / 60.0f);
     CHECK(world.getBodyLinearVelocity(a).lengthSq() == 0.0f);
-    CHECK(std::fabs(gap() - 0.6) < 1e-9); // no contact while excluded
+    CHECK(std::fabs(gap() - 60.0) < 1e-7); // no contact while excluded
     world.removeCollisionExclusion(a, b);
     CHECK(world.isCollisionExcluded(a, b)); // still one reference
     world.removeCollisionExclusion(a, b);
     CHECK(!world.isCollisionExcluded(a, b));
     for (int i = 0; i < 60; ++i) world.step(1.0f / 60.0f);
-    CHECK(gap() > 0.9); // soft contact pushes the overlapping spheres apart once collisions are back
+    CHECK(gap() > 90.0); // soft contact pushes the overlapping spheres apart once collisions are back
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -313,26 +313,27 @@ uint64_t runCompoundScene(IJobSystem* js) {
     PhysicsWorld world(cfg);
     BodyDesc floor;
     floor.motionType = MotionType::Static;
-    floor.shape = std::make_shared<BoxShape>(Vec3{30.0f, 0.5f, 30.0f});
-    floor.transform.position = {0.0, -0.5, 0.0};
+    floor.shape = std::make_shared<BoxShape>(Vec3{3000.0f, 3000.0f, 50.0f});
+    floor.transform.position = {0.0, 0.0, -50.0};
     (void)world.createBody(floor);
     std::vector<SubShape> legs;
     for (int k = 0; k < 4; ++k) {
         SubShape s;
-        s.shape = std::make_shared<BoxShape>(Vec3{0.05f, 0.3f, 0.05f});
-        s.localTransform.position = {(k & 1) ? 0.4f : -0.4f, 0.0f, (k & 2) ? 0.4f : -0.4f};
+        s.shape = std::make_shared<BoxShape>(Vec3{5.0f, 5.0f, 30.0f});
+        s.localTransform.position = {(k & 2) ? 40.0f : -40.0f, (k & 1) ? 40.0f : -40.0f, 0.0f};
         legs.push_back(s);
     }
     SubShape top;
-    top.shape = std::make_shared<BoxShape>(Vec3{0.5f, 0.05f, 0.5f});
-    top.localTransform.position = {0.0f, 0.35f, 0.0f};
+    top.shape = std::make_shared<BoxShape>(Vec3{50.0f, 50.0f, 5.0f});
+    top.localTransform.position = {0.0f, 0.0f, 35.0f};
     legs.push_back(top);
     auto chair = std::make_shared<CompoundShape>(std::move(legs));
     for (int i = 0; i < 24; ++i) {
         BodyDesc c;
         c.shape = chair;
-        c.transform.position = {static_cast<double>(i % 6) * 1.3 - 3.0, 0.5 + static_cast<double>(i / 6) * 0.9, 0.0};
-        c.transform.rotation = Quat::fromEulerXYZ(0.05f * static_cast<float>(i), 0.1f * static_cast<float>(i), 0.0f);
+        c.transform.position = {0.0, static_cast<double>(i % 6) * 130.0 - 300.0, 50.0 + static_cast<double>(i / 6) * 90.0};
+        c.transform.rotation = Quat::fromAxisAngle(Vec3::unitZ(), 0.1f * static_cast<float>(i)) *
+                               Quat::fromAxisAngle(Vec3::unitY(), 0.05f * static_cast<float>(i));
         (void)world.createBody(c);
     }
     for (int f = 0; f < 240; ++f) world.step(1.0f / 60.0f);
@@ -384,43 +385,43 @@ void testTriggerQueries() {
     BodyDesc trig;
     trig.motionType = MotionType::Static;
     trig.isTrigger = true;
-    trig.shape = std::make_shared<BoxShape>(Vec3{0.5f, 0.5f, 0.5f});
-    trig.transform.position = {2.0, 0.0, 0.0};
+    trig.shape = std::make_shared<BoxShape>(Vec3{50.0f, 50.0f, 50.0f});
+    trig.transform.position = {0.0, 200.0, 0.0};
     const BodyId trigId = world.createBody(trig);
     BodyDesc wall;
     wall.motionType = MotionType::Static;
-    wall.shape = std::make_shared<BoxShape>(Vec3{0.1f, 1.0f, 1.0f});
-    wall.transform.position = {5.0, 0.0, 0.0};
+    wall.shape = std::make_shared<BoxShape>(Vec3{100.0f, 10.0f, 100.0f});
+    wall.transform.position = {0.0, 500.0, 0.0};
     const BodyId wallId = world.createBody(wall);
 
     QueryFilter qf{};
     qf.complexity = QueryComplexity::Any;
     qf.filter = CollisionFilter{};
     RaycastHit rh{};
-    CHECK(world.queries().raycast(WorldPos{0.0, 0.0, 0.0}, Vec3::unitX(), 10.0f, qf, rh));
+    CHECK(world.queries().raycast(WorldPos{0.0, 0.0, 0.0}, Vec3::unitY(), 1000.0f, qf, rh));
     CHECK(rh.bodyId == wallId);
     qf.includeTriggers = true;
-    CHECK(world.queries().raycast(WorldPos{0.0, 0.0, 0.0}, Vec3::unitX(), 10.0f, qf, rh));
+    CHECK(world.queries().raycast(WorldPos{0.0, 0.0, 0.0}, Vec3::unitY(), 1000.0f, qf, rh));
     CHECK(rh.bodyId == trigId);
     qf.includeTriggers = false;
 
-    SphereShape probe(0.2f);
+    SphereShape probe(20.0f);
     ShapeCastHit sh{};
-    CHECK(world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, Quat::identity()}, Vec3::unitX(), 10.0f, qf, sh));
+    CHECK(world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, Quat::identity()}, Vec3::unitY(), 1000.0f, qf, sh));
     CHECK(sh.bodyId == wallId);
 
     // ignoreFn rejects the wall as well -> nothing left to hit.
     qf.ignoreUser = &wallId;
     qf.ignoreFn = [](const void* user, BodyId id) { return id == *static_cast<const BodyId*>(user); };
-    CHECK(!world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, Quat::identity()}, Vec3::unitX(), 10.0f, qf, sh));
+    CHECK(!world.queries().shapeCast(probe, WorldTransform{{0.0, 0.0, 0.0}, Quat::identity()}, Vec3::unitY(), 1000.0f, qf, sh));
     qf.ignoreFn = nullptr;
 
     std::vector<OverlapHit> hits;
-    world.queries().overlap(probe, WorldTransform{{2.0, 0.0, 0.0}, Quat::identity()}, qf, hits);
+    world.queries().overlap(probe, WorldTransform{{0.0, 200.0, 0.0}, Quat::identity()}, qf, hits);
     CHECK(hits.size() == 1 && hits[0].bodyId == trigId);
 
     size_t found = 0;
-    world.queries().queryAabb(kAllBroadPhaseLayers, Aabb3d{{-10.0, -10.0, -10.0}, {10.0, 10.0, 10.0}},
+    world.queries().queryAabb(kAllBroadPhaseLayers, Aabb3d{{-1000.0, -1000.0, -1000.0}, {1000.0, 1000.0, 1000.0}},
                               [&found](BodyId) { ++found; });
     CHECK(found >= 2);
 }

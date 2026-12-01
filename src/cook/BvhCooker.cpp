@@ -37,9 +37,10 @@ struct TriBuildInfo {
 constexpr uint32_t kSahMaxDepth = 30;
 
 void sortByLongestAxis(std::vector<TriBuildInfo>& tris, uint32_t start, uint32_t count, const Vec3& cSize) {
-    int axis = 0;
-    if (cSize.y > cSize.x && cSize.y >= cSize.z) axis = 1;
-    else if (cSize.z > cSize.x && cSize.z > cSize.y) axis = 2;
+    // Ties between axes prefer right (Y), then up (Z), then forward (X).
+    int axis = 1;
+    if (cSize.z > cSize.y && cSize.z >= cSize.x) axis = 2;
+    else if (cSize.x > cSize.y && cSize.x > cSize.z) axis = 0;
     std::stable_sort(
         tris.begin() + static_cast<ptrdiff_t>(start),
         tris.begin() + static_cast<ptrdiff_t>(start + count),
@@ -86,10 +87,11 @@ uint32_t buildBvh2Recursive(
         int bestAxis = -1;
         int bestSplitBin = -1;
 
-        const float parentArea = (cyskalyr::max)(bounds.surfaceArea(), 1e-8f);
+        const float parentArea = (cyskalyr::max)(bounds.surfaceArea(), 1e-4f); // cm^2
 
-        for (int axis = 0; axis < 3; ++axis) {
-            if (cSize[axis] <= 1e-6f) {
+        constexpr int kAxisOrder[3] = {1, 2, 0}; // equal costs prefer right (Y), then up (Z), then forward (X)
+        for (const int axis : kAxisOrder) {
+            if (cSize[axis] <= 1e-4f) { // cm
                 continue;
             }
             struct Bin {

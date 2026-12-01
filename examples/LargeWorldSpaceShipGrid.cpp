@@ -5,23 +5,23 @@
 
 int main() {
     cyphys::LocalGridConfig gridCfg;
-    gridCfg.initialTransform.position = {1.0e11, -2.5e10, 5.0e10}; // 10^8 km from world origin!
-    gridCfg.initialLinearVelocity = {20000.0f, 0.0f, 0.0f};        // 20 km/s orbital speed!
-    gridCfg.localGravity = {0.0f, -9.81f, 0.0f};
+    gridCfg.initialTransform.position = {5.0e12, 1.0e13, -2.5e12}; // 10^8 km from world origin!
+    gridCfg.initialLinearVelocity = {0.0f, 2.0e6f, 0.0f};          // 20 km/s orbital speed!
+    gridCfg.localGravity = {0.0f, 0.0f, -981.0f};
     gridCfg.worldConfig.workerThreads = 2;
 
     cyphys::LocalPhysicsGrid ship(gridCfg);
 
     cyphys::BodyDesc deck;
     deck.motionType = cyphys::MotionType::Static;
-    deck.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{15.0f, 0.5f, 15.0f});
-    deck.transform.position = {0.0, -0.5, 0.0};
+    deck.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{1500.0f, 1500.0f, 50.0f});
+    deck.transform.position = {0.0, 0.0, -50.0};
     (void)ship.localWorld().createBody(deck);
 
     cyphys::BodyDesc crateDesc;
     crateDesc.motionType = cyphys::MotionType::Dynamic;
-    crateDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 0.5f, 0.5f});
-    crateDesc.transform.position = {0.0, 1.5, 0.0};
+    crateDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+    crateDesc.transform.position = {0.0, 0.0, 150.0};
     auto crate = ship.localWorld().createBody(crateDesc);
 
     for (int f = 0; f < 120; ++f) {
@@ -39,9 +39,9 @@ int main() {
     auto spaceCrate = ship.transferBodyToWorld(crate, deepSpace);
     const auto spaceVel = deepSpace.getBodyLinearVelocity(spaceCrate);
 
-    std::cout << "LargeWorldSpaceShipGrid (10^8 km @ 20,000 m/s):\n"
-              << "  Ship LWC X: " << std::fixed << std::setprecision(1) << shipPos.x << " m\n"
-              << "  Crate local Y on deck: " << std::setprecision(4) << crateLocal.y << " m\n"
-              << "  Ejected crate world Vx: " << std::setprecision(2) << spaceVel.x << " m/s\n";
+    std::cout << "LargeWorldSpaceShipGrid (10^8 km @ 20 km/s):\n"
+              << "  Ship LWC Y: " << std::fixed << std::setprecision(1) << shipPos.y << " cm\n"
+              << "  Crate local Z on deck: " << std::setprecision(4) << crateLocal.z << " cm\n"
+              << "  Ejected crate world Vy: " << std::setprecision(2) << spaceVel.y << " cm/s\n";
     return 0;
 }

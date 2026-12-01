@@ -13,7 +13,7 @@ struct CcdImpact {
     BodyId hitBody = BodyId::invalid();
     float toi = 1.0f; // Time of impact in [0, 1]
     WorldPos impactPoint = WorldPos::zero();
-    Vec3 impactNormal = Vec3::unitY();
+    Vec3 impactNormal = Vec3::unitZ();
 };
 
 /// Optional pair predicate (e.g. PhysicsWorld::isCollisionExcluded): returns true when contacts between the two
@@ -27,7 +27,7 @@ struct CcdSettings {
     /// post-impact velocity) is swept again, so a body bouncing in a corridor cannot tunnel through the second wall.
     uint32_t maxToiIterations = 16;
     /// Small skin backoff at impact so discrete narrow-phase takes over cleanly next frame.
-    float impactSkin = 0.002f;
+    float impactSkin = 0.2f; // cm
     CcdPairExclusionFn isPairExcluded = nullptr;
     const void* pairExclusionUser = nullptr;
 };

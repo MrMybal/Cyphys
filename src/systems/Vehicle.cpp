@@ -10,7 +10,7 @@ VehicleController::VehicleController(PhysicsWorld& world, const VehicleDesc& des
 float VehicleController::forwardSpeed() const noexcept {
     if (!world_.isBodyValid(desc_.chassisBody)) return 0.0f;
     const auto tf = world_.getBodyTransform(desc_.chassisBody);
-    const Vec3 fwd = tf.rotation.rotate(Vec3::unitZ());
+    const Vec3 fwd = tf.rotation.rotate(Vec3::unitX()); // the chassis' forward axis
     return world_.getBodyLinearVelocity(desc_.chassisBody).dot(fwd);
 }
 
@@ -22,7 +22,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const WorldTransform chassisTf = world_.getBodyTransform(desc_.chassisBody);
     const Vec3 chassisVel = world_.getBodyLinearVelocity(desc_.chassisBody);
     const Vec3 chassisAngVel = world_.getBodyAngularVelocity(desc_.chassisBody);
-    const Vec3 up = chassisTf.rotation.rotate(Vec3::unitY());
+    const Vec3 up = chassisTf.rotation.rotate(Vec3::unitZ());
     const Vec3 down = -up;
 
     const float throttle = cyskalyr::clamp(input.throttle, -1.0f, 1.0f);
@@ -33,11 +33,11 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const int numGears = static_cast<int>(desc_.gearRatios.size());
     if (reversing) {
         currentGear_ = 1;
-        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 0.1f);
+        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 10.0f);
         engineRpm_ = cyskalyr::clamp(900.0f + wheelOmega * desc_.reverseGearRatio * desc_.finalDriveRatio * (60.0f / cyskalyr::kTwoPi),
             900.0f, 7000.0f);
     } else if (numGears > 0) {
-        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 0.1f);
+        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 10.0f);
         const float curRatio = desc_.gearRatios[static_cast<size_t>(cyskalyr::clamp(static_cast<float>(currentGear_ - 1), 0.0f, static_cast<float>(numGears - 1)))]
                              * desc_.finalDriveRatio;
         engineRpm_ = cyskalyr::clamp(900.0f + wheelOmega * curRatio * (60.0f / cyskalyr::kTwoPi), 900.0f, 7000.0f);
@@ -119,9 +119,10 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         // Compute wheel contact velocity & steered wheel frame
         const Vec3 r = (ws.contactPoint - chassisTf.position).toFloat();
         const Vec3 wheelVel = chassisVel + chassisAngVel.cross(r);
-        const Quat steerQ = Quat::fromAxisAngle(Vec3::unitY(), ws.steerAngle);
-        const Vec3 wheelFwd = (chassisTf.rotation * steerQ).rotate(Vec3::unitZ());
-        const Vec3 wheelRight = (chassisTf.rotation * steerQ).rotate(Vec3::unitX());
+        // A positive steer angle turns about +Z (up), from +X (forward) toward +Y (right).
+        const Quat steerQ = Quat::fromAxisAngle(Vec3::unitZ(), ws.steerAngle);
+        const Vec3 wheelFwd = (chassisTf.rotation * steerQ).rotate(Vec3::unitX());
+        const Vec3 wheelRight = (chassisTf.rotation * steerQ).rotate(Vec3::unitY());
 
         // Project axes onto contact plane
         const Vec3 fwdPlane = (wheelFwd - ws.contactNormal * wheelFwd.dot(ws.contactNormal)).normalized(wheelFwd);
@@ -130,25 +131,25 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         const float vLong = wheelVel.dot(fwdPlane);
         const float vLat = wheelVel.dot(rightPlane);
 
-        ws.angularVelocity = vLong / (cyskalyr::max)(wd.wheelRadius, 0.1f);
+        ws.angularVelocity = vLong / (cyskalyr::max)(wd.wheelRadius, 10.0f); // cm
         ws.spinAngle += ws.angularVelocity * dt;
 
         // Longitudinal force: drive torque + rolling resistance (brakes are solved below as a velocity constraint)
         float fLong = 0.0f;
         if (wd.isDriven) {
-            fLong += driveTorquePerWheel / (cyskalyr::max)(wd.wheelRadius, 0.1f);
+            fLong += driveTorquePerWheel / (cyskalyr::max)(wd.wheelRadius, 10.0f);
         }
         if (brakeAmt <= 0.0f && cyskalyr::abs(throttle) <= 0.01f) {
-            fLong -= vLong * 35.0f; // mild rolling drag
+            fLong -= vLong * 35.0f; // mild rolling drag, kg/s
         }
 
         // Lateral cornering force opposing sideways slip
         const float lateralGrip = input.handbrake ? (wd.tireGripLateral * 0.35f) : wd.tireGripLateral;
-        float fLat = -vLat * suspF * 2.5f;
+        float fLat = -vLat * suspF * 0.025f; // s/cm (2.5 s/m)
 
         // Clamp combined tire force to friction ellipse
-        const float maxLong = (cyskalyr::max)(wd.tireGripLongitudinal * suspF, 1.0f);
-        const float maxLat = (cyskalyr::max)(lateralGrip * suspF, 1.0f);
+        const float maxLong = (cyskalyr::max)(wd.tireGripLongitudinal * suspF, 100.0f); // 1 N
+        const float maxLat = (cyskalyr::max)(lateralGrip * suspF, 100.0f);
         const float ell = (fLong / maxLong) * (fLong / maxLong) + (fLat / maxLat) * (fLat / maxLat);
         if (ell > 1.0f) {
             const float inv = 1.0f / cyskalyr::sqrt(ell);
@@ -161,7 +162,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
 
         ws.longitudinalAxis = fwdPlane;
         ws.brakeImpulseLimit = (brakeAmt > 0.0f)
-            ? (cyskalyr::min)(desc_.maxBrakeTorque * brakeAmt / (cyskalyr::max)(wd.wheelRadius, 0.1f),
+            ? (cyskalyr::min)(desc_.maxBrakeTorque * brakeAmt / (cyskalyr::max)(wd.wheelRadius, 10.0f),
                         wd.tireGripLongitudinal * suspF) * dt
             : 0.0f;
     }

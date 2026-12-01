@@ -22,7 +22,8 @@
 namespace cyphys {
 
 struct PhysicsWorldConfig {
-    Vec3 gravity{0.0f, -9.81f, 0.0f};
+    /// cm/s^2, along -Z (up is +Z).
+    Vec3 gravity{0.0f, 0.0f, -kStandardGravity};
     SolverSettings solver{};
     /// Optional externally-owned job system. If nullptr, an internal WorkStealingJobSystem is created.
     IJobSystem* jobSystem = nullptr;
@@ -110,7 +111,7 @@ private:
     [[nodiscard]] bool isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept;
     void dispatchContactEvents();
 
-    Vec3 gravity_{0.0f, -9.81f, 0.0f};
+    Vec3 gravity_{0.0f, 0.0f, -kStandardGravity};
     SolverSettings solverSettings_{};
     CpuBackend simdBackend_ = CpuBackend::automatic;
 

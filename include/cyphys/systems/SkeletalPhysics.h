@@ -40,9 +40,9 @@ struct SkeletalBoneSetup {
     float swingLimitZ = 0.7f;
     float twistLower = -0.45f;
     float twistUpper = 0.45f;
-    float driveStiffness = 140.0f;
-    float driveDamping = 14.0f;
-    float maxDriveTorque = 350.0f;
+    float driveStiffness = 1.4e6f; // kg.cm^2/s^2 per rad (140 N.m/rad)
+    float driveDamping = 1.4e5f; // kg.cm^2/s per rad (14 N.m.s/rad)
+    float maxDriveTorque = 3.5e6f; // kg.cm^2/s^2 (350 N.m)
     /// Optional gameplay tag (e.g. head=1, torso=2, limb=3) packed into BodyDesc::userData.
     uint32_t hitboxTag = 0;
 };

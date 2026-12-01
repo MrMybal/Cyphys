@@ -326,6 +326,8 @@ if(CYPHYS_BUILD_TESTS)
     cyphys_add_test(cyphys_audit_systems_regression tests/AuditSystemsRegression.cpp)
     cyphys_add_test(cyphys_audit_cook_regression tests/AuditCookRegression.cpp)
     cyphys_add_test(cyphys_audit_core_regression tests/AuditCoreRegression.cpp)
+    # Same trajectories as before the move to Cyngine's frame and unit (references recorded at 9255bd1).
+    cyphys_add_test(cyphys_frame_unit_invariance tests/FrameUnitInvariance.cpp)
     if(NOT CYPHYS_SANITIZE_ADDRESS)
         cyphys_add_test(cyphys_zero_alloc_audit tests/ZeroAllocAudit.cpp)
     endif()

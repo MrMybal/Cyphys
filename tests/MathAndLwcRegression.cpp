@@ -37,45 +37,45 @@ int main() {
     CHECK((cyphys::Quat{0, 0, 0, 0}.normalized().w == 1.0f));
 
     // 2. Quaternion rotation, mat3 round-trip, swing-twist decomposition
-    const cyphys::Quat q = cyphys::Quat::fromAxisAngle({1.0f, 2.0f, 3.0f}, 1.234f);
+    const cyphys::Quat q = cyphys::Quat::fromAxisAngle({3.0f, 1.0f, 2.0f}, 1.234f);
     const cyphys::Mat3 m = q.toMat3();
     const cyphys::Quat qBack = cyphys::Quat::fromMat3(m);
     CHECK(cyphys::math::abs(q.dot(qBack)) > 0.99999f);
 
-    const cyphys::Vec3 v{3.0f, -4.0f, 5.0f};
+    const cyphys::Vec3 v{5.0f, 3.0f, -4.0f};
     const cyphys::Vec3 r1 = q.rotate(v);
     const cyphys::Vec3 r2 = m * v;
     CHECK((r1 - r2).length() < 1e-5f);
     CHECK((q.rotateInv(r1) - v).length() < 1e-5f);
 
     cyphys::Quat swing, twist;
-    q.swingTwistDecomposition(cyphys::Vec3::unitY(), swing, twist);
+    q.swingTwistDecomposition(cyphys::Vec3::unitZ(), swing, twist);
     const cyphys::Quat reconstructed = (swing * twist).normalized();
     CHECK(cyphys::math::abs(q.dot(reconstructed)) > 0.99999f);
 
-    // 3. Inertia tensors
-    const auto iSphere = cyphys::InertiaTensor::sphere(10.0f, 2.0f);
-    CHECK(cyphys::math::abs(iSphere.matrix.c0.x - 16.0f) < 1e-4f);
-    const auto iBox = cyphys::InertiaTensor::box(12.0f, {1.0f, 2.0f, 3.0f});
-    // sx=2, sy=4, sz=6 -> Ix = 1*(16+36)=52
-    CHECK(cyphys::math::abs(iBox.matrix.c0.x - 52.0f) < 1e-4f);
+    // 3. Inertia tensors (kg.cm^2)
+    const auto iSphere = cyphys::InertiaTensor::sphere(10.0f, 200.0f);
+    CHECK(cyphys::math::abs(iSphere.matrix.c0.x - 160000.0f) < 1.0f);
+    const auto iBox = cyphys::InertiaTensor::box(12.0f, {300.0f, 100.0f, 200.0f});
+    // sx=600, sy=200, sz=400 -> Iy = 1*(600^2+400^2) = 520000
+    CHECK(cyphys::math::abs(iBox.matrix.c1.y - 520000.0f) < 1.0f);
 
-    // 4. LWC at 10^8 km (= 10^11 meters): sub-millimeter precision inside IslandFrame
-    // IEEE-754 double ULP at 1e11 m is ~0.015 mm, so IslandFrame preserves sub-0.05 mm accuracy.
-    const cyphys::WorldPos deepSpace{1.0e11, -5.0e10, 2.5e11};
-    const cyphys::WorldPos bodyA = deepSpace + cyphys::Vec3d{0.125, -0.250, 0.500};
-    const cyphys::WorldPos bodyB = deepSpace + cyphys::Vec3d{0.1255, -0.250, 0.500}; // 0.5 mm away!
+    // 4. LWC at 10^8 km (= 10^13 cm): sub-millimeter precision inside IslandFrame
+    // IEEE-754 double ULP at 1e13 cm is ~0.02 mm, so IslandFrame preserves sub-0.05 mm accuracy.
+    const cyphys::WorldPos deepSpace{2.5e13, 1.0e13, -5.0e12};
+    const cyphys::WorldPos bodyA = deepSpace + cyphys::Vec3d{50.0, 12.5, -25.0};
+    const cyphys::WorldPos bodyB = deepSpace + cyphys::Vec3d{50.0, 12.55, -25.0}; // 0.5 mm away!
     const cyphys::IslandFrame frame{deepSpace};
     const cyphys::Vec3 locA = frame.toLocal(bodyA);
     const cyphys::Vec3 locB = frame.toLocal(bodyB);
-    const float distMm = (locB - locA).length() * 1000.0f;
+    const float distMm = (locB - locA).length() * 10.0f;
     CHECK(cyphys::math::abs(distMm - 0.5f) < 0.05f);
 
-    // SectorCoord preserves sub-nanometer precision at 10^8 km (and beyond).
-    const cyphys::SectorCoord secA{24414062, -12207031, 61035156, {0.125, -0.250, 0.500}};
-    const cyphys::SectorCoord secB{24414062, -12207031, 61035156, {0.1255, -0.250, 0.500}};
+    // SectorCoord (kDefaultSectorSize = 65536 cm) preserves sub-nanometer precision at 10^8 km (and beyond).
+    const cyphys::SectorCoord secA{381469726, 152587890, -76293945, {50.0, 12.5, -25.0}};
+    const cyphys::SectorCoord secB{381469726, 152587890, -76293945, {50.0, 12.55, -25.0}};
     const cyphys::Vec3d delta = secA.deltaTo(secB);
-    CHECK(cyphys::math::abs(delta.x - 0.0005) < 1e-12);
+    CHECK(cyphys::math::abs(delta.y - 0.05) < 1e-10);
 
     // 5. Strict bit-exact SIMD vs Scalar parity across all available backends
     constexpr size_t kCount = 1031; // non-multiple of 8/16 to test tails
@@ -88,19 +88,19 @@ int main() {
     cyphys::simd::mulAddFloat(refOut.data(), a.data(), b.data(), 0.75f, kCount, cyphys::CpuBackend::scalar);
     const float refDot = cyphys::simd::dotFloat(a.data(), b.data(), kCount, cyphys::CpuBackend::scalar);
 
-    const float rayOrigin[3] = {0.0f, 0.0f, -5.0f};
-    const float rayInvDir[3] = {1.0f / 0.1f, 1.0f / -0.05f, 1.0f / 1.0f};
-    const float minX[8] = {-1, 2, -2, 0.2f, -1, 5, -0.5f, 0.1f};
-    const float minY[8] = {-1, -1, -2, -1, 2, -1, -0.5f, -0.5f};
-    const float minZ[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-    const float maxX[8] = {1, 3, 2, 1.5f, 1, 6, 1.5f, 2.0f};
-    const float maxY[8] = {1, 1, 2, 1, 3, 1, 0.5f, 0.5f};
-    const float maxZ[8] = {2, 3, 4, 5, 6, 7, 8, 9};
+    const float rayOrigin[3] = {-500.0f, 0.0f, 0.0f};
+    const float rayInvDir[3] = {1.0f / 1.0f, 1.0f / 0.1f, 1.0f / -0.05f};
+    const float minX[8] = {0, 100, 200, 300, 400, 500, 600, 700};
+    const float minY[8] = {-100, 200, -200, 20, -100, 500, -50, 10};
+    const float minZ[8] = {-100, -100, -200, -100, 200, -100, -50, -50};
+    const float maxX[8] = {200, 300, 400, 500, 600, 700, 800, 900};
+    const float maxY[8] = {100, 300, 200, 150, 100, 600, 150, 200};
+    const float maxZ[8] = {100, 100, 200, 100, 300, 100, 50, 50};
     float refT4[4] = {}, refT8[8] = {};
     const uint32_t refMask4 = cyphys::simd::intersectRayAabb4(
-        rayOrigin, rayInvDir, 20.0f, minX, minY, minZ, maxX, maxY, maxZ, refT4, cyphys::CpuBackend::scalar);
+        rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, refT4, cyphys::CpuBackend::scalar);
     const uint32_t refMask8 = cyphys::simd::intersectRayAabb8(
-        rayOrigin, rayInvDir, 20.0f, minX, minY, minZ, maxX, maxY, maxZ, refT8, cyphys::CpuBackend::scalar);
+        rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, refT8, cyphys::CpuBackend::scalar);
 
     const cyphys::CpuBackend backends[] = {
         cyphys::CpuBackend::sse2,
@@ -122,9 +122,9 @@ int main() {
 
         float testT4[4] = {}, testT8[8] = {};
         const uint32_t m4 = cyphys::simd::intersectRayAabb4(
-            rayOrigin, rayInvDir, 20.0f, minX, minY, minZ, maxX, maxY, maxZ, testT4, backend);
+            rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, testT4, backend);
         const uint32_t m8 = cyphys::simd::intersectRayAabb8(
-            rayOrigin, rayInvDir, 20.0f, minX, minY, minZ, maxX, maxY, maxZ, testT8, backend);
+            rayOrigin, rayInvDir, 2000.0f, minX, minY, minZ, maxX, maxY, maxZ, testT8, backend);
         CHECK(m4 == refMask4);
         CHECK(m8 == refMask8);
         for (int i = 0; i < 4; ++i) {

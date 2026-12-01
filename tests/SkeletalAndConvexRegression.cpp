@@ -49,19 +49,19 @@ int main() {
         for (int sx : {-1, 1})
             for (int sy : {-1, 1})
                 for (int sz : {-1, 1})
-                    pts.push_back({sx * 0.5f, sy * 0.5f, sz * 0.5f});
+                    pts.push_back({sx * 50.0f, sy * 50.0f, sz * 50.0f});
 
         auto hullRes = cyphys::cook::cookConvexHull(pts);
         CHECK(hullRes.ok());
         const auto& hull = *hullRes.value;
         CHECK(hull.vertices().size() == 8);
         CHECK(hull.faces().size() == 6); // 12 triangles cleanly merged into 6 quad faces!
-        CHECK(cyphys::math::abs(hull.volume() - 1.0f) < 1e-3f);
+        CHECK(cyphys::math::abs(hull.volume() - 1.0e6f) < 1e3f);
 
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
             hull, cyphys::Transform{{0, 0, 0}, cyphys::Quat::identity()},
-            hull, cyphys::Transform{{0, 0.95f, 0}, cyphys::Quat::identity()},
+            hull, cyphys::Transform{{0, 0, 95.0f}, cyphys::Quat::identity()},
             0.0f, manifolds);
         CHECK(!manifolds.empty());
         CHECK(manifolds[0].pointCount == 4); // Exact 4-point Sutherland-Hodgman face clipping!
@@ -71,16 +71,16 @@ int main() {
     {
         std::vector<cyphys::Vec3> cubeV;
         std::vector<uint32_t> cubeI;
-        appendBoxMesh(cubeV, cubeI, {0, 0, 0}, {1, 1, 1});
+        appendBoxMesh(cubeV, cubeI, {0, 0, 0}, {100, 100, 100});
         auto cubeDecomp = cyphys::cook::decomposeConvex(cubeV, cubeI);
         CHECK(cubeDecomp.ok());
         CHECK(cubeDecomp.value->children().size() == 1); // Already convex -> zero unnecessary splits!
 
-        // L-shaped concave mesh: vertical pillar [-2..-1, 0..4, -0.5..0.5] + horizontal base [-2..2, 0..1, -0.5..0.5]
+        // L-shaped concave mesh: vertical pillar [-50..50, -200..-100, 100..400] + horizontal base [-50..50, -200..200, 0..100]
         std::vector<cyphys::Vec3> lVerts;
         std::vector<uint32_t> lIndices;
-        appendBoxMesh(lVerts, lIndices, {-1.5f, 2.5f, 0.0f}, {0.5f, 1.5f, 0.5f});
-        appendBoxMesh(lVerts, lIndices, {0.0f, 0.5f, 0.0f}, {2.0f, 0.5f, 0.5f});
+        appendBoxMesh(lVerts, lIndices, {0.0f, -150.0f, 250.0f}, {50.0f, 50.0f, 150.0f});
+        appendBoxMesh(lVerts, lIndices, {0.0f, 0.0f, 50.0f}, {50.0f, 200.0f, 50.0f});
         cyphys::cook::ConvexDecompositionParams dp{};
         dp.maxHulls = 8;
         dp.maxConcavity = 0.02f;
@@ -88,17 +88,17 @@ int main() {
         auto lDecomp = cyphys::cook::decomposeConvex(lVerts, lIndices, dp);
         CHECK(lDecomp.ok());
         CHECK(lDecomp.value->children().size() >= 2);
-        // Ray through the empty concave pocket (x=+1.0, y=+2.5) must MISS the decomposed L-shape!
+        // Ray through the empty concave pocket (y=+100, z=+250) must MISS the decomposed L-shape!
         cyphys::LocalRayHit pocketHit{};
-        CHECK(!lDecomp.value->raycastLocal({1.0f, 2.5f, -5.0f}, {0.0f, 0.0f, 1.0f}, 10.0f, pocketHit));
-        // Ray through the solid pillar (x=-1.5, y=+2.5) must HIT!
-        CHECK(lDecomp.value->raycastLocal({-1.5f, 2.5f, -5.0f}, {0.0f, 0.0f, 1.0f}, 10.0f, pocketHit));
+        CHECK(!lDecomp.value->raycastLocal({-500.0f, 100.0f, 250.0f}, {1.0f, 0.0f, 0.0f}, 1000.0f, pocketHit));
+        // Ray through the solid pillar (y=-150, z=+250) must HIT!
+        CHECK(lDecomp.value->raycastLocal({-500.0f, -150.0f, 250.0f}, {1.0f, 0.0f, 0.0f}, 1000.0f, pocketHit));
     }
 
     // 3. Real-time zero-alloc BVH4 & BVH8 refit on deformable TriangleMeshShape
     {
         cyphys::cook::MeshInput quad;
-        quad.vertices = {{-2, 0, -2}, {2, 0, -2}, {-2, 0, 2}, {2, 0, 2}};
+        quad.vertices = {{-200, -200, 0}, {-200, 200, 0}, {200, -200, 0}, {200, 200, 0}};
         quad.indices = {0, 2, 1, 1, 2, 3};
         auto mesh = cyphys::cook::cookTriangleMesh(quad).value;
 
@@ -111,25 +111,25 @@ int main() {
         bd.complexShape = mesh;
         auto body = world.createBody(bd);
 
-        // Before refit: quad at Y=0 -> ray from Y=10 down hits at dist=10
+        // Before refit: quad at Z=0 -> ray from Z=1000 down hits at dist=1000
         cyphys::QueryFilter qf{};
         qf.complexity = cyphys::QueryComplexity::Complex;
         cyphys::RaycastHit h1{};
-        CHECK(world.queries().raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 15.0f, qf, h1));
-        CHECK(cyphys::math::abs(h1.distance - 10.0f) < 1e-4f);
+        CHECK(world.queries().raycast({0.0, 0.0, 1000.0}, {0.0f, 0.0f, -1.0f}, 1500.0f, qf, h1));
+        CHECK(cyphys::math::abs(h1.distance - 1000.0f) < 1e-2f);
 
-        // Deform vertices in-place to Y=+3.5 and refit BVH8 + BVH4!
-        std::vector<cyphys::Vec3> deformed = {{-2, 3.5f, -2}, {2, 3.5f, -2}, {-2, 3.5f, 2}, {2, 3.5f, 2}};
+        // Deform vertices in-place to Z=+350 and refit BVH8 + BVH4!
+        std::vector<cyphys::Vec3> deformed = {{-200, -200, 350.0f}, {-200, 200, 350.0f}, {200, -200, 350.0f}, {200, 200, 350.0f}};
         CHECK(mesh->refitVertices(deformed));
         world.notifyShapeBoundsChanged(body);
 
         cyphys::RaycastHit h2{};
-        CHECK(world.queries().raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 15.0f, qf, h2));
-        CHECK(cyphys::math::abs(h2.distance - 6.5f) < 1e-4f);
+        CHECK(world.queries().raycast({0.0, 0.0, 1000.0}, {0.0f, 0.0f, -1.0f}, 1500.0f, qf, h2));
+        CHECK(cyphys::math::abs(h2.distance - 650.0f) < 1e-2f);
 
         cyphys::LocalRayHit h4{};
-        CHECK(mesh->raycastBvh4Local({0.0f, 10.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 15.0f, h4));
-        CHECK(cyphys::math::abs(h4.t - 6.5f) < 1e-4f);
+        CHECK(mesh->raycastBvh4Local({0.0f, 0.0f, 1000.0f}, {0.0f, 0.0f, -1.0f}, 1500.0f, h4));
+        CHECK(cyphys::math::abs(h4.t - 650.0f) < 1e-2f);
     }
 
     // 4. SkeletalPhysicsInstance: Kinematic animated hitboxes -> Partial Ragdoll -> Full Ragdoll with momentum!
@@ -141,57 +141,60 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 1.0f, 40.0f});
-        floorDesc.transform.position = {0.0, -1.0, 0.0};
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{4000.0f, 4000.0f, 100.0f});
+        floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
+
+        // Joint frames: twist axis (frame X) along the bone's +Y (right), swing axes along its +Z and +X.
+        const cyphys::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
 
         cyphys::SkeletalPhysicsAsset skelAsset;
         skelAsset.bones.resize(3);
         skelAsset.bones[0].name = "Pelvis";
         skelAsset.bones[0].parentIndex = -1;
-        skelAsset.bones[0].shape = std::make_shared<cyphys::CapsuleShape>(0.2f, 0.25f);
-        skelAsset.bones[0].bindWorldTransform.position = {0.0, 1.2, 0.0};
+        skelAsset.bones[0].shape = std::make_shared<cyphys::CapsuleShape>(20.0f, 25.0f);
+        skelAsset.bones[0].bindWorldTransform.position = {0.0, 0.0, 120.0};
         skelAsset.bones[0].mass = 18.0f;
         skelAsset.bones[0].hitboxTag = 10;
 
         skelAsset.bones[1].name = "Chest";
         skelAsset.bones[1].parentIndex = 0;
-        skelAsset.bones[1].shape = std::make_shared<cyphys::CapsuleShape>(0.2f, 0.25f);
-        skelAsset.bones[1].bindWorldTransform.position = {0.0, 1.8, 0.0};
-        skelAsset.bones[1].parentAnchor.position = {0.0f, 0.3f, 0.0f};
-        skelAsset.bones[1].childAnchor.position = {0.0f, -0.3f, 0.0f};
+        skelAsset.bones[1].shape = std::make_shared<cyphys::CapsuleShape>(20.0f, 25.0f);
+        skelAsset.bones[1].bindWorldTransform.position = {0.0, 0.0, 180.0};
+        skelAsset.bones[1].parentAnchor = {{0.0f, 0.0f, 30.0f}, jointFrame};
+        skelAsset.bones[1].childAnchor = {{0.0f, 0.0f, -30.0f}, jointFrame};
         skelAsset.bones[1].mass = 15.0f;
         skelAsset.bones[1].hitboxTag = 20;
 
         skelAsset.bones[2].name = "Head";
         skelAsset.bones[2].parentIndex = 1;
-        skelAsset.bones[2].shape = std::make_shared<cyphys::SphereShape>(0.18f);
-        skelAsset.bones[2].bindWorldTransform.position = {0.0, 2.35, 0.0};
-        skelAsset.bones[2].parentAnchor.position = {0.0f, 0.35f, 0.0f};
-        skelAsset.bones[2].childAnchor.position = {0.0f, -0.2f, 0.0f};
+        skelAsset.bones[2].shape = std::make_shared<cyphys::SphereShape>(18.0f);
+        skelAsset.bones[2].bindWorldTransform.position = {0.0, 0.0, 235.0};
+        skelAsset.bones[2].parentAnchor = {{0.0f, 0.0f, 35.0f}, jointFrame};
+        skelAsset.bones[2].childAnchor = {{0.0f, 0.0f, -20.0f}, jointFrame};
         skelAsset.bones[2].mass = 5.0f;
         skelAsset.bones[2].hitboxTag = 99; // Headshot tag!
 
         cyphys::SkeletalPhysicsInstance skel(world, joints);
         CHECK(skel.instantiate(skelAsset, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
 
-        // Animate skeleton running at +6 m/s along X for 10 frames in Kinematic mode
+        // Animate skeleton running at +600 cm/s along Y for 10 frames in Kinematic mode
         constexpr float dt = 1.0f / 60.0f;
         std::vector<cyphys::WorldTransform> animPose(3);
         for (int f = 1; f <= 10; ++f) {
-            const double x = static_cast<double>(f) * 6.0 * static_cast<double>(dt);
-            animPose[0] = {{x, 1.2, 0.0}, cyphys::Quat::identity()};
-            animPose[1] = {{x, 1.8, 0.0}, cyphys::Quat::identity()};
-            animPose[2] = {{x, 2.35, 0.0}, cyphys::Quat::identity()};
+            const double y = static_cast<double>(f) * 600.0 * static_cast<double>(dt);
+            animPose[0] = {{0.0, y, 120.0}, cyphys::Quat::identity()};
+            animPose[1] = {{0.0, y, 180.0}, cyphys::Quat::identity()};
+            animPose[2] = {{0.0, y, 235.0}, cyphys::Quat::identity()};
             skel.syncFromAnimationPose(animPose, dt);
             world.step(dt);
         }
 
-        // Raycast at animated Head hitbox position (x = 1.0, y = 2.35) -> must identify Head bone & tag 99!
+        // Raycast at animated Head hitbox position (y = 100, z = 235) -> must identify Head bone & tag 99!
         cyphys::QueryFilter qHitbox{};
         qHitbox.complexity = cyphys::QueryComplexity::Simple;
         cyphys::RaycastHit headHit{};
-        CHECK(world.queries().raycast({1.0, 2.35, -3.0}, {0.0f, 0.0f, 1.0f}, 6.0f, qHitbox, headHit));
+        CHECK(world.queries().raycast({-300.0, 100.0, 235.0}, {1.0f, 0.0f, 0.0f}, 600.0f, qHitbox, headHit));
         const int32_t hitBoneIdx = skel.findBoneByBody(headHit.bodyId);
         CHECK(hitBoneIdx == 2);
         CHECK(skel.boneHitboxTag(static_cast<size_t>(hitBoneIdx)) == 99);
@@ -202,10 +205,10 @@ int main() {
         CHECK(skel.boneMode(1) == cyphys::SkeletalBodyMode::PhysicalAnimation);
         CHECK(skel.boneMode(2) == cyphys::SkeletalBodyMode::PhysicalAnimation);
 
-        // Switch full skeleton to Dynamic limp ragdoll -> must inherit ~6 m/s X momentum!
+        // Switch full skeleton to Dynamic limp ragdoll -> must inherit ~600 cm/s Y momentum!
         skel.setMode(cyphys::SkeletalBodyMode::Dynamic);
-        const float pelvisVxAtSwitch = world.getBodyLinearVelocity(skel.boneBody(0)).x;
-        CHECK(pelvisVxAtSwitch > 5.0f && pelvisVxAtSwitch < 7.0f);
+        const float pelvisVyAtSwitch = world.getBodyLinearVelocity(skel.boneBody(0)).y;
+        CHECK(pelvisVyAtSwitch > 500.0f && pelvisVyAtSwitch < 700.0f);
 
         for (int f = 0; f < 60; ++f) {
             world.step(dt);
@@ -214,7 +217,7 @@ int main() {
         std::vector<cyphys::WorldTransform> readBack;
         skel.readBackBoneTransforms(readBack);
         CHECK(readBack.size() == 3);
-        CHECK(readBack[0].position.x > 1.5); // carried forward by inherited running momentum!
+        CHECK(readBack[0].position.y > 150.0); // carried forward by inherited running momentum!
     }
 
     if (gFailures == 0) {

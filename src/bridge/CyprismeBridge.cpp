@@ -48,7 +48,7 @@ Result<std::shared_ptr<Shape>> cookSimpleFromCyprisme(
     std::vector<Vec3> verts;
     verts.reserve(geo.positions.size());
     for (const auto& p : geo.positions) {
-        verts.push_back(Vec3{p.x, p.y, p.z});
+        verts.push_back(Vec3::fromSkalyr(p));
     }
 
     if (options.useConvexDecomposition) {
@@ -88,7 +88,7 @@ Result<std::shared_ptr<TriangleMeshShape>> cookComplexFromCyprisme(
     cook::MeshInput input{};
     input.vertices.reserve(geo.positions.size());
     for (const auto& p : geo.positions) {
-        input.vertices.push_back(Vec3{p.x, p.y, p.z});
+        input.vertices.push_back(Vec3::fromSkalyr(p));
     }
 
     input.indices.reserve(geo.indices.size());
@@ -153,7 +153,7 @@ Result<std::shared_ptr<TriangleMeshShape>> cookVisibilityFromCyprisme(
     }
 
     for (const auto& p : geo.positions) {
-        input.vertices.push_back(Vec3{p.x, p.y, p.z});
+        input.vertices.push_back(Vec3::fromSkalyr(p));
         if (emitUvs) {
             input.uvs.push_back(Vec2{0.0f, 0.0f});
         }
@@ -182,9 +182,9 @@ Result<std::shared_ptr<TriangleMeshShape>> cookVisibilityFromCyprisme(
         if (emitUvs && uvIt != alphaUvMap.end()) {
             const auto* at = uvIt->second;
             const uint32_t base = static_cast<uint32_t>(input.vertices.size());
-            input.vertices.push_back(Vec3{geo.positions[i0].x, geo.positions[i0].y, geo.positions[i0].z});
-            input.vertices.push_back(Vec3{geo.positions[i1].x, geo.positions[i1].y, geo.positions[i1].z});
-            input.vertices.push_back(Vec3{geo.positions[i2].x, geo.positions[i2].y, geo.positions[i2].z});
+            input.vertices.push_back(Vec3::fromSkalyr(geo.positions[i0]));
+            input.vertices.push_back(Vec3::fromSkalyr(geo.positions[i1]));
+            input.vertices.push_back(Vec3::fromSkalyr(geo.positions[i2]));
             input.uvs.push_back(Vec2{at->uv0.x, at->uv0.y});
             input.uvs.push_back(Vec2{at->uv1.x, at->uv1.y});
             input.uvs.push_back(Vec2{at->uv2.x, at->uv2.y});
@@ -307,14 +307,21 @@ Result<CookedCyprismePhysics> cookAssetPhysics(
 
 namespace {
 
-/// Column-major double 4x4 (same layout as cyprisme::Mat4) used to compose bind matrices exactly.
+/// Column-major double 4x4 (m[c * 4 + row], the layout of cyskalyr::Mat4's columns) used to compose bind
+/// matrices exactly.
 struct BoneMat4d {
     double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
 
-BoneMat4d toMat4d(const cyprisme::Mat4& src) noexcept {
+BoneMat4d toMat4d(const cyskalyr::Mat4& src) noexcept {
     BoneMat4d out{};
-    for (int i = 0; i < 16; ++i) out.m[i] = static_cast<double>(src.m[i]);
+    const cyskalyr::Vec4 columns[4] = {src.c0, src.c1, src.c2, src.c3};
+    for (int c = 0; c < 4; ++c) {
+        out.m[c * 4 + 0] = static_cast<double>(columns[c].x);
+        out.m[c * 4 + 1] = static_cast<double>(columns[c].y);
+        out.m[c * 4 + 2] = static_cast<double>(columns[c].z);
+        out.m[c * 4 + 3] = static_cast<double>(columns[c].w);
+    }
     return out;
 }
 
@@ -366,23 +373,14 @@ Status decomposeBoneMatrix(
     return Status::Ok();
 }
 
-Vec3 transformPointByMat4(const cyprisme::Mat4& m, const Vec3& p) noexcept {
-    return Vec3{
-        m.m[0] * p.x + m.m[4] * p.y + m.m[8] * p.z + m.m[12],
-        m.m[1] * p.x + m.m[5] * p.y + m.m[9] * p.z + m.m[13],
-        m.m[2] * p.x + m.m[6] * p.y + m.m[10] * p.z + m.m[14],
-    };
+Vec3 transformPointByMat4(const cyskalyr::Mat4& m, const Vec3& p) noexcept {
+    return Vec3::fromSkalyr(cyskalyr::transformPoint(m, p.toSkalyr()));
 }
 
-// Builds a quaternion rotating local +Y axis onto unit vector `targetAxis`.
-Quat rotationFromYToAxis(const Vec3& targetAxis) noexcept {
-    const Vec3 u = Vec3::unitY();
-    const Vec3 v = targetAxis.normalized(u);
-    const float d = u.dot(v);
-    if (d > 0.9999f) return Quat::identity();
-    if (d < -0.9999f) return Quat::fromAxisAngle(Vec3::unitX(), cyskalyr::kPi);
-    const Vec3 axis = u.cross(v).normalized(Vec3::unitX());
-    return Quat::fromAxisAngle(axis, math::safeAcos(d));
+// The rotation taking a capsule's axis (local +Z) onto `targetAxis`.
+Quat rotationFromZToAxis(const Vec3& targetAxis) noexcept {
+    const Vec3 v = targetAxis.normalized(Vec3::unitZ());
+    return Quat::fromSkalyr(cyskalyr::Quat::fromTo(cyskalyr::Vec3::up(), v.toSkalyr()));
 }
 
 } // namespace
@@ -452,8 +450,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
     for (const auto& page : asset.pages) {
         if (!page.hasSkinning || page.skinWeights.size() < page.vertexCount) continue;
         for (uint32_t v = 0; v < page.vertexCount; ++v) {
-            const cyprisme::Vec3 mp = asset.decodePosition(page, v);
-            const Vec3 meshPos{mp.x, mp.y, mp.z};
+            const Vec3 meshPos = Vec3::fromSkalyr(asset.decodePosition(page, v));
             const auto& sw = page.skinWeights[v];
             const uint16_t bIdx[4] = {
                 static_cast<uint16_t>(sw.boneIndices01 & 0xFFFFu),
@@ -480,7 +477,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
     SkeletalPhysicsAsset outAsset{};
     outAsset.bones.resize(boneCount);
 
-    std::vector<float> boneVolumes(boneCount, 0.01f);
+    std::vector<float> boneVolumes(boneCount, 1.0e4f); // cm^3 (0.01 m^3)
     float totalVol = 0.0f;
 
     for (size_t i = 0; i < boneCount; ++i) {
@@ -501,7 +498,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             if (hullRes.ok()) {
                 dst.shape = hullRes.value;
                 dst.shapeLocalOffset = Transform::identity();
-                boneVolumes[i] = (cyskalyr::max)(hullRes.value->volume(), 1e-9f);
+                boneVolumes[i] = (cyskalyr::max)(hullRes.value->volume(), 1e-3f); // cm^3
                 totalVol += boneVolumes[i];
                 continue;
             }
@@ -514,22 +511,23 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             const Vec3 center = box.center();
             const Vec3 ext = box.extents();
 
-            int majorAxis = 1;
-            if (ext.x >= ext.y && ext.x >= ext.z) majorAxis = 0;
-            else if (ext.z >= ext.x && ext.z >= ext.y) majorAxis = 2;
+            // Longest extent; ties prefer up (Z), then right (Y), then forward (X).
+            int majorAxis = 2;
+            if (ext.y >= ext.z && ext.y >= ext.x) majorAxis = 1;
+            else if (ext.x >= ext.y && ext.x >= ext.z) majorAxis = 0;
 
             const Vec3 axisVec = (majorAxis == 0) ? Vec3::unitX() : ((majorAxis == 1) ? Vec3::unitY() : Vec3::unitZ());
             const float minorA = ext[(majorAxis + 1) % 3];
             const float minorB = ext[(majorAxis + 2) % 3];
-            const float radius = (cyskalyr::max)(0.5f * (minorA + minorB), 0.04f);
-            const float halfHeight = (cyskalyr::max)(ext[majorAxis] - radius, 0.02f);
+            const float radius = (cyskalyr::max)(0.5f * (minorA + minorB), 4.0f); // cm
+            const float halfHeight = (cyskalyr::max)(ext[majorAxis] - radius, 2.0f);
 
             dst.shape = std::make_shared<CapsuleShape>(radius, halfHeight);
-            dst.shapeLocalOffset = Transform{center, rotationFromYToAxis(axisVec)};
+            dst.shapeLocalOffset = Transform{center, rotationFromZToAxis(axisVec)};
             boneVolumes[i] = dst.shape->computeMassProperties(1.0f).volume;
         } else {
             // Fallback capsule oriented toward first child if bone has no skinned vertices
-            Vec3 seg{0.0f, options.fallbackBoneHalfHeight * 2.0f, 0.0f};
+            Vec3 seg{0.0f, 0.0f, options.fallbackBoneHalfHeight * 2.0f};
             for (size_t c = 0; c < boneCount; ++c) {
                 if (bones[c].parentIndex == static_cast<int32_t>(i)) {
                     seg = bindWorlds[i].inverseTransformPointFloat(bindWorlds[c].position);
@@ -538,9 +536,9 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             }
             const float len = seg.length();
             const float rad = options.fallbackBoneRadius;
-            const float hh = (cyskalyr::max)(0.5f * len - rad, 0.02f);
+            const float hh = (cyskalyr::max)(0.5f * len - rad, 2.0f); // cm
             dst.shape = std::make_shared<CapsuleShape>(rad, hh);
-            dst.shapeLocalOffset = Transform{seg * 0.5f, rotationFromYToAxis(seg.normalized(Vec3::unitY()))};
+            dst.shapeLocalOffset = Transform{seg * 0.5f, rotationFromZToAxis(seg.normalized(Vec3::unitZ()))};
             boneVolumes[i] = dst.shape->computeMassProperties(1.0f).volume;
         }
         totalVol += boneVolumes[i];
@@ -554,7 +552,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
     //   target = parentAnchor.rot^-1 * qRel * childAnchor.rot   (identity when the pose is the bind pose).
     for (size_t i = 0; i < boneCount; ++i) {
         auto& dst = outAsset.bones[i];
-        dst.mass = (cyskalyr::max)(options.totalCharacterMass * (boneVolumes[i] / (cyskalyr::max)(totalVol, 1e-4f)), 0.5f);
+        dst.mass = (cyskalyr::max)(options.totalCharacterMass * (boneVolumes[i] / (cyskalyr::max)(totalVol, 100.0f)), 0.5f); // cm^3
         if (dst.parentIndex >= 0 && static_cast<size_t>(dst.parentIndex) < boneCount) {
             const auto& pWorld = bindWorlds[static_cast<size_t>(dst.parentIndex)];
             const auto& cWorld = bindWorlds[i];
@@ -580,8 +578,7 @@ Result<std::shared_ptr<TriangleMeshShape>> cookDeformableMeshFromCyprismePage(
     cook::MeshInput input{};
     input.vertices.resize(page.vertexCount);
     for (uint32_t v = 0; v < page.vertexCount; ++v) {
-        const cyprisme::Vec3 p = asset.decodePosition(page, v);
-        input.vertices[v] = Vec3{p.x, p.y, p.z};
+        input.vertices[v] = Vec3::fromSkalyr(asset.decodePosition(page, v));
     }
     for (const auto& m : page.meshlets) {
         const uint64_t triEnd = static_cast<uint64_t>(m.triangleOffset) + static_cast<uint64_t>(m.triangleCount) * 3u;
@@ -614,17 +611,17 @@ Result<std::shared_ptr<TriangleMeshShape>> cookDeformableMeshFromCyprismePage(
 Status tryRefitDeformableMeshFromCyprismePage(
     const cyprisme::CyprismeAsset& asset,
     const cyprisme::MeshletPageData& page,
-    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
     std::vector<Vec3>& scratchCyphys) {
     // Skinning writes straight into the Cyphys vertex buffer (no intermediate Vec3 -> Vec3 copy).
-    static_assert(sizeof(Vec3) == sizeof(cyprisme::Vec3) && alignof(Vec3) == alignof(cyprisme::Vec3),
-        "cyphys::Vec3 and cyprisme::Vec3 must share layout");
-    static_assert(std::is_standard_layout_v<Vec3> && std::is_standard_layout_v<cyprisme::Vec3>
-        && std::is_trivially_copyable_v<Vec3> && std::is_trivially_copyable_v<cyprisme::Vec3>,
-        "cyphys::Vec3 and cyprisme::Vec3 must be plain float3 structs");
-    static_assert(offsetof(Vec3, x) == offsetof(cyprisme::Vec3, x) && offsetof(Vec3, y) == offsetof(cyprisme::Vec3, y)
-        && offsetof(Vec3, z) == offsetof(cyprisme::Vec3, z), "cyphys::Vec3 and cyprisme::Vec3 member offsets differ");
+    static_assert(sizeof(Vec3) == sizeof(cyskalyr::Vec3) && alignof(Vec3) == alignof(cyskalyr::Vec3),
+        "cyphys::Vec3 and cyskalyr::Vec3 must share layout");
+    static_assert(std::is_standard_layout_v<Vec3> && std::is_standard_layout_v<cyskalyr::Vec3>
+        && std::is_trivially_copyable_v<Vec3> && std::is_trivially_copyable_v<cyskalyr::Vec3>,
+        "cyphys::Vec3 and cyskalyr::Vec3 must be plain float3 structs");
+    static_assert(offsetof(Vec3, x) == offsetof(cyskalyr::Vec3, x) && offsetof(Vec3, y) == offsetof(cyskalyr::Vec3, y)
+        && offsetof(Vec3, z) == offsetof(cyskalyr::Vec3, z), "cyphys::Vec3 and cyskalyr::Vec3 member offsets differ");
 
     if (page.vertexCount == 0) {
         return Status::Error(StatusCode::InvalidArgument, "Cyprisme page has no vertices");
@@ -644,7 +641,7 @@ Status tryRefitDeformableMeshFromCyprismePage(
         asset,
         page,
         boneSkinMatrices,
-        std::span<cyprisme::Vec3>(reinterpret_cast<cyprisme::Vec3*>(scratchCyphys.data()), page.vertexCount));
+        std::span<cyskalyr::Vec3>(reinterpret_cast<cyskalyr::Vec3*>(scratchCyphys.data()), page.vertexCount));
 
     if (!targetMesh.refitVertices(scratchCyphys.data(), page.vertexCount)) {
         return Status::Error(StatusCode::InternalError, "TriangleMeshShape refit failed");
@@ -655,9 +652,9 @@ Status tryRefitDeformableMeshFromCyprismePage(
 bool refitDeformableMeshFromCyprismePage(
     const cyprisme::CyprismeAsset& asset,
     const cyprisme::MeshletPageData& page,
-    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
-    std::vector<cyprisme::Vec3>& scratchDeformed,
+    std::vector<cyskalyr::Vec3>& scratchDeformed,
     std::vector<Vec3>& scratchCyphys) {
     (void)scratchDeformed; // kept for API compatibility: skinning now writes directly into scratchCyphys
     return tryRefitDeformableMeshFromCyprismePage(asset, page, boneSkinMatrices, targetMesh, scratchCyphys).ok();

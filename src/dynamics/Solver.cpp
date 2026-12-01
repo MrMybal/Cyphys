@@ -32,9 +32,9 @@ struct TgsSoftSolver::ContactConstraint {
 
     SolverBody* a = nullptr;
     SolverBody* b = nullptr;
-    Vec3 normal = Vec3::unitY();
-    Vec3 tangent1 = Vec3::unitX();
-    Vec3 tangent2 = Vec3::unitZ();
+    Vec3 normal = Vec3::unitZ();
+    Vec3 tangent1 = Vec3::unitY();
+    Vec3 tangent2 = Vec3::unitX();
     float friction = 0.5f;
     float restitution = 0.0f;
     float restitutionThreshold = 1.0f;

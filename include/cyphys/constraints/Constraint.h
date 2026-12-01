@@ -23,6 +23,7 @@ enum class AxisMotion : uint8_t {
     Free = 2,
 };
 
+/// Linear axes: limits in cm, velocity in cm/s, force in kg.cm/s^2. Angular axes: rad, rad/s, kg.cm^2/s^2.
 struct AxisLimitMotor {
     AxisMotion motion = AxisMotion::Locked;
     float lowerLimit = 0.0f;
@@ -40,7 +41,7 @@ struct JointDesc {
     Transform localFrameA = Transform::identity();
     Transform localFrameB = Transform::identity();
 
-    /// Break thresholds (0 = unbreakable).
+    /// Break thresholds (0 = unbreakable): force in kg.cm/s^2 (1 N = 100), torque in kg.cm^2/s^2 (1 N.m = 10^4).
     float breakForce = 0.0f;
     float breakTorque = 0.0f;
     bool collideConnected = false;
@@ -49,11 +50,13 @@ struct JointDesc {
     float stiffnessHertz = 25.0f;
     float dampingRatio = 1.0f;
 
-    // Distance joint parameters
+    // Distance joint parameters, cm
     float minDistance = 0.0f;
-    float maxDistance = 1.0f;
+    float maxDistance = 100.0f; // cm
 
-    // Hinge & Slider parameters (around / along local X axis)
+    // Hinge & Slider parameters (around / along local X axis). Hinge: limits in rad, motor velocity in rad/s,
+    // max motor torque in kg.cm^2/s^2. Slider: limits in cm, velocity in cm/s, max force in kg.cm/s^2.
+    // The default limits (-1, 1) are radians for a hinge; set them explicitly for a slider.
     bool enableLimits = false;
     float lowerLimit = -1.0f;
     float upperLimit = 1.0f;
@@ -68,9 +71,9 @@ struct JointDesc {
     float twistUpperLimit = 0.523599f;
     bool enableAngularDrive = false;
     Quat targetRelativeRotation = Quat::identity();
-    float driveStiffness = 100.0f;
-    float driveDamping = 10.0f;
-    float maxDriveTorque = 1000.0f;
+    float driveStiffness = 1.0e6f; // kg.cm^2/s^2 per rad (100 N.m/rad)
+    float driveDamping = 1.0e5f; // kg.cm^2/s per rad (10 N.m.s/rad)
+    float maxDriveTorque = 1.0e7f; // kg.cm^2/s^2 (1000 N.m)
 
     // 6-DOF per-axis controls (0=X, 1=Y, 2=Z)
     AxisLimitMotor linearAxes[3]{};

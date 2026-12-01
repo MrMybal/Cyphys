@@ -54,7 +54,7 @@ struct GjkResult {
     /// Distance between the cores (radii NOT subtracted).
     float coreDistance = 0.0f;
     /// Unit normal pointing from A toward B (valid when !intersecting).
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     /// Closest points (witnesses) on the cores of A and B.
     Vec3 coreA = Vec3::zero();
     Vec3 coreB = Vec3::zero();
@@ -71,7 +71,7 @@ struct GjkResult {
 
 struct EpaResult {
     /// Unit normal pointing from A toward B (direction B must move to separate).
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     /// Penetration depth (>= 0).
     float depth = 0.0f;
     Vec3 pointA = Vec3::zero();
@@ -92,7 +92,7 @@ struct ConvexDistanceResult {
     /// Signed surface distance: > 0 gap, < 0 penetration depth.
     float separation = 0.0f;
     /// Unit normal pointing from A toward B.
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     /// Surface points of A and B.
     Vec3 pointA = Vec3::zero();
     Vec3 pointB = Vec3::zero();

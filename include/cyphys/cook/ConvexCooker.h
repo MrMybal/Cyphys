@@ -12,11 +12,11 @@ namespace cyphys::cook {
 
 struct ConvexCookParams {
     uint32_t maxVertices = 256;
-    /// Absolute weld radius, capped at 0.1% of the point-cloud extent (so small hulls are never collapsed).
-    float weldEpsilon = 1e-4f;
+    /// Absolute weld radius, cm, capped at 0.1% of the point-cloud extent (so small hulls are never collapsed).
+    float weldEpsilon = 1e-2f;
     /// Absolute "outside" distance a point needs to extend the hull, capped at 0.1% of the extent and
-    /// floored at round-off level (1e-7 of the extent / 1 ulp of the largest coordinate).
-    float planeEpsilon = 1e-4f;
+    /// floored at round-off level (1e-7 of the extent / 1 ulp of the largest coordinate). cm.
+    float planeEpsilon = 1e-2f;
     /// Merges adjacent coplanar triangular faces into clean convex polygons (fewer faces, cleaner SAT clipping).
     bool mergeCoplanarFaces = true;
     /// Cosine threshold for merging adjacent face normals (default ~1.8 degrees).

@@ -7,7 +7,7 @@ namespace cyphys {
 namespace {
 
 /// Cast distance below which a shape-cast hit is treated as an initial overlap (left to the discrete solver).
-constexpr float kInitialOverlapDistance = 1e-4f;
+constexpr float kInitialOverlapDistance = 1e-2f; // cm
 
 struct CcdIgnoreContext {
     const BodyStorage* bodies = nullptr;
@@ -52,14 +52,14 @@ void CcdSystem::resolveFastBodies(
         const Vec3 angVel = bodies.angularVelocityAt(i);
         const Aabb3f localBox = bodies.shapes[i]->localBounds();
         const Vec3 ext = localBox.extents();
-        const float minExt = (cyskalyr::max)((cyskalyr::min)(ext.x, (cyskalyr::min)(ext.y, ext.z)), 1e-3f);
+        const float minExt = (cyskalyr::max)((cyskalyr::min)(ext.x, (cyskalyr::min)(ext.y, ext.z)), 1e-1f); // cm
         const float maxRadius = ext.length();
 
         {
             const float dispLen0 = bodies.linearVelocityAt(i).length() * dt;
             const float angDisp = angVel.length() * maxRadius * dt;
             // Trigger CCD when linear + angular sweep exceeds fraction of inner radius
-            if (dispLen0 + angDisp <= minExt * settings.motionThresholdFraction || dispLen0 <= math::kSmallEpsilon) {
+            if (dispLen0 + angDisp <= minExt * settings.motionThresholdFraction || dispLen0 <= 1e-10f) { // cm
                 continue;
             }
         }
@@ -77,7 +77,7 @@ void CcdSystem::resolveFastBodies(
             const Vec3 vel = bodies.linearVelocityAt(i);
             const Vec3 disp = vel * dt;
             const float dispLen = disp.length();
-            if (dispLen <= math::kSmallEpsilon || dispLen <= minExt * settings.motionThresholdFraction * 0.5f) {
+            if (dispLen <= 1e-10f || dispLen <= minExt * settings.motionThresholdFraction * 0.5f) { // cm
                 break;
             }
             const WorldTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
@@ -162,7 +162,7 @@ void CcdSystem::resolveFastBodies(
                     const Vec3 vt = relVel - normal * vn;
                     const float vtLen = vt.length();
                     Vec3 impT = Vec3::zero();
-                    if (vtLen > math::kEpsilon && friction > 0.0f) {
+                    if (vtLen > 1e-4f && friction > 0.0f) { // cm/s
                         const float jT = (cyskalyr::min)(vtLen / invMassSum, friction * jN);
                         impT = -(vt * (1.0f / vtLen)) * jT;
                     }

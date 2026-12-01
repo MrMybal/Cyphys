@@ -36,12 +36,12 @@ struct ContactManifold {
     uint32_t indexA = kInvalidIndex;
     uint32_t indexB = kInvalidIndex;
     /// Contact normal pointing from body A toward body B.
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     std::array<ContactPoint, kMaxPoints> points{};
     uint8_t pointCount = 0;
     float friction = 0.5f;
     float restitution = 0.0f;
-    float restitutionThreshold = 1.0f;
+    float restitutionThreshold = 100.0f; // cm/s
     bool isTrigger = false;
 
     void addPoint(const ContactPoint& pt) noexcept;

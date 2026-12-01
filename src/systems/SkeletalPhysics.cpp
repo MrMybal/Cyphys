@@ -73,7 +73,7 @@ bool SkeletalPhysicsInstance::instantiate(
         BodyDesc bd{};
         bd.motionType = initMotion;
         bd.transform = bodyTf;
-        bd.shape = b.shape ? b.shape : std::make_shared<SphereShape>(0.08f);
+        bd.shape = b.shape ? b.shape : std::make_shared<SphereShape>(8.0f); // cm
         bd.massOverride = (cyskalyr::max)(b.mass, 0.1f);
         bd.linearDamping = 0.08f;
         bd.angularDamping = 0.12f;

@@ -33,7 +33,7 @@ public:
     [[nodiscard]] bool isValid(ConstraintId id) const noexcept;
     [[nodiscard]] bool isBroken(ConstraintId id) const noexcept;
 
-    /// Largest constraint force / torque over the substeps of the last step (N, N·m); breakForce / breakTorque are
+    /// Largest constraint force / torque over the substeps of the last step (kg.cm/s^2, kg.cm^2/s^2); breakForce / breakTorque are
     /// compared against these values.
     [[nodiscard]] float lastLinearForce(ConstraintId id) const noexcept;
     [[nodiscard]] float lastAngularTorque(ConstraintId id) const noexcept;

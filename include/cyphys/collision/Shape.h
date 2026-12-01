@@ -29,15 +29,15 @@ enum ShapeFlags : uint32_t {
 };
 
 struct MassProperties {
-    float mass = 1.0f;
-    float volume = 1.0f;
+    float mass = 1.0f;     // kg
+    float volume = 1.0e6f; // cm^3
     Vec3 centerOfMass = Vec3::zero();
     InertiaTensor inertia = InertiaTensor::fromDiagonal({1.0f, 1.0f, 1.0f});
 };
 
 struct LocalRayHit {
     float t = 0.0f;
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
     /// Index of the CompoundShape child that was hit (outermost compound), 0xFFFFFFFF when not a compound.
@@ -59,7 +59,8 @@ public:
 
     [[nodiscard]] virtual bool isConvex() const noexcept = 0;
     [[nodiscard]] virtual Aabb3f localBounds() const noexcept = 0;
-    [[nodiscard]] virtual float convexMargin() const noexcept { return 0.01f; }
+    /// Collision margin of a convex shape, cm.
+    [[nodiscard]] virtual float convexMargin() const noexcept { return 1.0f; }
 
     /// Support point in local space along direction dir (valid for convex shapes).
     [[nodiscard]] virtual Vec3 support(const Vec3& dir) const noexcept {

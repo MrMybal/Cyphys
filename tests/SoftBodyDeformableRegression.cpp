@@ -28,19 +28,19 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{20.0f, 1.0f, 20.0f});
-        floorDesc.transform.position = {0.0, -1.0, 0.0};
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{2000.0f, 2000.0f, 100.0f});
+        floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         cyphys::XpbdSettings s{};
         s.substeps = 8;
         s.constraintIterations = 4;
-        s.particleRadius = 0.04f;
+        s.particleRadius = 4.0f;
         cyphys::XpbdSoftBody jelly({0.0, 0.0, 0.0}, s);
-        jelly.buildTetrahedralBox({0.0f, 1.5f, 0.0f}, {1.0f, 1.0f, 1.0f}, 2, 2, 2, 4.0f, 0.0005f, 0.0001f);
+        jelly.buildTetrahedralBox({0.0f, 0.0f, 150.0f}, {100.0f, 100.0f, 100.0f}, 2, 2, 2, 4.0f, 0.0005f, 1.0e4f);
 
         const float restVol = jelly.restTotalVolume();
-        CHECK(cyphys::math::abs(restVol - 1.0f) < 1e-3f);
+        CHECK(cyphys::math::abs(restVol - 1.0e6f) < 1.0e3f);
         CHECK(!jelly.surfaceIndices().empty());
 
         // Build a TriangleMeshShape representing the soft body's outer shell for real-time BVH refit!
@@ -62,11 +62,11 @@ int main() {
         // Volume must be conserved within 10% (no flat pancake collapse or inversion!)
         CHECK(settledVol > restVol * 0.90f && settledVol < restVol * 1.10f);
 
-        // Verify soft cube is resting cleanly on the floor (Y ~ 0..1.1) and surface BVH refits accurately!
+        // Verify soft cube is resting cleanly on the floor (Z ~ 0..110 cm) and surface BVH refits accurately!
         CHECK(jelly.refitSurfaceMesh(*softMesh));
         cyphys::LocalRayHit softHit{};
-        CHECK(softMesh->raycastLocal({0.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, softHit));
-        CHECK(softHit.t > 3.5f && softHit.t < 4.5f); // top of ~1m soft cube resting on Y=0 floor!
+        CHECK(softMesh->raycastLocal({0.0f, 0.0f, 500.0f}, {0.0f, 0.0f, -1.0f}, 1000.0f, softHit));
+        CHECK(softHit.t > 350.0f && softHit.t < 450.0f); // top of ~100 cm soft cube resting on Z=0 floor!
     }
 
     // 2. Plastic Deformation (denting / crumpled metal): high-velocity impact permanently dents soft box!
@@ -79,16 +79,16 @@ int main() {
         // Static wall behind the metal box
         cyphys::BodyDesc wallDesc;
         wallDesc.motionType = cyphys::MotionType::Static;
-        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{0.5f, 5.0f, 5.0f});
-        wallDesc.transform.position = {1.5, 0.0, 0.0};
+        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{500.0f, 50.0f, 500.0f});
+        wallDesc.transform.position = {0.0, 150.0, 0.0};
         (void)world.createBody(wallDesc);
 
-        // Heavy fast ram hitting from -X
+        // Heavy fast ram hitting from -Y
         cyphys::BodyDesc ramDesc;
         ramDesc.motionType = cyphys::MotionType::Kinematic;
-        ramDesc.shape = std::make_shared<cyphys::SphereShape>(0.45f);
-        ramDesc.transform.position = {-1.2, 0.0, 0.0};
-        ramDesc.linearVelocity = {6.0f, 0.0f, 0.0f};
+        ramDesc.shape = std::make_shared<cyphys::SphereShape>(45.0f);
+        ramDesc.transform.position = {0.0, -120.0, 0.0};
+        ramDesc.linearVelocity = {0.0f, 600.0f, 0.0f};
         auto ram = world.createBody(ramDesc);
 
         cyphys::XpbdSettings plasticSet{};
@@ -98,13 +98,13 @@ int main() {
         plasticSet.plasticCreepRate = 0.7f;
         plasticSet.maxPlasticStrain = 0.45f;
         cyphys::XpbdSoftBody metal({0.0, 0.0, 0.0}, plasticSet);
-        metal.buildTetrahedralBox({0.2f, 0.0f, 0.0f}, {1.2f, 1.0f, 1.0f}, 2, 2, 2, 5.0f, 0.0002f, 0.01f);
+        metal.buildTetrahedralBox({0.0f, 20.0f, 0.0f}, {100.0f, 120.0f, 100.0f}, 2, 2, 2, 5.0f, 0.0002f, 1.0e6f);
 
         CHECK(metal.averagePlasticStrain() == 0.0f);
 
         // Ram crushes into the box for 18 frames, then backs off
         for (int f = 0; f < 40; ++f) {
-            if (f == 18) world.setBodyLinearVelocity(ram, {-4.0f, 0.0f, 0.0f});
+            if (f == 18) world.setBodyLinearVelocity(ram, {0.0f, -400.0f, 0.0f});
             world.step(1.0f / 60.0f);
             metal.step(world, 1.0f / 60.0f);
         }
@@ -122,14 +122,14 @@ int main() {
         // Moving kinematic capsule (e.g. skeletal bone / character torso)
         cyphys::BodyDesc moverDesc;
         moverDesc.motionType = cyphys::MotionType::Kinematic;
-        moverDesc.shape = std::make_shared<cyphys::CapsuleShape>(0.3f, 0.5f);
-        moverDesc.transform.position = {0.0, 2.0, 0.0};
-        moverDesc.linearVelocity = {3.0f, 0.0f, 0.0f};
+        moverDesc.shape = std::make_shared<cyphys::CapsuleShape>(30.0f, 50.0f);
+        moverDesc.transform.position = {0.0, 0.0, 200.0};
+        moverDesc.linearVelocity = {0.0f, 300.0f, 0.0f};
         auto mover = world.createBody(moverDesc);
 
-        cyphys::XpbdSoftBody rope({0.0, 2.0, 0.0});
-        rope.buildRope({0.0f, 0.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, 8, 0.1f, 0.0001f, false);
-        rope.attachParticleToBody(0, mover, {0.0f, 0.5f, 0.0f}, 0.0f); // hard pin to top of moving capsule!
+        cyphys::XpbdSoftBody rope({0.0, 0.0, 200.0});
+        rope.buildRope({0.0f, 0.0f, 50.0f}, {0.0f, 0.0f, -100.0f}, 8, 0.1f, 0.0001f, false);
+        rope.attachParticleToBody(0, mover, {0.0f, 0.0f, 50.0f}, 0.0f); // hard pin to top of moving capsule!
 
         for (int f = 0; f < 60; ++f) {
             world.step(1.0f / 60.0f);
@@ -137,11 +137,11 @@ int main() {
         }
 
         CHECK(rope.allFinite());
-        const auto anchorWorld = world.getBodyTransform(mover).transformPoint(cyphys::Vec3{0.0f, 0.5f, 0.0f});
+        const auto anchorWorld = world.getBodyTransform(mover).transformPoint(cyphys::Vec3{0.0f, 0.0f, 50.0f});
         const auto pinnedPos = rope.particleWorldPosition(0);
-        // Pinned particle tracks the moving capsule exactly (~3 meters traveled!)
-        CHECK((pinnedPos - anchorWorld).length() < 0.05);
-        CHECK(rope.particleWorldPosition(8).x > 1.5); // Tail trailed behind!
+        // Pinned particle tracks the moving capsule exactly (~300 cm traveled!)
+        CHECK((pinnedPos - anchorWorld).length() < 5.0);
+        CHECK(rope.particleWorldPosition(8).y > 150.0); // Tail trailed behind!
     }
 
     if (gFailures == 0) {

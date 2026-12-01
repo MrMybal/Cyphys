@@ -23,21 +23,24 @@ public:
         flags_ = ShapeFlag_ComplexCollision | ShapeFlag_VisibilityCollision;
     }
 
+    /// A grid of width x height samples in the local XY plane, heights along +Z (cm). Sample (ix, iy) is
+    /// samples[iy * width + ix] at (ix * cellSizeX, iy * cellSizeY, height). Cell sizes in cm.
     HeightFieldShape(
         uint32_t width,
         uint32_t height,
         float cellSizeX,
-        float cellSizeZ,
+        float cellSizeY,
         std::vector<float> samples);
 
     [[nodiscard]] uint32_t gridWidth() const noexcept { return width_; }
     [[nodiscard]] uint32_t gridHeight() const noexcept { return height_; }
     [[nodiscard]] float cellSizeX() const noexcept { return cellSizeX_; }
-    [[nodiscard]] float cellSizeZ() const noexcept { return cellSizeZ_; }
+    [[nodiscard]] float cellSizeY() const noexcept { return cellSizeY_; }
     [[nodiscard]] const std::vector<float>& samples() const noexcept { return samples_; }
 
-    [[nodiscard]] float sampleAt(uint32_t ix, uint32_t iz) const noexcept;
-    [[nodiscard]] float interpolateHeight(float x, float z) const noexcept;
+    [[nodiscard]] float sampleAt(uint32_t ix, uint32_t iy) const noexcept;
+    /// Height (Z) of the surface above local (x, y), cm.
+    [[nodiscard]] float interpolateHeight(float x, float y) const noexcept;
 
     [[nodiscard]] ShapeType type() const noexcept override { return ShapeType::HeightField; }
     [[nodiscard]] bool isConvex() const noexcept override { return false; }
@@ -53,7 +56,8 @@ public:
         CpuBackend simdBackend = CpuBackend::automatic,
         const LocalAlphaTestFn& alphaTest = {}) const override;
 
-    /// Enumerates triangles overlapping queryBox (cell x/z range, row-major): callback(v0, v1, v2, triId).
+    /// Enumerates triangles overlapping queryBox (cell x/y range, row-major): callback(v0, v1, v2, triId).
+    /// Each triangle faces up: cross(v1 - v0, v2 - v0) points to +Z.
     void queryAabbLocal(
         const Aabb3f& queryBox,
         FunctionRef<void(const Vec3&, const Vec3&, const Vec3&, uint32_t)> callback) const;
@@ -61,8 +65,8 @@ public:
     /// Same enumeration, with the per-triangle anti-ghost active-edge mask.
     void queryTrianglesLocal(const Aabb3f& queryBox, FunctionRef<void(const HeightFieldTriangle&)> callback) const;
 
-    /// Builds triangle `which` (0 or 1) of cell (ix, iz), including its active-edge mask.
-    [[nodiscard]] HeightFieldTriangle cellTriangle(uint32_t ix, uint32_t iz, uint32_t which) const noexcept;
+    /// Builds triangle `which` (0 or 1) of cell (ix, iy), including its active-edge mask.
+    [[nodiscard]] HeightFieldTriangle cellTriangle(uint32_t ix, uint32_t iy, uint32_t which) const noexcept;
 
     /// Exact brute-force reference raycast over every triangle (for regression testing).
     [[nodiscard]] bool raycastBruteForceLocal(
@@ -72,13 +76,13 @@ public:
         LocalRayHit& outHit) const;
 
 private:
-    [[nodiscard]] Vec3 gridPoint(int64_t ix, int64_t iz) const noexcept;
-    [[nodiscard]] uint8_t computeActiveEdges(uint32_t ix, uint32_t iz, uint32_t which) const noexcept;
+    [[nodiscard]] Vec3 gridPoint(int64_t ix, int64_t iy) const noexcept;
+    [[nodiscard]] uint8_t computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t which) const noexcept;
 
     uint32_t width_ = 0;
     uint32_t height_ = 0;
-    float cellSizeX_ = 1.0f;
-    float cellSizeZ_ = 1.0f;
+    float cellSizeX_ = 100.0f;
+    float cellSizeY_ = 100.0f;
     std::vector<float> samples_;
     Aabb3f bounds_ = Aabb3f::empty();
 };

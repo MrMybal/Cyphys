@@ -259,7 +259,7 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
         w.writeU32(s.gridWidth());
         w.writeU32(s.gridHeight());
         w.writeFloat(s.cellSizeX());
-        w.writeFloat(s.cellSizeZ());
+        w.writeFloat(s.cellSizeY());
         w.writeU32(static_cast<uint32_t>(s.samples().size()));
         for (float h : s.samples()) w.writeFloat(h);
         return Status::Ok();

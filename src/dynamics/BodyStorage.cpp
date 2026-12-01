@@ -134,7 +134,7 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
     MassProperties mp{};
     const Shape* shape = shapes[idx] ? shapes[idx].get() : complexShapes[idx].get();
     if (shape) {
-        mp = shape->computeMassProperties((cyskalyr::max)(materials[idx].density, 1e-4f));
+        mp = shape->computeMassProperties((cyskalyr::max)(materials[idx].density, 1e-10f)); // kg/cm^3 (1e-4 kg/m^3)
     }
     float mass = mp.mass;
     Mat3 inertiaMat = mp.inertia.matrix;
@@ -143,13 +143,13 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
         if (shapeMassValid) {
             inertiaMat = inertiaMat * (massOverride / mp.mass);
         } else {
-            // No usable shape mass: unit-sphere-like inertia scaled by the override mass.
-            inertiaMat = Mat3::diagonal(Vec3{0.4f * massOverride, 0.4f * massOverride, 0.4f * massOverride});
+            // No usable shape mass: inertia of a 1 m (100 cm) radius sphere scaled by the override mass, kg.cm^2.
+            inertiaMat = Mat3::diagonal(Vec3{4000.0f * massOverride, 4000.0f * massOverride, 4000.0f * massOverride});
         }
         mass = massOverride;
     } else if (!shapeMassValid) {
         mass = 1.0f;
-        inertiaMat = Mat3::diagonal(Vec3{0.4f, 0.4f, 0.4f});
+        inertiaMat = Mat3::diagonal(Vec3{4000.0f, 4000.0f, 4000.0f}); // kg.cm^2
     }
     invMass[idx] = 1.0f / mass;
     localInvInertia[idx] = inertiaMat.inverse();

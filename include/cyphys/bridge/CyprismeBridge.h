@@ -9,14 +9,17 @@
 #include "cyphys/systems/SkeletalPhysics.h"
 
 #include <cyprisme/core/Types.h>
-#include <cyprisme/math/Lwc.h>
 #include <cyprisme/runtime/Asset.h>
 #include <cyprisme/runtime/DynamicRefit.h>
 #include <cyprisme/runtime/GeometryExtract.h>
 
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Vec3.h>
+
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace cyphys::bridge {
 
@@ -25,13 +28,15 @@ inline constexpr uint32_t kCyphysSimpleChunkFourCC = cyprisme::makeFourCC('C', '
 inline constexpr uint32_t kCyphysComplexChunkFourCC = cyprisme::makeFourCC('C', 'P', 'H', 'C');
 inline constexpr uint32_t kCyphysVisibilityChunkFourCC = cyprisme::makeFourCC('C', 'P', 'H', 'V');
 
-/// LWC double3 interop helpers between Cyprisme and Cyphys.
-[[nodiscard]] inline WorldPos toCyphysWorldPos(const cyprisme::WorldPos& p) noexcept {
-    return WorldPos{p.x, p.y, p.z};
+/// Cyprisme 0.4 and Cyphys share Cyngine's frame and unit (+X forward, +Y right, +Z up, cm): nothing is
+/// converted. These only change the type (CySkalyr's DVec3 <-> Cyphys' WorldPos) until Cyphys' public API
+/// uses CySkalyr's types.
+[[nodiscard]] inline WorldPos toCyphysWorldPos(const cyskalyr::DVec3& p) noexcept {
+    return WorldPos::fromSkalyr(p);
 }
 
-[[nodiscard]] inline cyprisme::WorldPos toCyprismeWorldPos(const WorldPos& p) noexcept {
-    return cyprisme::WorldPos{p.x, p.y, p.z};
+[[nodiscard]] inline cyskalyr::DVec3 toCyprismeWorldPos(const WorldPos& p) noexcept {
+    return p.toSkalyr();
 }
 
 [[nodiscard]] inline uint8_t toCyphysSurfaceFlags(cyprisme::SurfaceFlags sf) noexcept {
@@ -120,8 +125,8 @@ struct CyprismeSkeletalCookOptions {
     SkeletalBoneShapeMode shapeMode = SkeletalBoneShapeMode::FittedCapsule;
     /// Minimum normalized skin weight [0..1] for a vertex to contribute to a bone's collision hull/capsule.
     float minBoneWeight = 0.25f;
-    float fallbackBoneRadius = 0.08f;
-    float fallbackBoneHalfHeight = 0.12f;
+    float fallbackBoneRadius = 8.0f;       // cm
+    float fallbackBoneHalfHeight = 12.0f;  // cm
     float totalCharacterMass = 75.0f;
     float defaultSwingLimitRad = 0.7f;
     float defaultTwistLimitRad = 0.45f;
@@ -167,7 +172,7 @@ struct CyprismeSkeletalCookOptions {
 [[nodiscard]] Status tryRefitDeformableMeshFromCyprismePage(
     const cyprisme::CyprismeAsset& asset,
     const cyprisme::MeshletPageData& page,
-    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
     std::vector<Vec3>& scratchCyphys);
 
@@ -176,9 +181,9 @@ struct CyprismeSkeletalCookOptions {
 [[nodiscard]] bool refitDeformableMeshFromCyprismePage(
     const cyprisme::CyprismeAsset& asset,
     const cyprisme::MeshletPageData& page,
-    std::span<const cyprisme::Mat4> boneSkinMatrices,
+    std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
-    std::vector<cyprisme::Vec3>& scratchDeformed,
+    std::vector<cyskalyr::Vec3>& scratchDeformed,
     std::vector<Vec3>& scratchCyphys);
 
 } // namespace cyphys::bridge

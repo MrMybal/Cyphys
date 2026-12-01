@@ -164,31 +164,31 @@ void testCodecHostileInputs() {
         Blob b;
         b.header();
         b.shapeHeader(t);
-        if (t == cyphys::ShapeType::TriangleMesh) { b.vec3({0, 0, 0}); b.vec3({1, 1, 1}); }
-        if (t == cyphys::ShapeType::HeightField) { b.u32(0xFFFFu); b.u32(0xFFFFu); b.f32(1); b.f32(1); }
+        if (t == cyphys::ShapeType::TriangleMesh) { b.vec3({0, 0, 0}); b.vec3({100, 100, 100}); }
+        if (t == cyphys::ShapeType::HeightField) { b.u32(0xFFFFu); b.u32(0xFFFFu); b.f32(100); b.f32(100); }
         b.u32(0xFFFFFFFEu);
         for (int i = 0; i < 4; ++i) b.u32(0);
         CHECK(isCorrupt(b.finish()));
     }
 
     // Valid reference shapes.
-    auto hull = cook::cookConvexHull(boxCorners({0, 0, 0}, {0.5f, 0.5f, 0.5f})).value;
+    auto hull = cook::cookConvexHull(boxCorners({0, 0, 0}, {50.0f, 50.0f, 50.0f})).value;
     CHECK(hull != nullptr);
     cook::MeshInput grid;
-    for (int z = 0; z <= 6; ++z)
-        for (int x = 0; x <= 6; ++x) grid.vertices.push_back({static_cast<float>(x), 0.1f * static_cast<float>((x * z) % 3), static_cast<float>(z)});
-    for (uint32_t z = 0; z < 6; ++z)
-        for (uint32_t x = 0; x < 6; ++x) {
-            const uint32_t i00 = z * 7 + x, i10 = i00 + 1, i01 = i00 + 7, i11 = i01 + 1;
+    for (int x = 0; x <= 6; ++x)
+        for (int y = 0; y <= 6; ++y) grid.vertices.push_back({100.0f * static_cast<float>(x), 100.0f * static_cast<float>(y), 10.0f * static_cast<float>((x * y) % 3)});
+    for (uint32_t x = 0; x < 6; ++x)
+        for (uint32_t y = 0; y < 6; ++y) {
+            const uint32_t i00 = x * 7 + y, i10 = i00 + 1, i01 = i00 + 7, i11 = i01 + 1;
             for (uint32_t k : {i00, i01, i10, i10, i01, i11}) grid.indices.push_back(k);
         }
     auto mesh = cook::cookTriangleMesh(grid).value;
     CHECK(mesh != nullptr);
-    auto hf = std::make_shared<cyphys::HeightFieldShape>(3u, 3u, 1.0f, 1.0f, std::vector<float>(9, 0.5f));
+    auto hf = std::make_shared<cyphys::HeightFieldShape>(3u, 3u, 100.0f, 100.0f, std::vector<float>(9, 50.0f));
     std::vector<cyphys::SubShape> kids(2);
     kids[0].shape = hull;
-    kids[1].shape = std::make_shared<cyphys::SphereShape>(0.25f);
-    kids[1].localTransform.position = {2, 0, 0};
+    kids[1].shape = std::make_shared<cyphys::SphereShape>(25.0f);
+    kids[1].localTransform.position = {0, 200, 0};
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(kids));
 
     std::vector<std::vector<uint8_t>> valid;
@@ -265,7 +265,7 @@ void testCodecHostileInputs() {
         CHECK(isCorrupt(reseal(badLeaf)));
     }
     {
-        // HeightField: 8 | 5 | w | h | cx | cz | sCount | samples
+        // HeightField: 8 | 5 | w | h | cx | cy | sCount | samples
         const auto& bytes = valid[2];
         auto badW = bytes; patchU32(badW, 13, 1u); CHECK(isCorrupt(reseal(badW)));
         auto badCount = bytes; patchU32(badCount, 13, 4u); CHECK(isCorrupt(reseal(badCount)));
@@ -288,14 +288,14 @@ void testCodecHostileInputs() {
             b.identityChild();
         }
         b.shapeHeader(cyphys::ShapeType::Sphere);
-        b.f32(0.5f);
+        b.f32(50.0f);
         return b.finish();
     };
     CHECK(cook::deserializeShape(nested(cook::kCyphysMaxCompoundDepth)).ok());
     CHECK(isCorrupt(nested(cook::kCyphysMaxCompoundDepth + 1)));
     CHECK(isCorrupt(nested(60000)));
     {
-        std::shared_ptr<const cyphys::Shape> s = std::make_shared<cyphys::SphereShape>(0.5f);
+        std::shared_ptr<const cyphys::Shape> s = std::make_shared<cyphys::SphereShape>(50.0f);
         for (uint32_t i = 0; i <= cook::kCyphysMaxCompoundDepth; ++i) {
             std::vector<cyphys::SubShape> c(1);
             c[0].shape = s;
@@ -309,19 +309,19 @@ void testCodecHostileInputs() {
 
     // A hand-built BVH8 chain deeper than the 128-entry traversal stack guarantee is rejected.
     {
-        std::vector<Vec3> verts = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
+        std::vector<Vec3> verts = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}};
         std::vector<cyphys::MeshTriangle> tris(1);
         tris[0].i0 = 0; tris[0].i1 = 1; tris[0].i2 = 2;
         const uint32_t chain = cook::kMaxBvh8Depth + 2;
         std::vector<cyphys::Bvh8Node> nodes(chain);
         for (uint32_t i = 0; i < chain; ++i) {
             auto& n = nodes[i];
-            for (int k = 0; k < 8; ++k) { n.minX[k] = n.minY[k] = n.minZ[k] = 0; n.maxX[k] = n.maxY[k] = n.maxZ[k] = 1; }
+            for (int k = 0; k < 8; ++k) { n.minX[k] = n.minY[k] = n.minZ[k] = 0; n.maxX[k] = n.maxY[k] = n.maxZ[k] = 100; }
             n.childRef[0] = cyphys::Bvh8Node::makeLeaf(0, 1);
             n.childCount = 1;
             if (i + 1 < chain) { n.childRef[1] = i + 1; n.childCount = 2; }
         }
-        cyphys::Aabb3f bounds{{0, 0, 0}, {1, 0, 1}};
+        cyphys::Aabb3f bounds{{0, 0, 0}, {100, 100, 0}};
         cyphys::TriangleMeshShape deep(verts, tris, {}, nodes, {}, bounds);
         std::vector<uint8_t> bytes;
         CHECK(cook::serializeShape(deep, bytes).ok());
@@ -342,14 +342,14 @@ void testBvhDepthBound() {
     // Geometric progression of triangle sizes/positions: SAH peels one triangle per level.
     cook::MeshInput in;
     const uint32_t n = 3000;
-    float x = 0.0f;
+    float y = 0.0f;
     for (uint32_t i = 0; i < n; ++i) {
-        const float s = 1e-3f * static_cast<float>(i + 1);
-        in.vertices.push_back({x, 0, 0});
-        in.vertices.push_back({x + s, 0, 0});
-        in.vertices.push_back({x, 0, s});
+        const float s = 0.1f * static_cast<float>(i + 1);
+        in.vertices.push_back({0, y, 0});
+        in.vertices.push_back({0, y + s, 0});
+        in.vertices.push_back({s, y, 0});
         for (uint32_t k = 0; k < 3; ++k) in.indices.push_back(i * 3 + k);
-        x += 2.0f * s * static_cast<float>(i % 7 + 1);
+        y += 2.0f * s * static_cast<float>(i % 7 + 1);
     }
     cook::BvhCookParams p{};
     p.maxLeafTriangles = 1;
@@ -366,10 +366,10 @@ void testBvhDepthBound() {
     for (uint32_t i = 0; i < n; i += 97) {
         const Vec3 c = (in.vertices[i * 3] + in.vertices[i * 3 + 1] + in.vertices[i * 3 + 2]) * (1.0f / 3.0f);
         cyphys::LocalRayHit a{}, b{}, q{};
-        const bool hb = m.raycastBruteForceLocal({c.x, 1.0f, c.z}, {0, -1, 0}, 5.0f, b);
+        const bool hb = m.raycastBruteForceLocal({c.x, c.y, 100.0f}, {0, 0, -1}, 500.0f, b);
         CHECK(hb);
-        CHECK(m.raycastLocal({c.x, 1.0f, c.z}, {0, -1, 0}, 5.0f, a) == hb);
-        CHECK(m.raycastBvh4Local({c.x, 1.0f, c.z}, {0, -1, 0}, 5.0f, q) == hb);
+        CHECK(m.raycastLocal({c.x, c.y, 100.0f}, {0, 0, -1}, 500.0f, a) == hb);
+        CHECK(m.raycastBvh4Local({c.x, c.y, 100.0f}, {0, 0, -1}, 500.0f, q) == hb);
         if (hb) CHECK(a.t == b.t && q.t == b.t);
     }
 }
@@ -401,12 +401,13 @@ void checkBoxMassProps(const Vec3& center, const Vec3& half) {
 }
 
 void testSmallHullMassProps() {
-    checkBoxMassProps({0, 0, 0}, {0.025f, 0.025f, 0.025f});    // 5 cm cube
-    checkBoxMassProps({1, 2, 3}, {0.025f, 0.01f, 0.005f});      // 5 x 2 x 1 cm, off-origin
-    checkBoxMassProps({-40, 5, 12}, {0.025f, 0.025f, 0.025f});  // 5 cm cube far from origin
-    checkBoxMassProps({0, 0, 0}, {1.0f, 2.0f, 3.0f});           // regular size stays exact
-    // NOTE: below ~1 cm^3 ConvexHullShape's constructor clamps volume to math::kEpsilon (1e-6),
-    // outside the cooker (src/collision/ConvexHullShape.cpp), so a 4 mm cube is not checked here.
+    checkBoxMassProps({0, 0, 0}, {2.5f, 2.5f, 2.5f});          // 5 cm cube
+    checkBoxMassProps({300, 100, 200}, {0.5f, 2.5f, 1.0f});    // 1 x 5 x 2 cm, off-origin
+    checkBoxMassProps({1200, -4000, 500}, {2.5f, 2.5f, 2.5f}); // 5 cm cube far from origin
+    checkBoxMassProps({0, 0, 0}, {300.0f, 100.0f, 200.0f});    // regular size stays exact
+    // NOTE: ConvexHullShape's constructor (src/collision/ConvexHullShape.cpp, outside the cooker) keeps the
+    // cooked volume and only replaces a non-positive / non-finite one, so the mass properties of smaller
+    // hulls (e.g. a 4 mm cube) are not covered here.
 }
 
 // ---------------------------------------------------------------------------
@@ -426,11 +427,11 @@ void testHullClosure() {
         std::vector<Vec3> pts;
         for (int i = 0; i <= 8; ++i)
             for (int j = 0; j <= 8; ++j) {
-                const float u = -0.5f + static_cast<float>(i) / 8.0f, v = -0.5f + static_cast<float>(j) / 8.0f;
-                pts.push_back({u, v, 0.5f}); pts.push_back({u, v, -0.5f});
-                pts.push_back({u, 0.5f, v}); pts.push_back({u, -0.5f, v});
-                pts.push_back({0.5f, u, v}); pts.push_back({-0.5f, u, v});
-                pts.push_back({u + 1e-7f, v, 0.5f - 1e-7f});
+                const float u = -50.0f + 100.0f * static_cast<float>(i) / 8.0f, v = -50.0f + 100.0f * static_cast<float>(j) / 8.0f;
+                pts.push_back({50.0f, u, v}); pts.push_back({-50.0f, u, v});
+                pts.push_back({v, u, 50.0f}); pts.push_back({v, u, -50.0f});
+                pts.push_back({v, 50.0f, u}); pts.push_back({v, -50.0f, u});
+                pts.push_back({50.0f - 1e-5f, u + 1e-5f, v});
             }
         clouds.push_back(pts);
     }
@@ -440,7 +441,7 @@ void testHullClosure() {
         for (int ring = 0; ring <= 4; ++ring)
             for (int k = 0; k < 48; ++k) {
                 const float ang = static_cast<float>(k) * (2.0f * cyphys::math::kPi / 48.0f);
-                pts.push_back({0.3f * cyphys::math::detCos(ang), -1.0f + 0.5f * static_cast<float>(ring), 0.3f * cyphys::math::detSin(ang)});
+                pts.push_back({30.0f * cyphys::math::detSin(ang), 30.0f * cyphys::math::detCos(ang), -100.0f + 50.0f * static_cast<float>(ring)});
             }
         clouds.push_back(pts);
     }
@@ -450,9 +451,9 @@ void testHullClosure() {
         Lcg rng;
         for (int i = 0; i < 2000; ++i) {
             Vec3 d{rng.unit() * 2 - 1, rng.unit() * 2 - 1, rng.unit() * 2 - 1};
-            d = d.normalized(Vec3::unitY());
-            const float r = (i % 3 == 0) ? 0.5f * rng.unit() : 1.0f;
-            pts.push_back(d * r + Vec3{100.0f, -20.0f, 5.0f});
+            d = d.normalized(Vec3::unitZ());
+            const float r = (i % 3 == 0) ? 50.0f * rng.unit() : 100.0f;
+            pts.push_back(d * r + Vec3{500.0f, 10000.0f, -2000.0f});
         }
         clouds.push_back(pts);
     }
@@ -461,7 +462,7 @@ void testHullClosure() {
         std::vector<Vec3> pts;
         Lcg rng;
         for (int i = 0; i < 300; ++i) {
-            pts.push_back({0.005f * rng.unit(), 0.005f * rng.unit(), (i % 2) ? 5e-7f : 0.0f});
+            pts.push_back({(i % 2) ? 5e-5f : 0.0f, 0.5f * rng.unit(), 0.5f * rng.unit()});
         }
         clouds.push_back(pts);
     }
@@ -492,7 +493,7 @@ void testHullClosure() {
         auto merged = cook::cookConvexHull(pts, mergedParams);
         CHECK(merged.ok());
         if (merged.ok()) {
-            CHECK(std::abs(merged.value->volume() - h.volume()) <= 1e-5f * h.volume() + 1e-12f);
+            CHECK(std::abs(merged.value->volume() - h.volume()) <= 1e-5f * h.volume() + 1e-6f);
             CHECK(allPointsInside(*merged.value, pts, 2e-3f * scale));
         }
     }
@@ -513,7 +514,7 @@ void testHullClosure() {
         std::vector<Vec3> big;
         Lcg rng;
         for (int i = 0; i < 60000; ++i) {
-            const Vec3 p{rng.unit() - 0.5f, rng.unit() * 1.8f, rng.unit() * 0.4f};
+            const Vec3 p{rng.unit() * 40.0f, rng.unit() * 100.0f - 50.0f, rng.unit() * 180.0f};
             big.push_back(p);
             if (i % 4 == 0) big.push_back(p); // exact duplicates
         }
@@ -524,7 +525,7 @@ void testHullClosure() {
         if (r.ok()) {
             CHECK(r.value->vertices().size() <= 256);
             CHECK(hullTrianglesClosed(*r.value));
-            CHECK(r.value->volume() > 0.5f * 1.0f * 1.8f * 0.4f);
+            CHECK(r.value->volume() > 0.5f * 40.0f * 100.0f * 180.0f);
         }
     }
     {
@@ -532,7 +533,7 @@ void testHullClosure() {
         std::vector<Vec3> prism;
         for (int i = 0; i < 12; ++i) {
             const float a = 0.5236f * static_cast<float>(i);
-            prism.push_back({0.35f * cyphys::math::detCos(a), (i % 2) ? 0.3f : -0.3f, 0.35f * cyphys::math::detSin(a)});
+            prism.push_back({35.0f * cyphys::math::detSin(a), 35.0f * cyphys::math::detCos(a), (i % 2) ? 30.0f : -30.0f});
         }
         auto r = cook::cookConvexHull(prism);
         CHECK(r.ok());
@@ -549,16 +550,16 @@ void testHullClosure() {
         auto merged = cook::cookConvexHull(clouds[0]);
         CHECK(merged.ok());
         if (merged.ok()) {
-            CHECK(std::abs(merged.value->volume() - 1.0f) < 1e-4f);
+            CHECK(std::abs(merged.value->volume() - 1.0e6f) < 100.0f);
             CHECK(merged.value->faces().size() == 6);
         }
     }
 
     // Translation invariance of coplanar merging: same box far from the origin -> same face count.
     {
-        std::vector<Vec3> pts = boxCorners({0, 0, 0}, {0.3f, 0.2f, 0.1f});
+        std::vector<Vec3> pts = boxCorners({0, 0, 0}, {10.0f, 30.0f, 20.0f});
         std::vector<Vec3> far = pts;
-        for (Vec3& p : far) p = p + Vec3{250.0f, -125.0f, 60.0f};
+        for (Vec3& p : far) p = p + Vec3{6000.0f, 25000.0f, -12500.0f};
         auto a = cook::cookConvexHull(pts);
         auto b = cook::cookConvexHull(far);
         CHECK(a.ok() && b.ok());
@@ -569,7 +570,7 @@ void testHullClosure() {
             for (const auto& f : b.value->faces()) {
                 for (uint32_t k = 0; k < f.indexCount; ++k) {
                     const Vec3& v = b.value->vertices()[b.value->faceIndices()[f.firstIndex + k]];
-                    CHECK(std::abs(f.normal.dot(v) - f.distance) < 1e-3f);
+                    CHECK(std::abs(f.normal.dot(v) - f.distance) < 0.1f);
                 }
             }
         }
@@ -578,13 +579,13 @@ void testHullClosure() {
     // Degenerate inputs fail cleanly.
     {
         std::vector<Vec3> planar;
-        for (int i = 0; i < 20; ++i) planar.push_back({static_cast<float>(i % 5), static_cast<float>(i / 5), 0.0f});
+        for (int i = 0; i < 20; ++i) planar.push_back({0.0f, 100.0f * static_cast<float>(i % 5), 100.0f * static_cast<float>(i / 5)});
         auto r = cook::cookConvexHull(planar);
         CHECK(!r.ok() && r.status.code == StatusCode::InvalidArgument);
         std::vector<Vec3> line;
-        for (int i = 0; i < 20; ++i) line.push_back({static_cast<float>(i), 0, 0});
+        for (int i = 0; i < 20; ++i) line.push_back({0, 100.0f * static_cast<float>(i), 0});
         CHECK(!cook::cookConvexHull(line).ok());
-        std::vector<Vec3> nanPts(8, Vec3{std::numeric_limits<float>::quiet_NaN(), 0, 0});
+        std::vector<Vec3> nanPts(8, Vec3{0, std::numeric_limits<float>::quiet_NaN(), 0});
         CHECK(!cook::cookConvexHull(nanPts).ok());
     }
 }
@@ -596,7 +597,7 @@ void testHullClosure() {
 void testDecomposition() {
     std::vector<Vec3> v;
     std::vector<uint32_t> idx;
-    appendBoxMesh(v, idx, {0, 0, 0}, {0.5f, 0.5f, 0.5f});
+    appendBoxMesh(v, idx, {0, 0, 0}, {50.0f, 50.0f, 50.0f});
 
     // Out-of-range index -> InvalidArgument (previously read out of bounds).
     {
@@ -609,11 +610,11 @@ void testDecomposition() {
     // Box + a separate flat plate (planar cluster): the plate must not be dropped.
     const uint32_t plateBase = static_cast<uint32_t>(v.size());
     // 3 x 2 quads = 12 triangles (same count as the box, so the median split separates them).
-    for (int z = 0; z <= 2; ++z)
-        for (int x = 0; x <= 3; ++x) v.push_back({4.0f + static_cast<float>(x), 0.0f, -1.0f + static_cast<float>(z)});
-    for (uint32_t z = 0; z < 2; ++z)
-        for (uint32_t x = 0; x < 3; ++x) {
-            const uint32_t i00 = plateBase + z * 4 + x, i10 = i00 + 1, i01 = i00 + 4, i11 = i01 + 1;
+    for (int x = 0; x <= 2; ++x)
+        for (int y = 0; y <= 3; ++y) v.push_back({-100.0f + 100.0f * static_cast<float>(x), 400.0f + 100.0f * static_cast<float>(y), 0.0f});
+    for (uint32_t x = 0; x < 2; ++x)
+        for (uint32_t y = 0; y < 3; ++y) {
+            const uint32_t i00 = plateBase + x * 4 + y, i10 = i00 + 1, i01 = i00 + 4, i11 = i01 + 1;
             for (uint32_t k : {i00, i01, i10, i10, i01, i11}) idx.push_back(k);
         }
     cook::ConvexDecompositionParams dp{};
@@ -624,9 +625,9 @@ void testDecomposition() {
     if (r.ok()) {
         CHECK(r.value->children().size() == 2);
         cyphys::LocalRayHit hit{};
-        CHECK(r.value->raycastLocal({6.0f, 1.0f, 0.0f}, {0, -1, 0}, 2.0f, hit)); // plate
-        CHECK(r.value->raycastLocal({0.0f, 2.0f, 0.0f}, {0, -1, 0}, 3.0f, hit)); // box
-        CHECK(!r.value->raycastLocal({2.5f, 2.0f, 0.0f}, {0, -1, 0}, 4.0f, hit)); // gap between them
+        CHECK(r.value->raycastLocal({0.0f, 600.0f, 100.0f}, {0, 0, -1}, 200.0f, hit)); // plate
+        CHECK(r.value->raycastLocal({0.0f, 0.0f, 200.0f}, {0, 0, -1}, 300.0f, hit));   // box
+        CHECK(!r.value->raycastLocal({0.0f, 250.0f, 200.0f}, {0, 0, -1}, 400.0f, hit)); // gap between them
     }
 
     // Purely planar mesh: previously "zero valid hulls", now one thin slab.
@@ -639,8 +640,8 @@ void testDecomposition() {
         if (pr.ok()) {
             CHECK(!pr.value->children().empty());
             const auto b = pr.value->localBounds();
-            CHECK(b.size().y > 0.0f && b.size().y < 0.1f);
-            CHECK(b.size().x > 2.9f);
+            CHECK(b.size().z > 0.0f && b.size().z < 10.0f);
+            CHECK(b.size().y > 290.0f);
         }
     }
 }

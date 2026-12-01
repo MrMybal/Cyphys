@@ -25,20 +25,21 @@ void check(bool cond, const char* expr, int line) {
 
 using namespace cyphys;
 
-cook::MeshInput makeFlatGrid(int n, float spacing, float y, float origin) {
+// Flat n x n grid of quads in the XY plane at height z (cm), triangles facing +Z.
+cook::MeshInput makeFlatGrid(int n, float spacing, float z, float origin) {
     cook::MeshInput in;
-    for (int z = 0; z <= n; ++z) {
-        for (int x = 0; x <= n; ++x) {
-            in.vertices.push_back({origin + static_cast<float>(x) * spacing, y, origin + static_cast<float>(z) * spacing});
+    for (int x = 0; x <= n; ++x) {
+        for (int y = 0; y <= n; ++y) {
+            in.vertices.push_back({origin + static_cast<float>(x) * spacing, origin + static_cast<float>(y) * spacing, z});
         }
     }
-    for (int z = 0; z < n; ++z) {
-        for (int x = 0; x < n; ++x) {
-            const uint32_t i00 = static_cast<uint32_t>(z * (n + 1) + x);
-            const uint32_t i10 = i00 + 1;
-            const uint32_t i01 = i00 + static_cast<uint32_t>(n + 1);
-            const uint32_t i11 = i01 + 1;
-            in.indices.insert(in.indices.end(), {i00, i01, i10, i10, i01, i11});
+    for (int x = 0; x < n; ++x) {
+        for (int y = 0; y < n; ++y) {
+            const uint32_t i00 = static_cast<uint32_t>(x * (n + 1) + y);
+            const uint32_t i01 = i00 + 1;                            // next along Y
+            const uint32_t i10 = i00 + static_cast<uint32_t>(n + 1); // next along X
+            const uint32_t i11 = i10 + 1;
+            in.indices.insert(in.indices.end(), {i00, i10, i01, i01, i10, i11});
         }
     }
     return in;
@@ -98,63 +99,66 @@ DropResult dropOnto(std::shared_ptr<const Shape> ground, const WorldTransform& g
 //    triangle proxy reported ShapeType::ConvexHull and got static_cast to ConvexHullShape).
 // --------------------------------------------------------------------------------------------------------
 void testRestingOnMeshAndHeightfield() {
-    auto mesh = cook::cookTriangleMesh(makeFlatGrid(8, 1.0f, 0.0f, -4.0f)).value;
-    std::vector<float> samples(9 * 9, 0.25f);
-    auto hf = std::make_shared<HeightFieldShape>(9, 9, 1.0f, 1.0f, samples);
-    auto box = std::make_shared<BoxShape>(Vec3{0.5f, 0.5f, 0.5f});
-    auto hull = makeHullBox(0.4f, 0.3f, 0.4f);
+    auto mesh = cook::cookTriangleMesh(makeFlatGrid(8, 100.0f, 0.0f, -400.0f)).value;
+    std::vector<float> samples(9 * 9, 25.0f);
+    auto hf = std::make_shared<HeightFieldShape>(9, 9, 100.0f, 100.0f, samples);
+    auto box = std::make_shared<BoxShape>(Vec3{50.0f, 50.0f, 50.0f});
+    auto hull = makeHullBox(40.0f, 40.0f, 30.0f);
 
     const WorldTransform meshTf = WorldTransform::identity();
-    const WorldTransform hfTf{{-4.0, 0.0, -4.0}, Quat::identity()};
+    const WorldTransform hfTf{{-400.0, -400.0, 0.0}, Quat::identity()};
 
     {
-        const auto r = dropOnto(mesh, meshTf, box, {{0.3, 1.5, 0.2}, Quat::identity()}, 120);
+        const auto r = dropOnto(mesh, meshTf, box, {{20.0, 30.0, 150.0}, Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.y - 0.5) < 0.03);
-        CHECK(r.lateSpeed < 0.05f);
+        CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+        CHECK(r.lateSpeed < 5.0f);
     }
     {
-        const auto r = dropOnto(mesh, meshTf, hull, {{-0.6, 1.5, 0.7}, Quat::identity()}, 120);
+        const auto r = dropOnto(mesh, meshTf, hull, {{70.0, -60.0, 150.0}, Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.y - 0.3) < 0.03);
-        CHECK(r.lateSpeed < 0.05f);
+        CHECK(std::fabs(r.pose.position.z - 30.0) < 3.0);
+        CHECK(r.lateSpeed < 5.0f);
     }
     {
-        const auto r = dropOnto(hf, hfTf, box, {{0.3, 1.5, 0.2}, Quat::identity()}, 120);
+        const auto r = dropOnto(hf, hfTf, box, {{20.0, 30.0, 150.0}, Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.y - 0.75) < 0.03);
-        CHECK(r.lateSpeed < 0.05f);
+        CHECK(std::fabs(r.pose.position.z - 75.0) < 3.0);
+        CHECK(r.lateSpeed < 5.0f);
     }
     {
-        const auto r = dropOnto(hf, hfTf, hull, {{-0.6, 1.5, 0.7}, Quat::identity()}, 120);
+        const auto r = dropOnto(hf, hfTf, hull, {{70.0, -60.0, 150.0}, Quat::identity()}, 120);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.y - 0.55) < 0.03);
-        CHECK(r.lateSpeed < 0.05f);
+        CHECK(std::fabs(r.pose.position.z - 55.0) < 3.0);
+        CHECK(r.lateSpeed < 5.0f);
     }
     {
         // Rotated box landing on an edge, cylinder and capsule (general GJK/EPA + capsule-triangle paths).
-        const auto r = dropOnto(mesh, meshTf, box, {{0.1, 2.0, -0.3}, Quat::fromEulerXYZ(0.5f, 0.3f, 0.2f)}, 180);
+        const Quat tilted = Quat::fromAxisAngle(Vec3::unitX(), 0.2f) * Quat::fromAxisAngle(Vec3::unitZ(), 0.3f)
+            * Quat::fromAxisAngle(Vec3::unitY(), 0.5f);
+        const auto r = dropOnto(mesh, meshTf, box, {{-30.0, 10.0, 200.0}, tilted}, 180);
         CHECK(r.finite);
-        CHECK(std::fabs(r.pose.position.y - 0.5) < 0.03);
-        const auto rc = dropOnto(mesh, meshTf, std::make_shared<CylinderShape>(0.3f, 0.4f), {{0.2, 1.5, 0.1}, Quat::identity()}, 120);
+        CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+        const auto rc = dropOnto(mesh, meshTf, std::make_shared<CylinderShape>(30.0f, 40.0f),
+                                 {{10.0, 20.0, 150.0}, Quat::identity()}, 120);
         CHECK(rc.finite);
-        CHECK(std::fabs(rc.pose.position.y - 0.4) < 0.03);
-        const auto rk = dropOnto(hf, hfTf, std::make_shared<CapsuleShape>(0.2f, 0.4f),
-                                 {{0.2, 1.5, 0.1}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 1.5707963f)}, 150);
+        CHECK(std::fabs(rc.pose.position.z - 40.0) < 3.0);
+        const auto rk = dropOnto(hf, hfTf, std::make_shared<CapsuleShape>(20.0f, 40.0f),
+                                 {{10.0, 20.0, 150.0}, Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 1.5707963f)}, 150);
         CHECK(rk.finite);
-        CHECK(std::fabs(rk.pose.position.y - 0.45) < 0.03);
+        CHECK(std::fabs(rk.pose.position.z - 45.0) < 3.0);
     }
 
     // Box resting flat across 4 coplanar triangles: one merged 4-point manifold, normal straight down.
     {
         std::vector<ContactManifold> ms;
-        collideShapes(*box, {{0.0f, 0.49f, 0.0f}, Quat::identity()}, *mesh, Transform::identity(), 0.02f, ms);
+        collideShapes(*box, {{0.0f, 0.0f, 49.0f}, Quat::identity()}, *mesh, Transform::identity(), 2.0f, ms);
         CHECK(ms.size() == 1);
         if (!ms.empty()) {
             CHECK(ms[0].pointCount == 4);
-            CHECK(ms[0].normal.y < -0.999f);
+            CHECK(ms[0].normal.z < -0.999f);
             for (uint8_t i = 0; i < ms[0].pointCount; ++i) {
-                CHECK(std::fabs(ms[0].points[i].separation + 0.01f) < 1e-3f);
+                CHECK(std::fabs(ms[0].points[i].separation + 1.0f) < 0.1f);
             }
         }
     }
@@ -165,36 +169,36 @@ void testRestingOnMeshAndHeightfield() {
 //    interior point (was 3 corners + centre, flickering).
 // --------------------------------------------------------------------------------------------------------
 void testBoxOnHullFourPoints() {
-    auto hull = makeHullBox(1.0f, 0.5f, 1.0f);
-    BoxShape box(Vec3{0.5f, 0.5f, 0.5f});
+    auto hull = makeHullBox(100.0f, 100.0f, 50.0f);
+    BoxShape box(Vec3{50.0f, 50.0f, 50.0f});
     for (int k = 0; k < 8; ++k) {
-        const float pen = 0.002f + 0.001f * static_cast<float>(k);
+        const float pen = 0.2f + 0.1f * static_cast<float>(k);
         const float yaw = 0.05f * static_cast<float>(k);
         std::vector<ContactManifold> ms;
         collideShapes(*hull, Transform::identity(), box,
-                      {{0.05f * static_cast<float>(k % 3), 1.0f - pen, 0.0f}, Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, yaw)},
-                      0.02f, ms);
+                      {{0.0f, 5.0f * static_cast<float>(k % 3), 100.0f - pen}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, yaw)},
+                      2.0f, ms);
         CHECK(ms.size() == 1);
         if (ms.empty()) continue;
         const auto& m = ms[0];
         CHECK(m.pointCount == 4);
-        CHECK(m.normal.y > 0.999f);
+        CHECK(m.normal.z > 0.999f);
         std::set<uint32_t> ids;
         for (uint8_t i = 0; i < m.pointCount; ++i) {
             ids.insert(m.points[i].featureId);
-            // Every contact is a box corner: |x|,|z| ~ 0.5 in the box frame (no interior EPA point).
+            // Every contact is a box corner: |x|,|y| ~ 50 in the box frame (no interior EPA point).
             const Vec3 local = m.points[i].localPointB;
-            CHECK(std::fabs(std::fabs(local.x) - 0.5f) < 1e-3f);
-            CHECK(std::fabs(std::fabs(local.z) - 0.5f) < 1e-3f);
-            CHECK(std::fabs(m.points[i].separation + pen) < 1e-3f);
+            CHECK(std::fabs(std::fabs(local.x) - 50.0f) < 0.1f);
+            CHECK(std::fabs(std::fabs(local.y) - 50.0f) < 0.1f);
+            CHECK(std::fabs(m.points[i].separation + pen) < 0.1f);
         }
         CHECK(ids.size() == m.pointCount);
     }
     // Speculative (separated) resting configuration also yields the full face patch.
     std::vector<ContactManifold> ms;
-    collideShapes(*hull, Transform::identity(), box, {{0.0f, 1.005f, 0.0f}, Quat::identity()}, 0.02f, ms);
+    collideShapes(*hull, Transform::identity(), box, {{0.0f, 0.0f, 100.5f}, Quat::identity()}, 2.0f, ms);
     CHECK(ms.size() == 1 && ms[0].pointCount == 4);
-    if (!ms.empty()) CHECK(std::fabs(ms[0].points[0].separation - 0.005f) < 1e-4f);
+    if (!ms.empty()) CHECK(std::fabs(ms[0].points[0].separation - 0.5f) < 1e-2f);
 }
 
 // --------------------------------------------------------------------------------------------------------
@@ -202,31 +206,31 @@ void testBoxOnHullFourPoints() {
 // --------------------------------------------------------------------------------------------------------
 std::shared_ptr<CompoundShape> makeChair() {
     std::vector<SubShape> parts;
-    auto leg = std::make_shared<BoxShape>(Vec3{0.05f, 0.25f, 0.05f});
-    const float lx[4] = {-0.25f, 0.25f, -0.25f, 0.25f};
-    const float lz[4] = {-0.25f, -0.25f, 0.25f, 0.25f};
+    auto leg = std::make_shared<BoxShape>(Vec3{5.0f, 5.0f, 25.0f});
+    const float lx[4] = {-25.0f, -25.0f, 25.0f, 25.0f};
+    const float ly[4] = {-25.0f, 25.0f, -25.0f, 25.0f};
     for (int i = 0; i < 4; ++i) {
         SubShape s;
         s.shape = leg;
-        s.localTransform.position = {lx[i], -0.25f, lz[i]};
+        s.localTransform.position = {lx[i], ly[i], -25.0f};
         parts.push_back(s);
     }
     SubShape seat;
-    seat.shape = std::make_shared<BoxShape>(Vec3{0.32f, 0.04f, 0.32f});
-    seat.localTransform.position = {0.0f, 0.04f, 0.0f};
+    seat.shape = std::make_shared<BoxShape>(Vec3{32.0f, 32.0f, 4.0f});
+    seat.localTransform.position = {0.0f, 0.0f, 4.0f};
     parts.push_back(seat);
     return std::make_shared<CompoundShape>(std::move(parts));
 }
 
 void testCompoundChair() {
     auto chair = makeChair();
-    auto floor = std::make_shared<BoxShape>(Vec3{10.0f, 0.5f, 10.0f});
+    auto floor = std::make_shared<BoxShape>(Vec3{1000.0f, 1000.0f, 50.0f});
 
-    // Narrow phase: chair standing on the floor, rotated about Y so lever-arm errors would show.
-    const Transform tfChair{{0.0f, 0.5f - 0.003f, 0.0f}, Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.7f)};
-    const Transform tfFloor{{0.0f, -0.5f, 0.0f}, Quat::identity()};
+    // Narrow phase: chair standing on the floor, rotated about Z so lever-arm errors would show.
+    const Transform tfChair{{0.0f, 0.0f, 50.0f - 0.3f}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7f)};
+    const Transform tfFloor{{0.0f, 0.0f, -50.0f}, Quat::identity()};
     std::vector<ContactManifold> ms;
-    collideShapes(*chair, tfChair, *floor, tfFloor, 0.02f, ms);
+    collideShapes(*chair, tfChair, *floor, tfFloor, 2.0f, ms);
     CHECK(ms.size() == 4);
     std::set<uint32_t> ids;
     size_t total = 0;
@@ -237,16 +241,16 @@ void testCompoundChair() {
             ++total;
             // localPointA must be expressed in the chair BODY frame (solver rotates it by the body rotation).
             const Vec3 back = tfChair.transformPoint(m.points[i].localPointA);
-            CHECK((back - m.points[i].worldPointA).length() < 1e-4f);
+            CHECK((back - m.points[i].worldPointA).length() < 1e-2f);
             const Vec3 backB = tfFloor.transformPoint(m.points[i].localPointB);
-            CHECK((backB - m.points[i].worldPointB).length() < 1e-4f);
+            CHECK((backB - m.points[i].worldPointB).length() < 1e-2f);
         }
     }
     CHECK(ids.size() == total);
 
     // Floor as A (compound on side B): same guarantees.
     ms.clear();
-    collideShapes(*floor, tfFloor, *chair, tfChair, 0.02f, ms);
+    collideShapes(*floor, tfFloor, *chair, tfChair, 2.0f, ms);
     CHECK(ms.size() == 4);
     ids.clear();
     total = 0;
@@ -254,18 +258,18 @@ void testCompoundChair() {
         for (uint8_t i = 0; i < m.pointCount; ++i) {
             ids.insert(m.points[i].featureId);
             ++total;
-            CHECK((tfChair.transformPoint(m.points[i].localPointB) - m.points[i].worldPointB).length() < 1e-4f);
+            CHECK((tfChair.transformPoint(m.points[i].localPointB) - m.points[i].worldPointB).length() < 1e-2f);
         }
     }
     CHECK(ids.size() == total);
 
     // Dynamics: the chair dropped on the floor stands still and upright.
-    const auto r = dropOnto(floor, {{0.0, -0.5, 0.0}, Quat::identity()}, chair,
-                            {{0.0, 0.8, 0.0}, Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 0.7f)}, 180);
+    const auto r = dropOnto(floor, {{0.0, 0.0, -50.0}, Quat::identity()}, chair,
+                            {{0.0, 0.0, 80.0}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7f)}, 180);
     CHECK(r.finite);
-    CHECK(std::fabs(r.pose.position.y - 0.5) < 0.03);
-    CHECK(r.pose.rotation.rotate(Vec3::unitY()).y > 0.999f);
-    CHECK(r.lateSpeed < 0.05f);
+    CHECK(std::fabs(r.pose.position.z - 50.0) < 3.0);
+    CHECK(r.pose.rotation.rotate(Vec3::unitZ()).z > 0.999f);
+    CHECK(r.lateSpeed < 5.0f);
 }
 
 // --------------------------------------------------------------------------------------------------------
@@ -273,27 +277,27 @@ void testCompoundChair() {
 //    outward normal (A -> B), never an inverted one.
 // --------------------------------------------------------------------------------------------------------
 void testTangentEpaNormal() {
-    auto hullA = makeHullBox(0.5f, 0.5f, 0.5f);
-    auto hullB = makeHullBox(0.5f, 0.5f, 0.5f);
-    const Vec3 dirs[6] = {{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+    auto hullA = makeHullBox(50.0f, 50.0f, 50.0f);
+    auto hullB = makeHullBox(50.0f, 50.0f, 50.0f);
+    const Vec3 dirs[6] = {{0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}};
     for (const Vec3& d : dirs) {
         for (int k = 0; k < 3; ++k) {
-            const Vec3 lateral = (math::abs(d.y) > 0.5f) ? Vec3{0.1f * static_cast<float>(k), 0.0f, -0.07f * static_cast<float>(k)}
-                                                         : Vec3{0.0f, 0.13f * static_cast<float>(k), 0.0f};
+            const Vec3 lateral = (math::abs(d.z) > 0.5f) ? Vec3{-7.0f * static_cast<float>(k), 10.0f * static_cast<float>(k), 0.0f}
+                                                         : Vec3{0.0f, 0.0f, 13.0f * static_cast<float>(k)};
             const Transform tfA = Transform::identity();
-            const Transform tfB{d * 1.0f + lateral, Quat::identity()}; // exactly touching
+            const Transform tfB{d * 100.0f + lateral, Quat::identity()}; // exactly touching
             const GjkConvex a = GjkConvex::fromShapeFull(*hullA, tfA);
             const GjkConvex b = GjkConvex::fromShapeFull(*hullB, tfB);
             const GjkResult g = gjkDistance(a, b);
-            CHECK(g.intersecting || g.coreDistance < 1e-4f);
+            CHECK(g.intersecting || g.coreDistance < 1e-2f);
             if (g.intersecting) {
                 EpaResult e{};
                 CHECK(epaPenetration(a, b, g, e));
                 CHECK(e.normal.dot(d) > 0.99f);
-                CHECK(e.depth < 1e-3f);
+                CHECK(e.depth < 0.1f);
             }
             std::vector<ContactManifold> ms;
-            collideShapes(*hullA, tfA, *hullB, tfB, 0.01f, ms);
+            collideShapes(*hullA, tfA, *hullB, tfB, 1.0f, ms);
             CHECK(ms.size() == 1);
             if (!ms.empty()) {
                 CHECK(ms[0].normal.dot(d) > 0.99f);
@@ -302,10 +306,10 @@ void testTangentEpaNormal() {
         }
     }
     // Sphere core exactly touching a hull face from below.
-    SphereShape s(0.25f);
+    SphereShape s(25.0f);
     std::vector<ContactManifold> ms;
-    collideShapes(*hullA, Transform::identity(), s, {{0.1f, -0.75f, 0.2f}, Quat::identity()}, 0.01f, ms);
-    CHECK(ms.size() == 1 && ms[0].normal.y < -0.99f);
+    collideShapes(*hullA, Transform::identity(), s, {{20.0f, 10.0f, -75.0f}, Quat::identity()}, 1.0f, ms);
+    CHECK(ms.size() == 1 && ms[0].normal.z < -0.99f);
 }
 
 // --------------------------------------------------------------------------------------------------------
@@ -313,49 +317,47 @@ void testTangentEpaNormal() {
 //    separating direction).
 // --------------------------------------------------------------------------------------------------------
 void testSpeculativeGapAccuracy() {
-    auto hull = makeHullBox(0.5f, 0.5f, 0.5f);
-    // Corner of B (rotated 45 deg about Z and X) above the top face of A.
-    const Quat rot = Quat::fromAxisAngle(Vec3{1.0f, 0.0f, 1.0f}.normalized(), 0.6154797f); // vertex down
-    const Vec3 lowest = rot.rotate(Vec3{0.0f, 0.0f, 0.0f});
-    (void)lowest;
-    // Measure B's lowest point along -Y from its support.
-    const Vec3 sup = rot.rotate(hull->support(rot.rotateInv(Vec3{0.0f, -1.0f, 0.0f})));
-    const float gap = 0.037f;
-    const Transform tfB{{0.1f, 0.5f - sup.y + gap, -0.05f}, rot};
+    auto hull = makeHullBox(50.0f, 50.0f, 50.0f);
+    // Corner of B (rotated about the X + Y diagonal) above the top face of A.
+    const Quat rot = Quat::fromAxisAngle(Vec3{1.0f, 1.0f, 0.0f}.normalized(), 0.6154797f); // vertex down
+    // Measure B's lowest point along -Z from its support.
+    const Vec3 sup = rot.rotate(hull->support(rot.rotateInv(Vec3{0.0f, 0.0f, -1.0f})));
+    const float gap = 3.7f;
+    const Transform tfB{{-5.0f, 10.0f, 50.0f - sup.z + gap}, rot};
     std::vector<ContactManifold> ms;
-    collideShapes(*hull, Transform::identity(), *hull, tfB, 0.1f, ms);
+    collideShapes(*hull, Transform::identity(), *hull, tfB, 10.0f, ms);
     CHECK(ms.size() == 1);
     if (!ms.empty()) {
         float minSep = 1e9f;
         for (uint8_t i = 0; i < ms[0].pointCount; ++i) minSep = math::min(minSep, ms[0].points[i].separation);
-        CHECK(std::fabs(minSep - gap) < 2e-4f);
-        CHECK(ms[0].normal.y > 0.999f);
+        CHECK(std::fabs(minSep - gap) < 2e-2f);
+        CHECK(ms[0].normal.z > 0.999f);
     }
 
-    // Edge-edge diagonal gap with a known analytic answer: two boxes offset diagonally in XZ.
+    // Edge-edge diagonal gap with a known analytic answer: two boxes offset diagonally in YZ.
     const GjkConvex a = GjkConvex::fromShapeFull(*hull, Transform::identity());
-    const GjkConvex b = GjkConvex::fromShapeFull(*hull, {{1.3f, 1.2f, 0.0f}, Quat::identity()});
+    const GjkConvex b = GjkConvex::fromShapeFull(*hull, {{0.0f, 130.0f, 120.0f}, Quat::identity()});
     const GjkResult g = gjkDistance(a, b);
     CHECK(!g.intersecting);
-    const float expected = std::sqrt(0.3f * 0.3f + 0.2f * 0.2f);
-    CHECK(std::fabs(g.coreDistance - expected) < 1e-4f);
-    CHECK((g.coreB - g.coreA).length() - expected < 1e-4f);
-    CHECK(std::fabs(g.coreA.x - 0.5f) < 1e-4f && std::fabs(g.coreA.y - 0.5f) < 1e-4f);
-    CHECK(g.normal.dot(Vec3{0.3f, 0.2f, 0.0f}.normalized()) > 0.9999f);
+    const float expected = std::sqrt(30.0f * 30.0f + 20.0f * 20.0f);
+    CHECK(std::fabs(g.coreDistance - expected) < 1e-2f);
+    CHECK((g.coreB - g.coreA).length() - expected < 1e-2f);
+    CHECK(std::fabs(g.coreA.y - 50.0f) < 1e-2f && std::fabs(g.coreA.z - 50.0f) < 1e-2f);
+    CHECK(g.normal.dot(Vec3{0.0f, 30.0f, 20.0f}.normalized()) > 0.9999f);
 
     // Capsule core vs box: exact gap through the core proxy, and a near-tangent pair converges.
-    CapsuleShape cap(0.2f, 0.5f);
-    BoxShape box(Vec3{0.5f, 0.5f, 0.5f});
+    CapsuleShape cap(20.0f, 50.0f);
+    BoxShape box(Vec3{50.0f, 50.0f, 50.0f});
     ms.clear();
     collideShapes(box, Transform::identity(), cap,
-                  {{0.0f, 0.5f + 0.2f + 0.05f, 0.0f}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 1.5707963f)}, 0.1f, ms);
+                  {{0.0f, 0.0f, 50.0f + 20.0f + 5.0f}, Quat::fromAxisAngle({1.0f, 0.0f, 0.0f}, 1.5707963f)}, 10.0f, ms);
     CHECK(ms.size() == 1);
     if (!ms.empty()) {
         CHECK(ms[0].pointCount == 2); // lying flat: segment clipped against the box face
-        for (uint8_t i = 0; i < ms[0].pointCount; ++i) CHECK(std::fabs(ms[0].points[i].separation - 0.05f) < 1e-4f);
+        for (uint8_t i = 0; i < ms[0].pointCount; ++i) CHECK(std::fabs(ms[0].points[i].separation - 5.0f) < 1e-2f);
     }
     const GjkConvex t1 = GjkConvex::fromShapeFull(box, Transform::identity());
-    const GjkConvex t2 = GjkConvex::fromShapeFull(box, {{1.0f + 1e-4f, 0.999f, 0.0f}, Quat::fromAxisAngle({0.0f, 1.0f, 0.0f}, 1e-3f)});
+    const GjkConvex t2 = GjkConvex::fromShapeFull(box, {{0.0f, 100.0f + 1e-2f, 99.9f}, Quat::fromAxisAngle({0.0f, 0.0f, 1.0f}, 1e-3f)});
     const GjkResult gt = gjkDistance(t1, t2);
     CHECK(gt.iterations < 64u);
 }
@@ -366,21 +368,21 @@ void testSpeculativeGapAccuracy() {
 // --------------------------------------------------------------------------------------------------------
 void testSphereTriangleDepth() {
     cook::MeshInput quad;
-    quad.vertices = {{-2.0f, 0.0f, -2.0f}, {2.0f, 0.0f, -2.0f}, {-2.0f, 0.0f, 2.0f}, {2.0f, 0.0f, 2.0f}};
+    quad.vertices = {{-200.0f, -200.0f, 0.0f}, {-200.0f, 200.0f, 0.0f}, {200.0f, -200.0f, 0.0f}, {200.0f, 200.0f, 0.0f}};
     quad.indices = {0, 2, 1, 1, 2, 3}; // shared diagonal (2-1) is an inactive flat seam
     auto mesh = cook::cookTriangleMesh(quad).value;
-    SphereShape sphere(0.5f);
-    // Centre 0.4 above the plane, 0.15 off the diagonal: for one triangle the closest feature is the seam.
+    SphereShape sphere(50.0f);
+    // Centre 40 cm above the plane, 15 cm off the diagonal: for one triangle the closest feature is the seam.
     const Vec3 onDiag{0.0f, 0.0f, 0.0f};
-    const Vec3 off = Vec3{1.0f, 0.0f, 1.0f}.normalized() * 0.15f;
-    const Transform tfS{onDiag + off + Vec3{0.0f, 0.4f, 0.0f}, Quat::identity()};
+    const Vec3 off = Vec3{1.0f, 1.0f, 0.0f}.normalized() * 15.0f;
+    const Transform tfS{onDiag + off + Vec3{0.0f, 0.0f, 40.0f}, Quat::identity()};
     std::vector<ContactManifold> ms;
-    collideShapes(sphere, tfS, *mesh, Transform::identity(), 0.02f, ms);
+    collideShapes(sphere, tfS, *mesh, Transform::identity(), 2.0f, ms);
     CHECK(!ms.empty());
     for (const auto& m : ms) {
-        CHECK(m.normal.y < -0.999f);
+        CHECK(m.normal.z < -0.999f);
         for (uint8_t i = 0; i < m.pointCount; ++i) {
-            CHECK(std::fabs(m.points[i].separation + 0.1f) < 1e-4f);
+            CHECK(std::fabs(m.points[i].separation + 10.0f) < 1e-2f);
         }
     }
 }
@@ -389,28 +391,29 @@ void testSphereTriangleDepth() {
 // 7. Heightfield: "infinite" rays (FLT_MAX / +inf) hit, and the 2D DDA matches the brute-force reference.
 // --------------------------------------------------------------------------------------------------------
 void testHeightfieldRaycast() {
-    constexpr uint32_t W = 33;
-    constexpr uint32_t H = 29;
+    constexpr uint32_t W = 29;
+    constexpr uint32_t H = 33;
     std::vector<float> samples(W * H);
-    for (uint32_t z = 0; z < H; ++z) {
+    for (uint32_t y = 0; y < H; ++y) {
         for (uint32_t x = 0; x < W; ++x) {
-            samples[z * W + x] = 1.5f * math::detSin(0.37f * static_cast<float>(x)) * math::detCos(0.23f * static_cast<float>(z))
-                + 0.05f * static_cast<float>((x * 7 + z * 13) % 5);
+            samples[y * W + x] = 150.0f * math::detSin(0.37f * static_cast<float>(y)) * math::detCos(0.23f * static_cast<float>(x))
+                + 5.0f * static_cast<float>((y * 7 + x * 13) % 5);
         }
     }
-    HeightFieldShape hf(W, H, 0.75f, 1.25f, samples);
+    HeightFieldShape hf(W, H, 125.0f, 75.0f, samples);
 
     // Infinite rays from far outside the bounds.
     const float infT[2] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity()};
     for (float maxT : infT) {
         LocalRayHit h{};
-        CHECK(hf.raycastLocal({10.0f, 1.0e6f, 12.0f}, {0.0f, -1.0f, 0.0f}, maxT, h));
+        CHECK(hf.raycastLocal({1200.0f, 1000.0f, 1.0e8f}, {0.0f, 0.0f, -1.0f}, maxT, h));
         LocalRayHit ref{};
-        CHECK(hf.raycastBruteForceLocal({10.0f, 1.0e6f, 12.0f}, {0.0f, -1.0f, 0.0f}, maxT, ref));
-        CHECK(std::fabs(h.t - ref.t) <= 1e-2f); // t ~ 1e6: float ulp is 0.06
+        CHECK(hf.raycastBruteForceLocal({1200.0f, 1000.0f, 1.0e8f}, {0.0f, 0.0f, -1.0f}, maxT, ref));
+        CHECK(std::fabs(h.t - ref.t) <= 1.0f); // t ~ 1e8 cm: float ulp is 8
         LocalRayHit h2{};
-        const Vec3 d2 = Vec3{1.0f, -0.3f, 0.8f}.normalized();
-        CHECK(hf.raycastLocal(Vec3{-200.0f, 60.0f, -160.0f}, d2, maxT, h2) == hf.raycastBruteForceLocal(Vec3{-200.0f, 60.0f, -160.0f}, d2, maxT, ref));
+        const Vec3 d2 = Vec3{0.8f, 1.0f, -0.3f}.normalized();
+        CHECK(hf.raycastLocal(Vec3{-16000.0f, -20000.0f, 6000.0f}, d2, maxT, h2)
+              == hf.raycastBruteForceLocal(Vec3{-16000.0f, -20000.0f, 6000.0f}, d2, maxT, ref));
     }
 
     // DDA vs brute force over many rays (diagonal, axis-aligned, grazing, starting inside / outside).
@@ -418,23 +421,23 @@ void testHeightfieldRaycast() {
     for (int i = 0; i < 400; ++i) {
         const float fi = static_cast<float>(i);
         const Vec3 origin{
-            -3.0f + 30.0f * (0.5f + 0.5f * math::detSin(fi * 1.7f)),
-            4.0f + 2.0f * math::detCos(fi * 0.9f),
-            -3.0f + 38.0f * (0.5f + 0.5f * math::detCos(fi * 1.3f)),
+            -300.0f + 3800.0f * (0.5f + 0.5f * math::detCos(fi * 1.3f)),
+            -300.0f + 3000.0f * (0.5f + 0.5f * math::detSin(fi * 1.7f)),
+            400.0f + 200.0f * math::detCos(fi * 0.9f),
         };
-        Vec3 dir{math::detSin(fi * 2.3f), -0.15f - 0.85f * (0.5f + 0.5f * math::detSin(fi * 0.7f)), math::detCos(fi * 3.1f)};
-        if (i % 10 == 0) dir = {1.0f, -0.05f, 0.0f};
-        if (i % 10 == 1) dir = {0.0f, -0.05f, -1.0f};
-        if (i % 10 == 2) dir = {0.0f, -1.0f, 0.0f};
+        Vec3 dir{math::detCos(fi * 3.1f), math::detSin(fi * 2.3f), -0.15f - 0.85f * (0.5f + 0.5f * math::detSin(fi * 0.7f))};
+        if (i % 10 == 0) dir = {0.0f, 1.0f, -0.05f};
+        if (i % 10 == 1) dir = {-1.0f, 0.0f, -0.05f};
+        if (i % 10 == 2) dir = {0.0f, 0.0f, -1.0f};
         dir = dir.normalized();
-        const float maxT = (i % 3 == 0) ? std::numeric_limits<float>::max() : 80.0f;
+        const float maxT = (i % 3 == 0) ? std::numeric_limits<float>::max() : 8000.0f;
         LocalRayHit a{}, b{};
         const bool ha = hf.raycastLocal(origin, dir, maxT, a);
         const bool hb = hf.raycastBruteForceLocal(origin, dir, maxT, b);
         CHECK(ha == hb);
         if (ha && hb) {
-            CHECK(std::fabs(a.t - b.t) < 1e-4f);
-            CHECK(a.subIndex == b.subIndex || std::fabs(a.t - b.t) < 1e-5f);
+            CHECK(std::fabs(a.t - b.t) < 1e-2f);
+            CHECK(a.subIndex == b.subIndex || std::fabs(a.t - b.t) < 1e-3f);
             ++compared;
         }
     }
@@ -443,22 +446,22 @@ void testHeightfieldRaycast() {
 
     // Query box far outside / huge never hits float->int UB and enumerates the clamped range only.
     uint32_t count = 0;
-    hf.queryAabbLocal({{-1e30f, -1e30f, -1e30f}, {1e30f, 1e30f, 1e30f}},
+    hf.queryAabbLocal({{-1e32f, -1e32f, -1e32f}, {1e32f, 1e32f, 1e32f}},
                       [&](const Vec3&, const Vec3&, const Vec3&, uint32_t) { ++count; });
     CHECK(count == (W - 1) * (H - 1) * 2);
 
     // Active edges: flat terrain => interior seams inactive, borders active; a sharp ridge stays active.
-    HeightFieldShape flat(4, 4, 1.0f, 1.0f, std::vector<float>(16, 0.0f));
+    HeightFieldShape flat(4, 4, 100.0f, 100.0f, std::vector<float>(16, 0.0f));
     const HeightFieldTriangle t00 = flat.cellTriangle(0, 0, 0);
-    CHECK((t00.activeEdges & 0x1u) != 0); // left border
-    CHECK((t00.activeEdges & 0x4u) != 0); // bottom border
+    CHECK((t00.activeEdges & 0x1u) != 0); // border y = 0
+    CHECK((t00.activeEdges & 0x4u) != 0); // border x = 0
     CHECK((t00.activeEdges & 0x2u) == 0); // flat diagonal
     const HeightFieldTriangle t11 = flat.cellTriangle(1, 1, 1);
     CHECK(t11.activeEdges == 0u);
     std::vector<float> ridge(16, 0.0f);
-    for (uint32_t z = 0; z < 4; ++z) ridge[z * 4 + 1] = 1.0f; // ridge along x = 1
-    HeightFieldShape ridged(4, 4, 1.0f, 1.0f, ridge);
-    CHECK((ridged.cellTriangle(1, 1, 0).activeEdges & 0x1u) != 0); // left edge of cell 1 sits on the ridge
+    for (uint32_t x = 0; x < 4; ++x) ridge[1 * 4 + x] = 100.0f; // ridge along y = 1
+    HeightFieldShape ridged(4, 4, 100.0f, 100.0f, ridge);
+    CHECK((ridged.cellTriangle(1, 1, 0).activeEdges & 0x1u) != 0); // edge y = 1 of cell (1, 1) sits on the ridge
 }
 
 // --------------------------------------------------------------------------------------------------------
@@ -466,10 +469,10 @@ void testHeightfieldRaycast() {
 // --------------------------------------------------------------------------------------------------------
 void testLongShapeCast() {
     SceneQueries scene;
-    auto wall = std::make_shared<BoxShape>(Vec3{0.005f, 5.0f, 5.0f});
+    auto wall = std::make_shared<BoxShape>(Vec3{500.0f, 0.5f, 500.0f});
     QueryBodyEntry e{};
     e.bodyId = BodyId{1, 1};
-    e.transform = {{500.0, 0.0, 0.0}, Quat::identity()};
+    e.transform = {{0.0, 50000.0, 0.0}, Quat::identity()};
     e.layer = BroadPhaseLayer::Static;
     e.filter = {CollisionChannel::WorldStatic, kAllChannelsMask, 0};
     e.simpleShape = wall;
@@ -480,19 +483,19 @@ void testLongShapeCast() {
     QueryFilter qf{};
     qf.filter = {CollisionChannel::WorldDynamic, kAllChannelsMask, 0};
 
-    SphereShape sphere(0.1f);
+    SphereShape sphere(10.0f);
     ShapeCastHit hit{};
-    CHECK(scene.shapeCast(sphere, {{0.0, 0.3, 0.2}, Quat::identity()}, {1.0f, 0.0f, 0.0f}, 1000.0f, qf, hit));
+    CHECK(scene.shapeCast(sphere, {{20.0, 0.0, 30.0}, Quat::identity()}, {0.0f, 1.0f, 0.0f}, 100000.0f, qf, hit));
     CHECK(hit.bodyId == e.bodyId);
-    CHECK(std::fabs(hit.fraction * 1000.0f - (500.0f - 0.005f - 0.1f)) < 0.01f);
-    CHECK(hit.normal.x < -0.999f);
-    CHECK(std::fabs(static_cast<float>(hit.position.x) - 499.995f) < 0.01f);
+    CHECK(std::fabs(hit.fraction * 100000.0f - (50000.0f - 0.5f - 10.0f)) < 1.0f);
+    CHECK(hit.normal.y < -0.999f);
+    CHECK(std::fabs(static_cast<float>(hit.position.y) - 49999.5f) < 1.0f);
 
     // Box hitting the wall's vertical edge obliquely: the GJK witness normal at TOI, not a centre ray.
-    BoxShape cube(Vec3{0.25f, 0.25f, 0.25f});
-    const Vec3 dir = Vec3{1.0f, 0.0f, 0.4f}.normalized();
+    BoxShape cube(Vec3{25.0f, 25.0f, 25.0f});
+    const Vec3 dir = Vec3{0.4f, 1.0f, 0.0f}.normalized();
     ShapeCastHit hb{};
-    CHECK(scene.shapeCast(cube, {{0.0, 0.0, -205.0}, Quat::identity()}, dir, 1000.0f, qf, hb));
+    CHECK(scene.shapeCast(cube, {{-20500.0, 0.0, 0.0}, Quat::identity()}, dir, 100000.0f, qf, hb));
     if (hb.bodyId == e.bodyId) {
         CHECK(hb.normal.dot(dir) < 0.0f);
         CHECK(std::fabs(hb.normal.length() - 1.0f) < 1e-4f);
@@ -500,17 +503,17 @@ void testLongShapeCast() {
 
     // Wall behind the start is never reported; overlapping response and trigger shapes do not block.
     ShapeCastHit back{};
-    CHECK(!scene.shapeCast(sphere, {{0.0, 0.0, 0.0}, Quat::identity()}, {-1.0f, 0.0f, 0.0f}, 1000.0f, qf, back));
+    CHECK(!scene.shapeCast(sphere, {{0.0, 0.0, 0.0}, Quat::identity()}, {0.0f, -1.0f, 0.0f}, 100000.0f, qf, back));
     QueryFilter overlapOnly = qf;
     overlapOnly.filter = {CollisionChannel::WorldDynamic, kNoChannelsMask, kAllChannelsMask};
     ShapeCastHit ov{};
-    CHECK(!scene.shapeCast(sphere, {{0.0, 0.3, 0.2}, Quat::identity()}, {1.0f, 0.0f, 0.0f}, 1000.0f, overlapOnly, ov));
+    CHECK(!scene.shapeCast(sphere, {{20.0, 0.0, 30.0}, Quat::identity()}, {0.0f, 1.0f, 0.0f}, 100000.0f, overlapOnly, ov));
 
     // Mesh target: sweep straight down onto a mesh floor far below.
-    auto mesh = cook::cookTriangleMesh(makeFlatGrid(4, 2.0f, 0.0f, -4.0f)).value;
+    auto mesh = cook::cookTriangleMesh(makeFlatGrid(4, 200.0f, 0.0f, -400.0f)).value;
     QueryBodyEntry me{};
     me.bodyId = BodyId{2, 1};
-    me.transform = {{0.0, -300.0, 0.0}, Quat::identity()};
+    me.transform = {{0.0, 0.0, -30000.0}, Quat::identity()};
     me.layer = BroadPhaseLayer::Static;
     me.filter = e.filter;
     me.simpleShape = mesh;
@@ -519,10 +522,10 @@ void testLongShapeCast() {
         scene.upsertBody(me);
     }
     ShapeCastHit mh{};
-    CHECK(scene.shapeCast(sphere, {{0.3, 0.0, 0.7}, Quat::identity()}, {0.0f, -1.0f, 0.0f}, 400.0f, qf, mh));
+    CHECK(scene.shapeCast(sphere, {{70.0, 30.0, 0.0}, Quat::identity()}, {0.0f, 0.0f, -1.0f}, 40000.0f, qf, mh));
     CHECK(mh.bodyId == me.bodyId);
-    CHECK(std::fabs(mh.fraction * 400.0f - 299.9f) < 0.01f);
-    CHECK(mh.normal.y > 0.999f);
+    CHECK(std::fabs(mh.fraction * 40000.0f - 29990.0f) < 1.0f);
+    CHECK(mh.normal.z > 0.999f);
 }
 
 // --------------------------------------------------------------------------------------------------------
@@ -533,11 +536,11 @@ std::shared_ptr<TriangleMeshShape> makeChainMesh(uint32_t depth) {
     std::vector<Vec3> verts;
     std::vector<MeshTriangle> tris;
     for (uint32_t i = 0; i <= depth; ++i) {
-        const float x = static_cast<float>(i);
+        const float y = 100.0f * static_cast<float>(i);
         const uint32_t b = static_cast<uint32_t>(verts.size());
-        verts.push_back({x, 0.0f, 0.0f});
-        verts.push_back({x, 0.0f, 1.0f});
-        verts.push_back({x + 0.9f, 0.0f, 0.0f});
+        verts.push_back({0.0f, y, 0.0f});
+        verts.push_back({100.0f, y, 0.0f});
+        verts.push_back({0.0f, y + 90.0f, 0.0f});
         MeshTriangle t{};
         t.i0 = b;
         t.i1 = b + 1;
@@ -568,19 +571,19 @@ void testDeepBvh() {
         const bool expectUsable = (depth * 7u + 1u) <= static_cast<uint32_t>(TriangleMeshShape::kTraversalStackSize);
         CHECK(mesh->bvh8Usable() == expectUsable);
         uint32_t found = 0;
-        mesh->queryAabbLocal(mesh->localBounds().expanded(0.1f), [&](uint32_t) { ++found; });
+        mesh->queryAabbLocal(mesh->localBounds().expanded(10.0f), [&](uint32_t) { ++found; });
         CHECK(found == depth + 1);
         // The deepest triangle is still reachable by a ray.
         LocalRayHit h{}, ref{};
-        const Vec3 o{static_cast<float>(depth) + 0.2f, 1.0f, 0.2f};
-        CHECK(mesh->raycastLocal(o, {0.0f, -1.0f, 0.0f}, 5.0f, h));
-        CHECK(mesh->raycastBruteForceLocal(o, {0.0f, -1.0f, 0.0f}, 5.0f, ref));
+        const Vec3 o{20.0f, 100.0f * static_cast<float>(depth) + 20.0f, 100.0f};
+        CHECK(mesh->raycastLocal(o, {0.0f, 0.0f, -1.0f}, 500.0f, h));
+        CHECK(mesh->raycastBruteForceLocal(o, {0.0f, 0.0f, -1.0f}, 500.0f, ref));
         CHECK(h.subIndex == ref.subIndex && h.subIndex == depth);
     }
     // Cooked meshes are validated as usable; SIMD overlap traversal returns identical sets on all backends.
-    auto grid = cook::cookTriangleMesh(makeFlatGrid(24, 0.5f, 0.0f, -6.0f)).value;
+    auto grid = cook::cookTriangleMesh(makeFlatGrid(24, 50.0f, 0.0f, -600.0f)).value;
     CHECK(grid->bvh8Usable() && grid->bvh4Usable());
-    const Aabb3f q{{-1.3f, -0.5f, 0.2f}, {2.1f, 0.5f, 3.3f}};
+    const Aabb3f q{{20.0f, -130.0f, -50.0f}, {330.0f, 210.0f, 50.0f}};
     std::vector<uint32_t> ref;
     grid->queryAabbLocal(q, [&](uint32_t t) { ref.push_back(t); }, CpuBackend::scalar);
     CHECK(!ref.empty());
@@ -593,7 +596,7 @@ void testDeepBvh() {
 
     // refitVertices recomputes active edges: folding a flat quad into a ridge activates its shared edge.
     cook::MeshInput quad;
-    quad.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {1, 0, 1}};
+    quad.vertices = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}, {100, 100, 0}};
     quad.indices = {0, 2, 1, 1, 2, 3};
     auto qm = cook::cookTriangleMesh(quad).value;
     bool anyInactive = false;
@@ -601,7 +604,7 @@ void testDeepBvh() {
     CHECK(anyInactive);
     std::vector<Vec3> folded = qm->vertices();
     for (auto& v : folded) {
-        if (v.x + v.z > 1.5f || v.x + v.z < 0.5f) v.y = -0.5f; // far corners drop: shared diagonal is a ridge
+        if (v.x + v.y > 150.0f || v.x + v.y < 50.0f) v.z = -50.0f; // far corners drop: shared diagonal is a ridge
     }
     CHECK(qm->refitVertices(folded));
     for (const auto& t : qm->triangles()) CHECK(t.activeEdges == 0x7u);
@@ -612,12 +615,12 @@ void testDeepBvh() {
 // --------------------------------------------------------------------------------------------------------
 void testConcurrentQueries() {
     SceneQueries scene;
-    auto box = std::make_shared<BoxShape>(Vec3{0.5f, 0.5f, 0.5f});
+    auto box = std::make_shared<BoxShape>(Vec3{50.0f, 50.0f, 50.0f});
     QueryBodyEntry ground{};
     ground.bodyId = BodyId{0, 1};
     ground.layer = BroadPhaseLayer::Static;
-    ground.simpleShape = std::make_shared<BoxShape>(Vec3{50.0f, 0.5f, 50.0f});
-    ground.transform = {{0.0, -0.5, 0.0}, Quat::identity()};
+    ground.simpleShape = std::make_shared<BoxShape>(Vec3{5000.0f, 5000.0f, 50.0f});
+    ground.transform = {{0.0, 0.0, -50.0}, Quat::identity()};
     {
         auto lock = scene.lockForWrite();
         scene.upsertBody(ground);
@@ -630,7 +633,8 @@ void testConcurrentQueries() {
             e.bodyId = BodyId{1 + (i % 300), 1};
             e.layer = BroadPhaseLayer::Dynamic;
             e.simpleShape = box;
-            e.transform = {{static_cast<double>(i % 40), 10.0 + static_cast<double>(i % 7), 0.0}, Quat::identity()};
+            e.transform = {{0.0, 100.0 * static_cast<double>(i % 40), 1000.0 + 100.0 * static_cast<double>(i % 7)},
+                           Quat::identity()};
             auto lock = scene.lockForWrite();
             if (i % 5 == 4) scene.removeBody(e.bodyId);
             else scene.upsertBody(e);
@@ -643,7 +647,7 @@ void testConcurrentQueries() {
             QueryFilter qf{};
             while (!stop.load()) {
                 RaycastHit h{};
-                if (!scene.raycast({20.0 + r, 50.0, 30.0}, {0.0f, -1.0f, 0.0f}, 100.0f, qf, h)) {
+                if (!scene.raycast({3000.0, 100.0 * (20.0 + r), 5000.0}, {0.0f, 0.0f, -1.0f}, 10000.0f, qf, h)) {
                     ++misses;
                 }
             }
@@ -660,10 +664,10 @@ void testConcurrentQueries() {
 void testBroadPhase() {
     MultiLayerBroadPhase bp;
     for (uint32_t i = 0; i < 20; ++i) {
-        const Vec3d c{static_cast<double>(i) * 0.5, 0.0, 0.0};
-        bp.insert(BroadPhaseLayer::Dynamic, BodyId{i, 1}, Aabb3d::fromCenterExtents(c, {0.4, 0.4, 0.4}));
+        const Vec3d c{0.0, static_cast<double>(i) * 50.0, 0.0};
+        bp.insert(BroadPhaseLayer::Dynamic, BodyId{i, 1}, Aabb3d::fromCenterExtents(c, {40.0, 40.0, 40.0}));
     }
-    bp.insert(BroadPhaseLayer::Static, BodyId{100, 1}, Aabb3d::fromCenterExtents({0.0, -1.0, 0.0}, {100.0, 0.7, 1.0}));
+    bp.insert(BroadPhaseLayer::Static, BodyId{100, 1}, Aabb3d::fromCenterExtents({0.0, 0.0, -100.0}, {100.0, 10000.0, 70.0}));
     for (uint32_t i = 0; i < 20; i += 3) bp.remove(BroadPhaseLayer::Dynamic, BodyId{i, 1});
     std::vector<BroadPhasePair> pairs;
     bp.computeOverlappingPairs(pairs);
@@ -689,12 +693,14 @@ void testBroadPhase() {
 // 12. Mesh feature ids are unique per body pair and stable across frames; deterministic narrow phase.
 // --------------------------------------------------------------------------------------------------------
 void testMeshFeatureIds() {
-    auto mesh = cook::cookTriangleMesh(makeFlatGrid(6, 0.5f, 0.0f, -1.5f)).value;
-    auto hull = makeHullBox(0.6f, 0.3f, 0.45f);
-    const Transform tf{{0.1f, 0.29f, 0.05f}, Quat::fromEulerXYZ(0.08f, 0.4f, 0.05f)};
+    auto mesh = cook::cookTriangleMesh(makeFlatGrid(6, 50.0f, 0.0f, -150.0f)).value;
+    auto hull = makeHullBox(45.0f, 60.0f, 30.0f);
+    const Quat rot = Quat::fromAxisAngle(Vec3::unitX(), 0.05f) * Quat::fromAxisAngle(Vec3::unitZ(), 0.4f)
+        * Quat::fromAxisAngle(Vec3::unitY(), 0.08f);
+    const Transform tf{{5.0f, 10.0f, 29.0f}, rot};
     std::vector<ContactManifold> a, b;
-    collideShapes(*hull, tf, *mesh, Transform::identity(), 0.02f, a);
-    collideShapes(*hull, tf, *mesh, Transform::identity(), 0.02f, b);
+    collideShapes(*hull, tf, *mesh, Transform::identity(), 2.0f, a);
+    collideShapes(*hull, tf, *mesh, Transform::identity(), 2.0f, b);
     CHECK(!a.empty());
     CHECK(a.size() == b.size());
     std::set<uint32_t> ids;
@@ -712,19 +718,19 @@ void testMeshFeatureIds() {
 }
 
 // --------------------------------------------------------------------------------------------------------
-// 13. Small hulls keep their real volume / mass (no absolute 1e-6 m^3 floor); strided refit.
+// 13. Small hulls keep their real volume / mass (no absolute volume floor); strided refit.
 // --------------------------------------------------------------------------------------------------------
 void testSmallHullMassAndStridedRefit() {
-    auto tiny = makeHullBox(0.002f, 0.002f, 0.002f); // 4 mm cube: 6.4e-8 m^3
+    auto tiny = makeHullBox(0.2f, 0.2f, 0.2f); // 4 mm cube: 0.064 cm^3
     CHECK(tiny != nullptr);
     if (tiny) {
-        CHECK(std::fabs(tiny->volume() - 6.4e-8f) < 1e-9f);
-        const MassProperties mp = tiny->computeMassProperties(1000.0f);
+        CHECK(std::fabs(tiny->volume() - 0.064f) < 1e-3f);
+        const MassProperties mp = tiny->computeMassProperties(1e-3f); // water, kg/cm^3
         CHECK(std::fabs(mp.mass - 6.4e-5f) < 1e-6f);
         CHECK(mp.inertia.matrix.c0.x > 0.0f);
     }
-    auto big = makeHullBox(1.0f, 2.0f, 3.0f);
-    CHECK(std::fabs(big->volume() - 48.0f) < 1e-3f);
+    auto big = makeHullBox(300.0f, 100.0f, 200.0f);
+    CHECK(std::fabs(big->volume() - 4.8e7f) < 1e3f);
 
     // Strided refit (interleaved position + extra payload) equals the packed refit.
     struct Particle {
@@ -732,18 +738,18 @@ void testSmallHullMassAndStridedRefit() {
         float mass;
         Vec3 vel;
     };
-    auto a = cook::cookTriangleMesh(makeFlatGrid(3, 1.0f, 0.0f, 0.0f)).value;
-    auto b = cook::cookTriangleMesh(makeFlatGrid(3, 1.0f, 0.0f, 0.0f)).value;
+    auto a = cook::cookTriangleMesh(makeFlatGrid(3, 100.0f, 0.0f, 0.0f)).value;
+    auto b = cook::cookTriangleMesh(makeFlatGrid(3, 100.0f, 0.0f, 0.0f)).value;
     std::vector<Vec3> packed = a->vertices();
     std::vector<Particle> inter(packed.size());
     for (size_t i = 0; i < packed.size(); ++i) {
-        packed[i].y = 0.1f * static_cast<float>(i % 3);
+        packed[i].z = 10.0f * static_cast<float>(i % 3);
         inter[i] = Particle{packed[i], 1.0f, Vec3::zero()};
     }
     CHECK(a->refitVertices(packed));
     CHECK(b->refitVertices(&inter[0].pos, inter.size(), sizeof(Particle)));
     bool same = true;
-    for (size_t i = 0; i < packed.size(); ++i) same &= (a->vertices()[i].y == b->vertices()[i].y);
+    for (size_t i = 0; i < packed.size(); ++i) same &= (a->vertices()[i].z == b->vertices()[i].z);
     CHECK(same);
     CHECK(!b->refitVertices(&inter[0].pos, inter.size(), 4)); // stride smaller than a Vec3 is rejected
 }

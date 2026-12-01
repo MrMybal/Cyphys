@@ -205,7 +205,7 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
 
 MassProperties TriangleMeshShape::computeMassProperties(float density) const noexcept {
     const Vec3 e = bounds_.extents();
-    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, math::kEpsilon);
+    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
@@ -226,7 +226,7 @@ bool TriangleMeshShape::intersectTriangleRay(
     const Vec3 e2 = v2 - v0;
     const Vec3 pvec = dir.cross(e2);
     const float det = e1.dot(pvec);
-    if (cyskalyr::abs(det) <= 1e-10f) {
+    if (cyskalyr::abs(det) <= 1e-6f) { // cm^2 (dir is unit)
         return false;
     }
     const float invDet = 1.0f / det;
@@ -262,7 +262,7 @@ bool TriangleMeshShape::intersectTriangleRay(
         return false;
     }
 
-    Vec3 n = e1.cross(e2).normalized(Vec3::unitY());
+    Vec3 n = e1.cross(e2).normalized(Vec3::unitZ());
     if (n.dot(dir) > 0.0f) {
         n = -n;
     }
@@ -552,7 +552,7 @@ bool TriangleMeshShape::refitVertices(const Vec3* base, size_t vertexCount, size
         vertices_[i] = v;
         newRootBounds.expand(v);
     }
-    bounds_ = newRootBounds.isValid() ? newRootBounds : Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+    bounds_ = newRootBounds.isValid() ? newRootBounds : Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
 
     auto leafBounds = [&](uint32_t first, uint32_t count) noexcept -> Aabb3f {
         Aabb3f b = Aabb3f::empty();

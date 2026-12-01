@@ -4,6 +4,25 @@ Ready-to-consume CMake package reference for integrating **Cyphys v0.1.0** into 
 
 ---
 
+## 0. Frame and Units
+
+Cyphys works in Cyngine's frame and unit, the convention of CySkalyr and of every Cyngine library. Nothing is converted at the boundary with Cyprisme or another Cyngine library.
+
+| Quantity | Unit |
+| --- | --- |
+| Axes | +X forward, +Y right, +Z up, left-handed (a positive turn about +Z takes +X to +Y) |
+| Length, position | cm (1 unit = 1 cm) |
+| Mass, time, angle | kg, s, rad |
+| Velocity, acceleration | cm/s, cm/s² (default gravity: (0, 0, -981)) |
+| Force | kg·cm/s² (1 N = 100) |
+| Linear impulse | kg·cm/s (1 N·s = 100) |
+| Torque | kg·cm²/s² (1 N·m = 10⁴) |
+| Moment of inertia | kg·cm² (10⁴ times the value in kg·m²) |
+| Density | kg/cm³ (water: 10⁻³; default 10⁻⁶ = 1 kg/m³) |
+| Spring stiffness, damping | kg/s² (same number as N/m), kg/s (same number as N·s/m) |
+
+Capsules and cylinders lie along their local Z axis. A height field is a grid in its local XY plane with heights along Z. The vehicle chassis frame is +X forward, +Y right, +Z up, and a positive steer angle turns right. The front face of a triangle is the side its normal `cross(b - a, c - a)` points to (outward for closed meshes, up for ground): its vertices turn clockwise seen from the front. `cyphys/core/Units.h` lists every derived unit.
+
 ## 1. Installed Package Location & CMake Integration
 
 - Set **`CMAKE_PREFIX_PATH`** to the prefix chosen when installing Cyphys (for example, `build/install` in your checkout).

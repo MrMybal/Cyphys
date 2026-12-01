@@ -20,9 +20,9 @@ struct XpbdParticle {
 struct XpbdDistanceConstraint {
     uint32_t i = 0;
     uint32_t j = 0;
-    float restLength = 0.1f;
-    float initialRestLength = 0.1f;
-    float compliance = 0.0f;          // alpha = 1 / stiffness (0 = infinitely stiff)
+    float restLength = 10.0f; // cm
+    float initialRestLength = 10.0f;
+    float compliance = 0.0f;          // alpha = 1 / stiffness, s^2/kg (0 = infinitely stiff)
 };
 
 /// 3D volumetric tetrahedron constraint preserving signed volume (for squishy 3D soft bodies / tires / cushions).
@@ -32,7 +32,7 @@ struct XpbdTetrahedronConstraint {
     uint32_t i2 = 0;
     uint32_t i3 = 0;
     float restVolume = 0.0f;
-    float compliance = 0.0f;
+    float compliance = 0.0f; // cm^4.s^2/kg on the volume (10^8 times the value in m^4.s^2/kg)
 };
 
 /// Attaches a soft-body particle to a rigid body or skeletal bone at a body-local anchor.
@@ -48,7 +48,7 @@ struct XpbdSettings {
     uint32_t substeps = 6;
     uint32_t constraintIterations = 3;
     float damping = 0.02f;
-    float particleRadius = 0.04f;
+    float particleRadius = 4.0f; // cm
     float friction = 0.45f;
     bool coupleWithRigidBodies = true;
 
@@ -74,7 +74,8 @@ class XpbdSoftBody {
 public:
     explicit XpbdSoftBody(const WorldPos& origin = WorldPos::zero(), const XpbdSettings& settings = {});
 
-    /// Builds a cloth grid in the XZ plane starting at origin (optionally pinning the top edge).
+    /// Builds a horizontal cloth grid (XY plane) at the local origin: column c at y = c * spacing, row r at
+    /// x = r * spacing (cm); row 0 is pinned when pinTopRow. Compliances in s^2/kg (distance constraints).
     void buildClothGrid(
         uint32_t cols,
         uint32_t rows,

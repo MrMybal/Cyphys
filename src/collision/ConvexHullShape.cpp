@@ -25,7 +25,7 @@ ConvexHullShape::ConvexHullShape(
         bounds_.expand(v);
     }
     if (!bounds_.isValid()) {
-        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
     // Keep the cooked volume as is (tiny hulls, e.g. a 4 mm cube = 6.4e-8 m^3, are legitimate). Only a
     // non-finite or non-positive volume is replaced, by a floor relative to the hull's own size.
@@ -216,7 +216,7 @@ bool ConvexHullShape::raycastLocal(
     }
 
     outHit.t = tEnter;
-    outHit.normal = (enterFace >= 0) ? faces_[static_cast<size_t>(enterFace)].normal : (-dir).normalized(Vec3::unitY());
+    outHit.normal = (enterFace >= 0) ? faces_[static_cast<size_t>(enterFace)].normal : (-dir).normalized(Vec3::unitZ());
     outHit.subIndex = (enterFace >= 0) ? static_cast<uint32_t>(enterFace) : 0u;
     outHit.materialSlotId = 0;
     return true;

@@ -26,9 +26,9 @@ struct RagdollBoneDesc {
     float swingLimitZ = 0.7f;
     float twistLower = -0.4f;
     float twistUpper = 0.4f;
-    float driveStiffness = 120.0f;
-    float driveDamping = 12.0f;
-    float maxDriveTorque = 300.0f;
+    float driveStiffness = 1.2e6f; // kg.cm^2/s^2 per rad (120 N.m/rad)
+    float driveDamping = 1.2e5f; // kg.cm^2/s per rad (12 N.m.s/rad)
+    float maxDriveTorque = 3.0e6f; // kg.cm^2/s^2 (300 N.m)
 };
 
 /// Articulated physical skeleton built from rigid bodies + ConeTwist/Hinge joints with animation pose motor drive.

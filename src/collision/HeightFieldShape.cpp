@@ -26,7 +26,7 @@ bool rayTriangleMT(
     const Vec3 e2 = v2 - v0;
     const Vec3 pvec = dir.cross(e2);
     const float det = e1.dot(pvec);
-    if (cyskalyr::abs(det) <= 1e-10f) {
+    if (cyskalyr::abs(det) <= 1e-6f) { // cm^2 (dir is unit)
         return false;
     }
     const float invDet = 1.0f / det;
@@ -45,7 +45,7 @@ bool rayTriangleMT(
         return false;
     }
     outT = t;
-    Vec3 n = e1.cross(e2).normalized(Vec3::unitY());
+    Vec3 n = e1.cross(e2).normalized(Vec3::unitZ());
     if (n.dot(dir) > 0.0f) {
         n = -n;
     }
@@ -70,12 +70,12 @@ HeightFieldShape::HeightFieldShape(
     uint32_t width,
     uint32_t height,
     float cellSizeX,
-    float cellSizeZ,
+    float cellSizeY,
     std::vector<float> samples)
     : width_(width),
       height_(height),
-      cellSizeX_((cyskalyr::max)(cellSizeX, 1e-4f)),
-      cellSizeZ_((cyskalyr::max)(cellSizeZ, 1e-4f)),
+      cellSizeX_((cyskalyr::max)(cellSizeX, 1e-2f)),
+      cellSizeY_((cyskalyr::max)(cellSizeY, 1e-2f)),
       samples_(std::move(samples)) {
     flags_ = ShapeFlag_ComplexCollision | ShapeFlag_VisibilityCollision;
     if (width_ >= 2 && height_ >= 2 && samples_.size() >= static_cast<size_t>(width_) * height_) {
@@ -85,99 +85,101 @@ HeightFieldShape::HeightFieldShape(
             minH = (cyskalyr::min)(minH, samples_[i]);
             maxH = (cyskalyr::max)(maxH, samples_[i]);
         }
-        bounds_.min = {0.0f, minH, 0.0f};
+        bounds_.min = {0.0f, 0.0f, minH};
         bounds_.max = {
             static_cast<float>(width_ - 1) * cellSizeX_,
+            static_cast<float>(height_ - 1) * cellSizeY_,
             maxH,
-            static_cast<float>(height_ - 1) * cellSizeZ_,
         };
     } else {
         // Not a usable grid: queries must treat it as empty.
         width_ = 0;
         height_ = 0;
-        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
 }
 
-float HeightFieldShape::sampleAt(uint32_t ix, uint32_t iz) const noexcept {
+float HeightFieldShape::sampleAt(uint32_t ix, uint32_t iy) const noexcept {
     if (width_ == 0 || height_ == 0 || samples_.empty()) {
         return 0.0f;
     }
     const uint32_t cx = (std::min)(ix, width_ - 1);
-    const uint32_t cz = (std::min)(iz, height_ - 1);
-    return samples_[static_cast<size_t>(cz) * width_ + cx];
+    const uint32_t cy = (std::min)(iy, height_ - 1);
+    return samples_[static_cast<size_t>(cy) * width_ + cx];
 }
 
-float HeightFieldShape::interpolateHeight(float x, float z) const noexcept {
+float HeightFieldShape::interpolateHeight(float x, float y) const noexcept {
     if (width_ < 2 || height_ < 2) {
         return 0.0f;
     }
     const float fx = cyskalyr::clamp(x / cellSizeX_, 0.0f, static_cast<float>(width_ - 1) - 1e-5f);
-    const float fz = cyskalyr::clamp(z / cellSizeZ_, 0.0f, static_cast<float>(height_ - 1) - 1e-5f);
+    const float fy = cyskalyr::clamp(y / cellSizeY_, 0.0f, static_cast<float>(height_ - 1) - 1e-5f);
     const uint32_t ix = static_cast<uint32_t>(cyskalyr::floor(fx));
-    const uint32_t iz = static_cast<uint32_t>(cyskalyr::floor(fz));
+    const uint32_t iy = static_cast<uint32_t>(cyskalyr::floor(fy));
     const float tx = fx - static_cast<float>(ix);
-    const float tz = fz - static_cast<float>(iz);
+    const float ty = fy - static_cast<float>(iy);
 
-    const float h00 = sampleAt(ix, iz);
-    const float h10 = sampleAt(ix + 1, iz);
-    const float h01 = sampleAt(ix, iz + 1);
-    const float h11 = sampleAt(ix + 1, iz + 1);
+    const float h00 = sampleAt(ix, iy);
+    const float h10 = sampleAt(ix + 1, iy);
+    const float h01 = sampleAt(ix, iy + 1);
+    const float h11 = sampleAt(ix + 1, iy + 1);
 
-    if (tx + tz <= 1.0f) {
-        return h00 + tx * (h10 - h00) + tz * (h01 - h00);
+    // The cell's diagonal runs from (ix + 1, iy) to (ix, iy + 1), as in cellTriangle.
+    if (ty + tx <= 1.0f) {
+        return h00 + ty * (h01 - h00) + tx * (h10 - h00);
     }
-    return h11 + (1.0f - tx) * (h01 - h11) + (1.0f - tz) * (h10 - h11);
+    return h11 + (1.0f - ty) * (h10 - h11) + (1.0f - tx) * (h01 - h11);
 }
 
 MassProperties HeightFieldShape::computeMassProperties(float density) const noexcept {
     const Vec3 e = bounds_.extents();
-    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, math::kEpsilon);
+    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
 
-Vec3 HeightFieldShape::gridPoint(int64_t ix, int64_t iz) const noexcept {
+Vec3 HeightFieldShape::gridPoint(int64_t ix, int64_t iy) const noexcept {
     return {
         static_cast<float>(ix) * cellSizeX_,
-        sampleAt(static_cast<uint32_t>(ix), static_cast<uint32_t>(iz)),
-        static_cast<float>(iz) * cellSizeZ_,
+        static_cast<float>(iy) * cellSizeY_,
+        sampleAt(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy)),
     };
 }
 
-// Cell (ix, iz) is split into T0 = (p00, p01, p10) and T1 = (p10, p01, p11) (CCW seen from +Y).
+// Cell (ix, iy) is split along its diagonal p10-p01 into T0 = (p00, p10, p01) and T1 = (p01, p10, p11):
+// cross(v1 - v0, v2 - v0) points up (+Z), clockwise seen from above.
 // For each local edge we look up the opposite vertex of the neighbouring triangle; the edge is active only
 // when that vertex lies strictly behind this triangle's plane (convex ridge). Border edges stay active so a
 // body sliding off the terrain edge never meets an invisible extension of the last triangle.
-uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iz, uint32_t which) const noexcept {
+uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t which) const noexcept {
     const int64_t x = ix;
-    const int64_t z = iz;
+    const int64_t y = iy;
     const int64_t lastX = static_cast<int64_t>(width_) - 1;
-    const int64_t lastZ = static_cast<int64_t>(height_) - 1;
+    const int64_t lastY = static_cast<int64_t>(height_) - 1;
 
     Vec3 v[3];
     bool hasNeighbor[3];
     int64_t opp[3][2];
     if (which == 0u) {
-        v[0] = gridPoint(x, z);
-        v[1] = gridPoint(x, z + 1);
-        v[2] = gridPoint(x + 1, z);
-        hasNeighbor[0] = (x >= 1);          // left edge (x = ix): cell (ix-1, iz).T1
-        opp[0][0] = x - 1; opp[0][1] = z + 1;
+        v[0] = gridPoint(x, y);
+        v[1] = gridPoint(x + 1, y);
+        v[2] = gridPoint(x, y + 1);
+        hasNeighbor[0] = (y >= 1);          // edge y = iy: cell (ix, iy-1).T1
+        opp[0][0] = x + 1; opp[0][1] = y - 1;
         hasNeighbor[1] = true;              // diagonal: same cell T1
-        opp[1][0] = x + 1; opp[1][1] = z + 1;
-        hasNeighbor[2] = (z >= 1);          // bottom edge (z = iz): cell (ix, iz-1).T1
-        opp[2][0] = x + 1; opp[2][1] = z - 1;
+        opp[1][0] = x + 1; opp[1][1] = y + 1;
+        hasNeighbor[2] = (x >= 1);          // edge x = ix: cell (ix-1, iy).T1
+        opp[2][0] = x - 1; opp[2][1] = y + 1;
     } else {
-        v[0] = gridPoint(x + 1, z);
-        v[1] = gridPoint(x, z + 1);
-        v[2] = gridPoint(x + 1, z + 1);
+        v[0] = gridPoint(x, y + 1);
+        v[1] = gridPoint(x + 1, y);
+        v[2] = gridPoint(x + 1, y + 1);
         hasNeighbor[0] = true;              // diagonal: same cell T0
-        opp[0][0] = x; opp[0][1] = z;
-        hasNeighbor[1] = (z + 2 <= lastZ);  // top edge (z = iz+1): cell (ix, iz+1).T0
-        opp[1][0] = x; opp[1][1] = z + 2;
-        hasNeighbor[2] = (x + 2 <= lastX);  // right edge (x = ix+1): cell (ix+1, iz).T0
-        opp[2][0] = x + 2; opp[2][1] = z;
+        opp[0][0] = x; opp[0][1] = y;
+        hasNeighbor[1] = (x + 2 <= lastX);  // edge x = ix+1: cell (ix+1, iy).T0
+        opp[1][0] = x + 2; opp[1][1] = y;
+        hasNeighbor[2] = (y + 2 <= lastY);  // edge y = iy+1: cell (ix, iy+1).T0
+        opp[2][0] = x; opp[2][1] = y + 2;
     }
 
     const Vec3 n = (v[1] - v[0]).cross(v[2] - v[0]).normalized();
@@ -193,21 +195,21 @@ uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iz, uint32_t 
     return mask;
 }
 
-HeightFieldTriangle HeightFieldShape::cellTriangle(uint32_t ix, uint32_t iz, uint32_t which) const noexcept {
+HeightFieldTriangle HeightFieldShape::cellTriangle(uint32_t ix, uint32_t iy, uint32_t which) const noexcept {
     HeightFieldTriangle t{};
     const int64_t x = ix;
-    const int64_t z = iz;
+    const int64_t y = iy;
     if (which == 0u) {
-        t.v[0] = gridPoint(x, z);
-        t.v[1] = gridPoint(x, z + 1);
-        t.v[2] = gridPoint(x + 1, z);
+        t.v[0] = gridPoint(x, y);
+        t.v[1] = gridPoint(x + 1, y);
+        t.v[2] = gridPoint(x, y + 1);
     } else {
-        t.v[0] = gridPoint(x + 1, z);
-        t.v[1] = gridPoint(x, z + 1);
-        t.v[2] = gridPoint(x + 1, z + 1);
+        t.v[0] = gridPoint(x, y + 1);
+        t.v[1] = gridPoint(x + 1, y);
+        t.v[2] = gridPoint(x + 1, y + 1);
     }
-    t.triId = (iz * (width_ - 1) + ix) * 2u + which;
-    t.activeEdges = computeActiveEdges(ix, iz, which);
+    t.triId = (iy * (width_ - 1) + ix) * 2u + which;
+    t.activeEdges = computeActiveEdges(ix, iy, which);
     return t;
 }
 
@@ -217,20 +219,20 @@ void HeightFieldShape::queryAabbLocal(
     if (width_ < 2 || height_ < 2 || !bounds_.overlaps(queryBox)) {
         return;
     }
-    int32_t minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+    int32_t minX = 0, maxX = 0, minY = 0, maxY = 0;
     if (!cellRange(queryBox.min.x, queryBox.max.x, cellSizeX_, width_ - 1, minX, maxX)
-        || !cellRange(queryBox.min.z, queryBox.max.z, cellSizeZ_, height_ - 1, minZ, maxZ)) {
+        || !cellRange(queryBox.min.y, queryBox.max.y, cellSizeY_, height_ - 1, minY, maxY)) {
         return;
     }
-    for (int32_t iz = minZ; iz <= maxZ; ++iz) {
+    for (int32_t iy = minY; iy <= maxY; ++iy) {
         for (int32_t ix = minX; ix <= maxX; ++ix) {
-            const Vec3 p00 = gridPoint(ix, iz);
-            const Vec3 p10 = gridPoint(ix + 1, iz);
-            const Vec3 p01 = gridPoint(ix, iz + 1);
-            const Vec3 p11 = gridPoint(ix + 1, iz + 1);
-            const uint32_t baseTri = (static_cast<uint32_t>(iz) * (width_ - 1) + static_cast<uint32_t>(ix)) * 2u;
-            callback(p00, p01, p10, baseTri);
-            callback(p10, p01, p11, baseTri + 1);
+            const Vec3 p00 = gridPoint(ix, iy);
+            const Vec3 p10 = gridPoint(ix + 1, iy);
+            const Vec3 p01 = gridPoint(ix, iy + 1);
+            const Vec3 p11 = gridPoint(ix + 1, iy + 1);
+            const uint32_t baseTri = (static_cast<uint32_t>(iy) * (width_ - 1) + static_cast<uint32_t>(ix)) * 2u;
+            callback(p00, p10, p01, baseTri);
+            callback(p01, p10, p11, baseTri + 1);
         }
     }
 }
@@ -241,15 +243,15 @@ void HeightFieldShape::queryTrianglesLocal(
     if (width_ < 2 || height_ < 2 || !bounds_.overlaps(queryBox)) {
         return;
     }
-    int32_t minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+    int32_t minX = 0, maxX = 0, minY = 0, maxY = 0;
     if (!cellRange(queryBox.min.x, queryBox.max.x, cellSizeX_, width_ - 1, minX, maxX)
-        || !cellRange(queryBox.min.z, queryBox.max.z, cellSizeZ_, height_ - 1, minZ, maxZ)) {
+        || !cellRange(queryBox.min.y, queryBox.max.y, cellSizeY_, height_ - 1, minY, maxY)) {
         return;
     }
-    for (int32_t iz = minZ; iz <= maxZ; ++iz) {
+    for (int32_t iy = minY; iy <= maxY; ++iy) {
         for (int32_t ix = minX; ix <= maxX; ++ix) {
-            callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iz), 0u));
-            callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iz), 1u));
+            callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), 0u));
+            callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), 1u));
         }
     }
 }
@@ -265,12 +267,12 @@ bool HeightFieldShape::raycastBruteForceLocal(
     bool hit = false;
     float bestT = maxT;
     LocalRayHit best{};
-    for (uint32_t iz = 0; iz + 1 < height_; ++iz) {
+    for (uint32_t iy = 0; iy + 1 < height_; ++iy) {
         for (uint32_t ix = 0; ix + 1 < width_; ++ix) {
             for (uint32_t w = 0; w < 2; ++w) {
-                const HeightFieldTriangle tri = cellTriangle(ix, iz, w);
+                const HeightFieldTriangle tri = cellTriangle(ix, iy, w);
                 float t = 0.0f;
-                Vec3 n = Vec3::unitY();
+                Vec3 n = Vec3::unitZ();
                 if (rayTriangleMT(tri.v[0], tri.v[1], tri.v[2], origin, dir, bestT, t, n)) {
                     if (!hit || t < bestT || (t == bestT && tri.triId < best.subIndex)) {
                         bestT = t;
@@ -306,7 +308,7 @@ bool HeightFieldShape::raycastLocal(
 
     // 1. Slab clip against slightly inflated bounds.
     const Vec3 ext = bounds_.extents();
-    const float pad = 1e-4f * (1.0f + (cyskalyr::max)(ext.x, (cyskalyr::max)(ext.y, ext.z)));
+    const float pad = 1e-4f * (100.0f + (cyskalyr::max)(ext.x, (cyskalyr::max)(ext.y, ext.z))); // 1 um + relative
     const Aabb3f box = bounds_.expanded(pad);
     float t0 = 0.0f;
     float t1 = (cyskalyr::min)(maxT, kHugeT);
@@ -330,14 +332,14 @@ bool HeightFieldShape::raycastLocal(
         }
     }
 
-    // 2. 2D DDA over the (x, z) cells.
+    // 2. 2D DDA over the (x, y) cells.
     const int32_t lastIx = static_cast<int32_t>(width_) - 2;
-    const int32_t lastIz = static_cast<int32_t>(height_) - 2;
+    const int32_t lastIy = static_cast<int32_t>(height_) - 2;
     const Vec3 pStart = origin + dir * t0;
     int32_t ix = static_cast<int32_t>(cyskalyr::clamp(cyskalyr::floor(pStart.x / cellSizeX_), 0.0f, static_cast<float>(lastIx)));
-    int32_t iz = static_cast<int32_t>(cyskalyr::clamp(cyskalyr::floor(pStart.z / cellSizeZ_), 0.0f, static_cast<float>(lastIz)));
+    int32_t iy = static_cast<int32_t>(cyskalyr::clamp(cyskalyr::floor(pStart.y / cellSizeY_), 0.0f, static_cast<float>(lastIy)));
     const int32_t stepX = (dir.x > 1e-30f) ? 1 : ((dir.x < -1e-30f) ? -1 : 0);
-    const int32_t stepZ = (dir.z > 1e-30f) ? 1 : ((dir.z < -1e-30f) ? -1 : 0);
+    const int32_t stepY = (dir.y > 1e-30f) ? 1 : ((dir.y < -1e-30f) ? -1 : 0);
 
     auto nextBoundaryT = [&](int32_t cell, int32_t step, float cellSize, float o, float d) noexcept -> float {
         if (step == 0) return kHugeT;
@@ -351,13 +353,13 @@ bool HeightFieldShape::raycastLocal(
     const int64_t maxSteps = static_cast<int64_t>(width_) + static_cast<int64_t>(height_) + 4;
     for (int64_t s = 0; s < maxSteps; ++s) {
         const float tExitX = nextBoundaryT(ix, stepX, cellSizeX_, origin.x, dir.x);
-        const float tExitZ = nextBoundaryT(iz, stepZ, cellSizeZ_, origin.z, dir.z);
-        const float cellExit = (cyskalyr::min)(tExitX, tExitZ);
+        const float tExitY = nextBoundaryT(iy, stepY, cellSizeY_, origin.y, dir.y);
+        const float cellExit = (cyskalyr::min)(tExitX, tExitY);
 
         for (uint32_t w = 0; w < 2; ++w) {
-            const HeightFieldTriangle tri = cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iz), w);
+            const HeightFieldTriangle tri = cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), w);
             float t = 0.0f;
-            Vec3 n = Vec3::unitY();
+            Vec3 n = Vec3::unitZ();
             if (rayTriangleMT(tri.v[0], tri.v[1], tri.v[2], origin, dir, bestT, t, n)) {
                 if (!hit || t < bestT || (t == bestT && tri.triId < best.subIndex)) {
                     bestT = t;
@@ -372,12 +374,12 @@ bool HeightFieldShape::raycastLocal(
 
         if (hit && bestT < cellExit) break; // later cells only hold larger t
         if (cellExit > t1) break;            // left the clipped segment
-        if (tExitX < tExitZ) {
+        if (tExitX < tExitY) {
             ix += stepX;
         } else {
-            iz += stepZ;
+            iy += stepY;
         }
-        if (ix < 0 || ix > lastIx || iz < 0 || iz > lastIz) break;
+        if (ix < 0 || ix > lastIx || iy < 0 || iy > lastIy) break;
     }
 
     if (hit) {

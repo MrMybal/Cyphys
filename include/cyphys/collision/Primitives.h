@@ -6,8 +6,9 @@ namespace cyphys {
 
 class SphereShape final : public Shape {
 public:
-    explicit SphereShape(float radius = 0.5f) noexcept
-        : radius_(math::max(radius, 1e-4f)) {
+    /// Radius in cm (at least 1e-2 cm).
+    explicit SphereShape(float radius = 50.0f) noexcept
+        : radius_(math::max(radius, 1e-2f)) {
         flags_ = ShapeFlag_SimpleCollision;
     }
 
@@ -24,7 +25,7 @@ public:
     [[nodiscard]] Vec3 support(const Vec3& dir) const noexcept override {
         const float lSq = dir.lengthSq();
         if (lSq <= math::kSmallEpsilon) {
-            return {radius_, 0.0f, 0.0f};
+            return {0.0f, radius_, 0.0f};
         }
         return dir * (radius_ / cyskalyr::sqrt(lSq));
     }
@@ -45,11 +46,12 @@ private:
 
 class BoxShape final : public Shape {
 public:
-    explicit BoxShape(const Vec3& halfExtents = {0.5f, 0.5f, 0.5f}) noexcept
+    /// Half extents in cm (each at least 1e-2 cm).
+    explicit BoxShape(const Vec3& halfExtents = {50.0f, 50.0f, 50.0f}) noexcept
         : halfExtents_{
-              math::max(halfExtents.x, 1e-4f),
-              math::max(halfExtents.y, 1e-4f),
-              math::max(halfExtents.z, 1e-4f),
+              math::max(halfExtents.x, 1e-2f),
+              math::max(halfExtents.y, 1e-2f),
+              math::max(halfExtents.z, 1e-2f),
           } {
         flags_ = ShapeFlag_SimpleCollision;
     }
@@ -85,11 +87,12 @@ private:
     Vec3 halfExtents_;
 };
 
-/// Capsule aligned along the local Y axis: cylinder segment [-halfHeight, +halfHeight] + hemispherical caps.
+/// Capsule aligned along the local Z axis (up): cylinder segment [-halfHeight, +halfHeight] + hemispherical
+/// caps. Radius and half height in cm.
 class CapsuleShape final : public Shape {
 public:
-    CapsuleShape(float radius = 0.5f, float halfHeight = 0.5f) noexcept
-        : radius_(math::max(radius, 1e-4f)), halfHeight_(math::max(halfHeight, 0.0f)) {
+    CapsuleShape(float radius = 50.0f, float halfHeight = 50.0f) noexcept
+        : radius_(math::max(radius, 1e-2f)), halfHeight_(math::max(halfHeight, 0.0f)) {
         flags_ = ShapeFlag_SimpleCollision;
     }
 
@@ -101,14 +104,14 @@ public:
     [[nodiscard]] float convexMargin() const noexcept override { return radius_; }
 
     [[nodiscard]] Aabb3f localBounds() const noexcept override {
-        return Aabb3f::fromCenterExtents(Vec3::zero(), {radius_, halfHeight_ + radius_, radius_});
+        return Aabb3f::fromCenterExtents(Vec3::zero(), {radius_, radius_, halfHeight_ + radius_});
     }
 
     [[nodiscard]] Vec3 support(const Vec3& dir) const noexcept override {
-        const Vec3 capCenter{0.0f, dir.y >= 0.0f ? halfHeight_ : -halfHeight_, 0.0f};
+        const Vec3 capCenter{0.0f, 0.0f, dir.z >= 0.0f ? halfHeight_ : -halfHeight_};
         const float lSq = dir.lengthSq();
         if (lSq <= math::kSmallEpsilon) {
-            return capCenter + Vec3{radius_, 0.0f, 0.0f};
+            return capCenter + Vec3{0.0f, radius_, 0.0f};
         }
         return capCenter + dir * (radius_ / cyskalyr::sqrt(lSq));
     }
@@ -128,11 +131,12 @@ private:
     float halfHeight_;
 };
 
-/// Cylinder aligned along the local Y axis: [-halfHeight, +halfHeight] with circular caps of radius.
+/// Cylinder aligned along the local Z axis (up): [-halfHeight, +halfHeight] with circular caps of radius.
+/// Radius and half height in cm.
 class CylinderShape final : public Shape {
 public:
-    CylinderShape(float radius = 0.5f, float halfHeight = 0.5f) noexcept
-        : radius_(math::max(radius, 1e-4f)), halfHeight_(math::max(halfHeight, 1e-4f)) {
+    CylinderShape(float radius = 50.0f, float halfHeight = 50.0f) noexcept
+        : radius_(math::max(radius, 1e-2f)), halfHeight_(math::max(halfHeight, 1e-2f)) {
         flags_ = ShapeFlag_SimpleCollision;
     }
 
@@ -143,17 +147,17 @@ public:
     [[nodiscard]] bool isConvex() const noexcept override { return true; }
 
     [[nodiscard]] Aabb3f localBounds() const noexcept override {
-        return Aabb3f::fromCenterExtents(Vec3::zero(), {radius_, halfHeight_, radius_});
+        return Aabb3f::fromCenterExtents(Vec3::zero(), {radius_, radius_, halfHeight_});
     }
 
     [[nodiscard]] Vec3 support(const Vec3& dir) const noexcept override {
-        const float y = dir.y >= 0.0f ? halfHeight_ : -halfHeight_;
-        const float xzSq = dir.x * dir.x + dir.z * dir.z;
-        if (xzSq <= math::kSmallEpsilon) {
-            return {radius_, y, 0.0f};
+        const float z = dir.z >= 0.0f ? halfHeight_ : -halfHeight_;
+        const float xySq = dir.y * dir.y + dir.x * dir.x;
+        if (xySq <= math::kSmallEpsilon) {
+            return {0.0f, radius_, z};
         }
-        const float inv = radius_ / cyskalyr::sqrt(xzSq);
-        return {dir.x * inv, y, dir.z * inv};
+        const float inv = radius_ / cyskalyr::sqrt(xySq);
+        return {dir.x * inv, dir.y * inv, z};
     }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;

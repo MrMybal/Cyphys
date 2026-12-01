@@ -8,6 +8,7 @@
 #include "cyphys/core/JobSystem.h"
 #include "cyphys/core/Status.h"
 #include "cyphys/core/Types.h"
+#include "cyphys/core/Units.h"
 #include "cyphys/core/Version.h"
 
 #include "cyphys/math/Bounds.h"

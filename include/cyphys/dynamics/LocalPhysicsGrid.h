@@ -12,7 +12,7 @@ struct LocalGridConfig {
     WorldTransform initialTransform = WorldTransform::identity();
     Vec3 initialLinearVelocity = Vec3::zero();
     Vec3 initialAngularVelocity = Vec3::zero();
-    Vec3 localGravity{0.0f, -9.81f, 0.0f};
+    Vec3 localGravity{0.0f, 0.0f, -kStandardGravity}; // cm/s^2
     /// Fraction [0..1] of ship linear acceleration transferred as fictitious inertial force inside the grid.
     float inertialTransferFactor = 1.0f;
     PhysicsWorldConfig worldConfig{};
@@ -65,7 +65,7 @@ private:
     Vec3 angularVelocity_ = Vec3::zero();
     Vec3 linearAcceleration_ = Vec3::zero();
     Vec3 angularAcceleration_ = Vec3::zero();
-    Vec3 localGravity_{0.0f, -9.81f, 0.0f};
+    Vec3 localGravity_{0.0f, 0.0f, -kStandardGravity};
     float inertialTransferFactor_ = 1.0f;
     PhysicsWorld localWorld_;
 };

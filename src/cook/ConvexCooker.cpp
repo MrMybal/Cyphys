@@ -184,10 +184,10 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     if (sorted.size() < 4) {
         return HullResult::Error(StatusCode::InvalidArgument, "Degenerate point cloud (< 4 finite points)");
     }
-    std::sort(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) {
-        if (a.x != b.x) return a.x < b.x;
+    std::sort(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) { // by y, then z, then x
         if (a.y != b.y) return a.y < b.y;
-        return a.z < b.z;
+        if (a.z != b.z) return a.z < b.z;
+        return a.x < b.x;
     });
     sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) {
         return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -257,7 +257,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
         if (uniquePts[i].z > uniquePts[maxZ].z) maxZ = i;
     }
 
-    const std::array<uint32_t, 6> ext = {minX, maxX, minY, maxY, minZ, maxZ};
+    const std::array<uint32_t, 6> ext = {minY, maxY, minZ, maxZ, minX, maxX};
     uint32_t i0 = 0, i1 = 1;
     double bestDistSq = -1.0;
     for (size_t a = 0; a < 6; ++a) {
@@ -796,7 +796,7 @@ CompoundResult decomposeConvexImpl(
             box.expand(vertices[triangleIndices[t * 3 + 1]]);
             box.expand(vertices[triangleIndices[t * 3 + 2]]);
         }
-        const float diag = (cyskalyr::max)(box.size().length(), 1e-4f);
+        const float diag = (cyskalyr::max)(box.size().length(), 1e-2f); // cm
         cookClusterHull(c);
         if (!c.hull) return;
 
@@ -864,9 +864,10 @@ CompoundResult decomposeConvexImpl(
             box.expand(centroids[t]);
         }
         const Vec3 sz = box.size();
-        int axis = 0;
-        if (sz.y > sz.x && sz.y >= sz.z) axis = 1;
-        else if (sz.z > sz.x && sz.z > sz.y) axis = 2;
+        // Ties between axes prefer right (Y), then up (Z), then forward (X).
+        int axis = 1;
+        if (sz.z > sz.y && sz.z >= sz.x) axis = 2;
+        else if (sz.x > sz.y && sz.x > sz.z) axis = 0;
 
         // Partition around the deepest concave pocket point if it yields a valid split, else median
         size_t mid = c.tris.size() / 2;

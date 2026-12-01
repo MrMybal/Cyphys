@@ -99,7 +99,7 @@ void FractureCluster::applyExplosion(const WorldPos& epicenter, float impulseStr
         const Vec3d delta = world_.getBodyTransform(id).position - epicenter;
         const double dist = delta.length();
         if (dist >= static_cast<double>(radius)) continue;
-        const Vec3 dir = (dist > 1e-4) ? delta.normalized().toFloat() : Vec3::unitY();
+        const Vec3 dir = (dist > 1e-2) ? delta.normalized().toFloat() : Vec3::unitZ(); // cm; at the epicentre: up
         const float falloff = 1.0f - static_cast<float>(dist / static_cast<double>(radius));
         world_.applyImpulse(id, dir * (impulseStrength * falloff));
     }

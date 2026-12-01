@@ -273,7 +273,7 @@ Aabb3f PhysicsWorld::bodyLocalBounds(uint32_t idx) const noexcept {
     if (bodies_.complexShapes[idx]) {
         return bodies_.complexShapes[idx]->localBounds();
     }
-    return Aabb3f::fromCenterExtents(Vec3::zero(), {0.01f, 0.01f, 0.01f});
+    return Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f}); // cm
 }
 
 void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisplacement, bool shapesUnchanged) {

@@ -17,13 +17,13 @@ enum class GroundState : uint8_t {
 };
 
 struct CharacterSettings {
-    float radius = 0.35f;
-    float halfHeight = 0.55f;
+    float radius = 35.0f; // cm
+    float halfHeight = 55.0f; // cm
     float maxSlopeAngleRad = 0.785398f; // 45 degrees
-    float stepUpHeight = 0.35f;
-    float skinWidth = 0.02f;
+    float stepUpHeight = 35.0f; // cm
+    float skinWidth = 2.0f; // cm
     /// While grounded, the character is snapped down onto walkable ground up to this distance (slopes, steps down).
-    float groundSnapDistance = 0.3f;
+    float groundSnapDistance = 30.0f; // cm
     /// Overlap-recovery (MTD) iterations run before the sweeps when a body ends up inside the capsule.
     uint32_t depenetrationIterations = 4;
     float mass = 75.0f;
@@ -38,7 +38,7 @@ class CharacterController {
 public:
     CharacterController(PhysicsWorld& world, const WorldPos& initialPosition, const CharacterSettings& settings = {});
 
-    /// Moves the character using desired velocity (m/s) over dt seconds.
+    /// Moves the character using desired velocity (cm/s: x, y horizontal; z > 0 jumps) over dt seconds.
     void update(const Vec3& desiredVelocity, float dt);
 
     [[nodiscard]] const WorldPos& position() const noexcept { return position_; }
@@ -69,7 +69,7 @@ private:
     WorldPos position_ = WorldPos::zero();
     Vec3 velocity_ = Vec3::zero();
     GroundState groundState_ = GroundState::InAir;
-    Vec3 groundNormal_ = Vec3::unitY();
+    Vec3 groundNormal_ = Vec3::unitZ();
     BodyId groundBodyId_ = BodyId::invalid();
 
     // Scratch reused every update (no steady-state allocation).

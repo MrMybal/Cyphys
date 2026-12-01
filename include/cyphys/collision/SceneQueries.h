@@ -39,7 +39,7 @@ struct QueryFilter {
 struct RaycastHit {
     BodyId bodyId = BodyId::invalid();
     WorldPos position = WorldPos::zero();
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     float distance = 0.0f;
     /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
@@ -55,7 +55,7 @@ struct ShapeCastHit {
     /// Contact point on the target surface at the time of impact.
     WorldPos position = WorldPos::zero();
     /// Target surface normal at the time of impact, pointing toward the cast shape (opposes the motion).
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     /// Time of impact as a fraction of maxDistance (0 = initially overlapping / touching while approaching).
     float fraction = 1.0f;
     uint32_t subIndex = 0;

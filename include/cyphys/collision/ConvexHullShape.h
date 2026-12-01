@@ -8,7 +8,7 @@
 namespace cyphys {
 
 struct ConvexFace {
-    Vec3 normal = Vec3::unitY();
+    Vec3 normal = Vec3::unitZ();
     float distance = 0.0f; // plane equation: dot(normal, p) - distance = 0
     uint32_t firstIndex = 0;
     uint32_t indexCount = 0;
@@ -61,7 +61,7 @@ private:
     std::vector<uint32_t> adjacencyOffsets_;
     std::vector<uint32_t> adjacency_;
     Aabb3f bounds_ = Aabb3f::empty();
-    float volume_ = 1.0f;
+    float volume_ = 1.0e6f; // cm^3
     Vec3 centerOfMass_ = Vec3::zero();
     InertiaTensor unitInertia_ = InertiaTensor::fromDiagonal({1.0f, 1.0f, 1.0f});
 };
