@@ -256,10 +256,17 @@ install(TARGETS ${CYPHYS_EXPORT_TARGETS}
 if(CYPHYS_BUILD_CLI)
     install(TARGETS cyphys_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     if(CYPHYS_CYSKALYR_SHARED)
-        # The installed tool runs on its own: ship the shared libraries it loads.
-        install(IMPORTED_RUNTIME_ARTIFACTS CySkalyr::CySkalyr CySokl::CySokl
-            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        if(WIN32)
+            # Windows has no run path: an .exe loads its DLLs from its own folder or from the PATH. The installed
+            # tool gets copies of CySkalyr's and CySokl's DLLs next to it. They are refreshed by reinstalling Cyphys
+            # with each CySkalyr version, and this bin/ must never be on an application's PATH (an outdated copy
+            # could be loaded instead of CySkalyr's own).
+            install(IMPORTED_RUNTIME_ARTIFACTS CySkalyr::CySkalyr CySokl::CySokl
+                RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        else()
+            # The installed tool finds libcyskalyr and libcysokl in their own prefixes through its run path: no copy.
+            set_target_properties(cyphys_cli PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
+        endif()
     endif()
 endif()
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

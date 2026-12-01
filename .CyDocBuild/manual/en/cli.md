@@ -5,12 +5,12 @@ description: Cook, inspect and exercise scenes with cyphys_cli.
 section: Manual
 order: 80
 parent: cooking
-revision: 1
+revision: 2
 ---
 
 ## Locate the executable {#run}
 
-`CYPHYS_BUILD_CLI` is ON by default. The Windows test preset writes `build/windows-x64-tests/Release/cyphys_cli.exe`. Commands below assume it is on PATH; in PowerShell, use `./cyphys_cli.exe` from its directory.
+`CYPHYS_BUILD_CLI` is ON by default. The Windows test preset writes `build/windows-x64-tests/Release/cyphys_cli.exe`. Commands below are run from its directory (in PowerShell, `./cyphys_cli.exe`); `cyphys_cli --version` prints its version. Do not add the `bin/` folder of an installed shared-CySkalyr prefix to `PATH` (see [integration](doc:integration#cmake)).
 
 ## Cook and inspect {#cook}
 

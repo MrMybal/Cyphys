@@ -20,6 +20,7 @@ void printUsage() {
         << "cyphys_cli v" << cyphys::versionString() << " (SIMD: "
         << cyphys::backendName(cyphys::resolveBackend()) << ")\n"
         << "Usage:\n"
+        << "  cyphys_cli --version\n"
         << "  cyphys_cli cook <input.obj|demo-grid|demo-box> <output.cyphys> [--mode=mesh|convex]\n"
         << "  cyphys_cli inspect <file.cyphys>\n"
         << "  cyphys_cli bench [--bodies=500] [--frames=120] [--threads=4]\n"
@@ -382,6 +383,10 @@ int main(int argc, char** argv) {
         return 0;
     }
     const std::string cmd = argv[1];
+    if (cmd == "--version") {
+        std::cout << "cyphys_cli " << cyphys::versionString() << "\n";
+        return 0;
+    }
     if (cmd == "cook") return cmdCook(argc, argv);
     if (cmd == "inspect") return cmdInspect(argc, argv);
     if (cmd == "bench") return cmdBench(argc, argv);

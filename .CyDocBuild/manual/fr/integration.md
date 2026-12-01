@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 4
+sourceRevision: 5
 ---
 
 ## Installer et consommer {#cmake}
@@ -27,6 +27,8 @@ target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
 
 Vous pouvez aussi ajouter les sources avec `add_subdirectory` avant de lier les cibles. Choisissez `Cyphys::Runtime` si la cuisson est inutile. Les préfixes installés sont des builds Release, comme ceux de CySkalyr et CySokl. Pour un consommateur Debug, construisez Cyphys depuis ses sources : `scripts/build_deps.py` construit les dépendances Debug correspondantes. Gardez une chaîne C++ et une bibliothèque d'exécution cohérentes.
+
+Les bibliothèques de Cyphys sont statiques : avec un CySkalyr partagé, votre application charge `cyskalyr` et `cysokl` depuis leurs propres préfixes. Le `cyphys_cli` installé dans un tel préfixe les trouve par son chemin d'exécution sous Linux, et par des copies de `cyskalyr.dll` et `cysokl.dll` placées à côté de `cyphys_cli.exe` sous Windows. Ne mettez jamais le dossier `bin/` de Cyphys dans le `PATH` de votre application : Windows chargerait ces copies, renouvelées seulement quand Cyphys est réinstallé, au lieu des DLL du CySkalyr contre lequel vous construisez.
 
 ## Services de l'hôte {#host}
 

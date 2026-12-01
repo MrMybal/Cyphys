@@ -5,12 +5,12 @@ description: Préparer, inspecter et exécuter des scènes avec cyphys_cli.
 section: Manuel
 order: 80
 parent: cooking
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Trouver l'exécutable {#run}
 
-`CYPHYS_BUILD_CLI` est ON par défaut. Le préréglage Windows de tests produit `build/windows-x64-tests/Release/cyphys_cli.exe`. Les commandes suivantes supposent sa présence dans le PATH ; sous PowerShell, utilisez `./cyphys_cli.exe` depuis son dossier.
+`CYPHYS_BUILD_CLI` est ON par défaut. Le préréglage Windows de tests produit `build/windows-x64-tests/Release/cyphys_cli.exe`. Les commandes suivantes se lancent depuis son dossier (sous PowerShell, `./cyphys_cli.exe`) ; `cyphys_cli --version` affiche sa version. N'ajoutez pas au `PATH` le dossier `bin/` d'un préfixe installé avec un CySkalyr partagé (voir [intégration](doc:integration#cmake)).
 
 ## Préparer et inspecter {#cook}
 

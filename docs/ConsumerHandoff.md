@@ -48,6 +48,10 @@ other.
 
 - Set **`CMAKE_PREFIX_PATH`** to the prefix chosen when installing Cyphys (for example, `build/install` in your checkout).
 - Install `Release` (`Cyphys*.lib`) and `Debug` (`Cyphys*d.lib`) separately when both MSVC `/MD` and `/MDd` consumers are needed.
+- Cyphys' libraries are static. A consumer of a shared-CySkalyr build loads `cyskalyr` and `cysokl` from their own prefixes, never from Cyphys'.
+- The installed tool of a shared-CySkalyr prefix (`bin/cyphys_cli`) finds them as follows:
+  - **Linux**: through its run path, which points to the `lib/` folders of the CySkalyr and CySokl prefixes it was built against (no copy in Cyphys' prefix): those prefixes must stay where they are.
+  - **Windows**: Windows has no run path, so copies of `cyskalyr.dll` and `cysokl.dll` sit next to `cyphys_cli.exe`. Never put this `bin/` folder on an application's `PATH`: Windows would load these copies, which are only refreshed when Cyphys is reinstalled, instead of the DLLs of the CySkalyr prefix the application is built against, and an older copy can break it.
 
 ```cmake
 # Configure consumer with:
