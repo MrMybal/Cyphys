@@ -6,8 +6,8 @@ namespace cyphys {
 
 MassProperties SphereShape::computeMassProperties(float density) const noexcept {
     const float r = radius_;
-    const float vol = (4.0f / 3.0f) * math::kPi * r * r * r;
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float vol = (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::sphere(mass, r)};
 }
 
@@ -28,7 +28,7 @@ bool SphereShape::raycastLocal(
     if (disc < 0.0f) {
         return false;
     }
-    const float sqrtDisc = std::sqrt(disc);
+    const float sqrtDisc = cyskalyr::sqrt(disc);
     float t = (-b - sqrtDisc) / a;
     if (t < 0.0f) {
         if (c <= 0.0f) {
@@ -50,7 +50,7 @@ bool SphereShape::raycastLocal(
 
 MassProperties BoxShape::computeMassProperties(float density) const noexcept {
     const float vol = 8.0f * halfExtents_.x * halfExtents_.y * halfExtents_.z;
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::box(mass, halfExtents_)};
 }
 
@@ -70,7 +70,7 @@ bool BoxShape::raycastLocal(
         const float o = origin[axis];
         const float d = dir[axis];
         const float he = halfExtents_[axis];
-        if (math::abs(d) <= math::kSmallEpsilon) {
+        if (cyskalyr::abs(d) <= math::kSmallEpsilon) {
             if (o < -he || o > he) {
                 return false;
             }
@@ -119,8 +119,8 @@ bool BoxShape::raycastLocal(
 MassProperties CapsuleShape::computeMassProperties(float density) const noexcept {
     const float r = radius_;
     const float h = 2.0f * halfHeight_;
-    const float vol = math::kPi * r * r * h + (4.0f / 3.0f) * math::kPi * r * r * r;
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float vol = cyskalyr::kPi * r * r * h + (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::capsuleY(mass, r, halfHeight_)};
 }
 
@@ -133,7 +133,7 @@ bool CapsuleShape::raycastLocal(
     const LocalAlphaTestFn&) const {
     // Check if origin starts inside capsule
     {
-        const float clampedY = math::clamp(origin.y, -halfHeight_, halfHeight_);
+        const float clampedY = cyskalyr::clamp(origin.y, -halfHeight_, halfHeight_);
         const Vec3 delta = origin - Vec3{0.0f, clampedY, 0.0f};
         if (delta.lengthSq() <= radius_ * radius_) {
             outHit.t = 0.0f;
@@ -154,7 +154,7 @@ bool CapsuleShape::raycastLocal(
     if (a > math::kSmallEpsilon) {
         const float disc = b * b - a * c;
         if (disc >= 0.0f) {
-            const float t = (-b - std::sqrt(disc)) / a;
+            const float t = (-b - cyskalyr::sqrt(disc)) / a;
             if (t >= 0.0f && t <= bestT) {
                 const float y = origin.y + dir.y * t;
                 if (y >= -halfHeight_ && y <= halfHeight_) {
@@ -177,7 +177,7 @@ bool CapsuleShape::raycastLocal(
             const float sc = oc.dot(oc) - radius_ * radius_;
             const float disc = sb * sb - dDotD * sc;
             if (disc >= 0.0f) {
-                const float t = (-sb - std::sqrt(disc)) / dDotD;
+                const float t = (-sb - cyskalyr::sqrt(disc)) / dDotD;
                 if (t >= 0.0f && t <= bestT) {
                     const Vec3 p = origin + dir * t;
                     bestT = t;
@@ -198,8 +198,8 @@ bool CapsuleShape::raycastLocal(
 }
 
 MassProperties CylinderShape::computeMassProperties(float density) const noexcept {
-    const float vol = math::kPi * radius_ * radius_ * (2.0f * halfHeight_);
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float vol = cyskalyr::kPi * radius_ * radius_ * (2.0f * halfHeight_);
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::cylinderY(mass, radius_, halfHeight_)};
 }
 
@@ -210,7 +210,7 @@ bool CylinderShape::raycastLocal(
     LocalRayHit& outHit,
     CpuBackend,
     const LocalAlphaTestFn&) const {
-    if (math::abs(origin.y) <= halfHeight_ && (origin.x * origin.x + origin.z * origin.z) <= radius_ * radius_) {
+    if (cyskalyr::abs(origin.y) <= halfHeight_ && (origin.x * origin.x + origin.z * origin.z) <= radius_ * radius_) {
         outHit.t = 0.0f;
         outHit.normal = (-dir).normalized(Vec3::unitY());
         outHit.subIndex = 0;
@@ -228,7 +228,7 @@ bool CylinderShape::raycastLocal(
     if (a > math::kSmallEpsilon) {
         const float disc = b * b - a * c;
         if (disc >= 0.0f) {
-            const float t = (-b - std::sqrt(disc)) / a;
+            const float t = (-b - cyskalyr::sqrt(disc)) / a;
             if (t >= 0.0f && t <= bestT) {
                 const float y = origin.y + dir.y * t;
                 if (y >= -halfHeight_ && y <= halfHeight_) {
@@ -242,7 +242,7 @@ bool CylinderShape::raycastLocal(
     }
 
     // Flat circular caps at +/- halfHeight_
-    if (math::abs(dir.y) > math::kSmallEpsilon) {
+    if (cyskalyr::abs(dir.y) > math::kSmallEpsilon) {
         const float capYs[2] = {halfHeight_, -halfHeight_};
         const float capSigns[2] = {1.0f, -1.0f};
         for (int i = 0; i < 2; ++i) {

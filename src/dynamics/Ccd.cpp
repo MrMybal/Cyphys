@@ -52,7 +52,7 @@ void CcdSystem::resolveFastBodies(
         const Vec3 angVel = bodies.angularVelocityAt(i);
         const Aabb3f localBox = bodies.shapes[i]->localBounds();
         const Vec3 ext = localBox.extents();
-        const float minExt = math::max(math::min(ext.x, math::min(ext.y, ext.z)), 1e-3f);
+        const float minExt = (cyskalyr::max)((cyskalyr::min)(ext.x, (cyskalyr::min)(ext.y, ext.z)), 1e-3f);
         const float maxRadius = ext.length();
 
         {
@@ -105,12 +105,12 @@ void CcdSystem::resolveFastBodies(
                 RaycastHit ray{};
                 if (queries.raycast(center, dir, dispLen + minExt, qf, ray) && ray.distance > kInitialOverlapDistance) {
                     const Vec3 rn = ray.normal.normalized(-dir);
-                    const float cosA = math::max(-rn.dot(dir), 1e-3f);
+                    const float cosA = (cyskalyr::max)(-rn.dot(dir), 1e-3f);
                     const float travel = ray.distance - minExt / cosA;
                     if (travel < dispLen) {
                         found = true;
                         hitBody = ray.bodyId;
-                        hitFraction = math::clamp(travel / dispLen, 0.0f, 1.0f);
+                        hitFraction = cyskalyr::clamp(travel / dispLen, 0.0f, 1.0f);
                         hitNormal = rn;
                         hitPoint = ray.position;
                     }
@@ -132,8 +132,8 @@ void CcdSystem::resolveFastBodies(
             if (depthWithoutCcd < 0.5f * minExt) break;
 
             // Clamp translation to TOI minus small skin backoff so body never tunnels through obstacle.
-            const float skinFrac = math::clamp(settings.impactSkin / dispLen, 0.0f, hitFraction);
-            const float safeFrac = math::max(0.0f, hitFraction - skinFrac);
+            const float skinFrac = cyskalyr::clamp(settings.impactSkin / dispLen, 0.0f, hitFraction);
+            const float safeFrac = (cyskalyr::max)(0.0f, hitFraction - skinFrac);
             bodies.setPositionAt(i, startTf.position + Vec3d(disp) * static_cast<double>(safeFrac));
 
             // Elastic/frictional impact impulse against the hit body (linear, at the center of mass).
@@ -145,9 +145,9 @@ void CcdSystem::resolveFastBodies(
             if (hitIdx != kInvalidIndex) {
                 hitVel = bodies.linearVelocityAt(hitIdx);
                 invMassHit = bodies.invMass[hitIdx];
-                restitution = math::max(restitution, bodies.materials[hitIdx].restitution);
+                restitution = (cyskalyr::max)(restitution, bodies.materials[hitIdx].restitution);
                 friction = math::safeSqrt(friction * bodies.materials[hitIdx].friction);
-                threshold = math::min(threshold, bodies.materials[hitIdx].restitutionThreshold);
+                threshold = (cyskalyr::min)(threshold, bodies.materials[hitIdx].restitutionThreshold);
             }
 
             const Vec3 relVel = vel - hitVel;
@@ -163,7 +163,7 @@ void CcdSystem::resolveFastBodies(
                     const float vtLen = vt.length();
                     Vec3 impT = Vec3::zero();
                     if (vtLen > math::kEpsilon && friction > 0.0f) {
-                        const float jT = math::min(vtLen / invMassSum, friction * jN);
+                        const float jT = (cyskalyr::min)(vtLen / invMassSum, friction * jN);
                         impT = -(vt * (1.0f / vtLen)) * jT;
                     }
 

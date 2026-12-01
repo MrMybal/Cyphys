@@ -72,7 +72,7 @@ bool loadSimpleObj(const std::string& path, cyphys::cook::MeshInput& out, std::s
         ss >> tok;
         if (tok == "v") {
             float x = 0, y = 0, z = 0;
-            if (!(ss >> x >> y >> z) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            if (!(ss >> x >> y >> z) || !cyskalyr::isFinite(x) || !cyskalyr::isFinite(y) || !cyskalyr::isFinite(z)) {
                 error = "malformed vertex at line " + std::to_string(lineNo);
                 return false;
             }

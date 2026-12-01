@@ -317,9 +317,9 @@ void TgsSoftSolver::solveSingleIsland(
     const float invH = 1.0f / h;
 
     // TGS Soft contact softness (Box2D v3), stiffness clamped to a quarter of the substep rate.
-    const float contactHertz = math::min(math::max(settings.contactHertz, 1.0f), 0.25f * invH);
-    const Softness soft = makeSoftness(contactHertz, math::max(settings.contactDampingRatio, 0.1f), h);
-    const float slop = math::max(settings.allowedPenetration, 0.0f);
+    const float contactHertz = (cyskalyr::min)((cyskalyr::max)(settings.contactHertz, 1.0f), 0.25f * invH);
+    const Softness soft = makeSoftness(contactHertz, (cyskalyr::max)(settings.contactDampingRatio, 0.1f), h);
+    const float slop = (cyskalyr::max)(settings.allowedPenetration, 0.0f);
     const float maxPush = settings.maxPushOutVelocity;
 
     // 1. Gather island bodies into the compact solver array (inertia frozen for the step).
@@ -477,17 +477,17 @@ void TgsSoftSolver::solveSingleIsland(
                     // Speculative: allow the gap to close within this substep (also during relaxation).
                     bias = s * invH;
                 } else if (useBias) {
-                    bias = math::max(soft.biasRate * math::min(s + slop, 0.0f), -maxPush);
+                    bias = (cyskalyr::max)(soft.biasRate * (cyskalyr::min)(s + slop, 0.0f), -maxPush);
                     mScale = soft.massScale;
                     iScale = soft.impulseScale;
                 }
                 const Vec3 dv = (vB + wB.cross(pt.anchorB)) - (vA + wA.cross(pt.anchorA));
                 const float vn = dv.dot(n);
                 const float impulse = -pt.normalMass * mScale * (vn + bias) - iScale * pt.normalImpulse;
-                const float newImpulse = math::max(pt.normalImpulse + impulse, 0.0f);
+                const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
                 const float applied = newImpulse - pt.normalImpulse;
                 pt.normalImpulse = newImpulse;
-                pt.maxNormalImpulse = math::max(pt.maxNormalImpulse, newImpulse);
+                pt.maxNormalImpulse = (cyskalyr::max)(pt.maxNormalImpulse, newImpulse);
                 if (applied != 0.0f) {
                     applyImpulsePair(vA, wA, mA, iA, vB, wB, mB, iB, pt.anchorA, pt.anchorB, n * applied);
                 }
@@ -504,7 +504,7 @@ void TgsSoftSolver::solveSingleIsland(
                 const float maxF = cc.friction * pt.normalImpulse;
                 const float magSq = newT1 * newT1 + newT2 * newT2;
                 if (magSq > maxF * maxF) {
-                    const float scale = (magSq > 0.0f) ? (maxF / std::sqrt(magSq)) : 0.0f;
+                    const float scale = (magSq > 0.0f) ? (maxF / cyskalyr::sqrt(magSq)) : 0.0f;
                     newT1 *= scale;
                     newT2 *= scale;
                 }
@@ -589,10 +589,10 @@ void TgsSoftSolver::solveSingleIsland(
             const Vec3 dv = (vB + wB.cross(pt.anchorB)) - (vA + wA.cross(pt.anchorA));
             const float vn = dv.dot(cc.normal);
             const float impulse = -pt.normalMass * (vn + cc.restitution * pt.relativeVelocity);
-            const float newImpulse = math::max(pt.normalImpulse + impulse, 0.0f);
+            const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
             const float applied = newImpulse - pt.normalImpulse;
             pt.normalImpulse = newImpulse;
-            pt.maxNormalImpulse = math::max(pt.maxNormalImpulse, newImpulse);
+            pt.maxNormalImpulse = (cyskalyr::max)(pt.maxNormalImpulse, newImpulse);
             pt.totalNormalImpulse += applied;
             if (applied != 0.0f) {
                 applyImpulsePair(vA, wA, A.invMass, A.invI, vB, wB, B.invMass, B.invI,
@@ -665,7 +665,7 @@ void TgsSoftSolver::solveSingleIsland(
         } else {
             bodies.sleepTimer[idx] = 0.0f;
         }
-        minSleepTime = math::min(minSleepTime, bodies.sleepTimer[idx]);
+        minSleepTime = (cyskalyr::min)(minSleepTime, bodies.sleepTimer[idx]);
     }
 
     if (canSleepIsland && minSleepTime >= settings.sleepTimeThreshold) {

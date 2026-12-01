@@ -13,17 +13,8 @@ constexpr uint32_t kMotorRowMask = (7u << 6) | (7u << 15);
 
 // Signed rotation vector of qFrameB relative to qFrameA, expressed in frame A's local axes.
 Vec3 computeRelativeAngles(const Quat& qFrameA, const Quat& qFrameB) noexcept {
-    Quat qRel = (qFrameA.conjugate() * qFrameB).normalized();
-    if (qRel.w < 0.0f) {
-        qRel = -qRel;
-    }
-    const Vec3 v{qRel.x, qRel.y, qRel.z};
-    const float sinHalf = v.length();
-    if (sinHalf <= math::kSmallEpsilon) {
-        return v * 2.0f;
-    }
-    const float angle = 2.0f * math::detAtan2(sinHalf, qRel.w);
-    return v * (angle / sinHalf);
+    const Quat qRel = (qFrameA.conjugate() * qFrameB).normalized();
+    return Vec3::fromSkalyr(cyskalyr::rotationVector(qRel.toSkalyr())); // shortest way
 }
 
 inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const Vec3& n, const Vec3& jA, const Vec3& jB) noexcept {
@@ -251,8 +242,8 @@ void JointManager::accumulateJointLoad(JointCache& cache, float invH) noexcept {
             ang += row.jB * row.impulse;
         }
     }
-    cache.maxForce = math::max(cache.maxForce, lin.length() * invH);
-    cache.maxTorque = math::max(cache.maxTorque, ang.length() * invH);
+    cache.maxForce = (cyskalyr::max)(cache.maxForce, lin.length() * invH);
+    cache.maxTorque = (cyskalyr::max)(cache.maxTorque, ang.length() * invH);
 }
 
 void JointManager::finalizeIsland(const IslandSolveContext& ctx) {
@@ -310,8 +301,8 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
 
     const float h = ctx.h;
     const float maxHertz = 0.25f * ctx.invH;
-    const float hertz = (desc.stiffnessHertz > 0.0f) ? math::min(desc.stiffnessHertz, maxHertz) : maxHertz;
-    c.soft = makeSoftness(hertz, math::max(desc.dampingRatio, 0.0f), h);
+    const float hertz = (desc.stiffnessHertz > 0.0f) ? (cyskalyr::min)(desc.stiffnessHertz, maxHertz) : maxHertz;
+    c.soft = makeSoftness(hertz, (cyskalyr::max)(desc.dampingRatio, 0.0f), h);
 
     // Active rows (depend on the description only).
     uint32_t mask = 0;
@@ -348,7 +339,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
             setRow(kRowAngUpper, RowKind::Lower);
         }
         if (desc.enableMotor) {
-            setRow(kRowAngMotor, RowKind::Motor, desc.motorTargetVelocity, math::max(desc.maxMotorForceOrTorque, 0.0f) * h);
+            setRow(kRowAngMotor, RowKind::Motor, desc.motorTargetVelocity, (cyskalyr::max)(desc.maxMotorForceOrTorque, 0.0f) * h);
         }
         break;
     case JointType::Slider:
@@ -360,7 +351,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
             setRow(kRowLinUpper, RowKind::Lower);
         }
         if (desc.enableMotor) {
-            setRow(kRowLinMotor, RowKind::Motor, desc.motorTargetVelocity, math::max(desc.maxMotorForceOrTorque, 0.0f) * h);
+            setRow(kRowLinMotor, RowKind::Motor, desc.motorTargetVelocity, (cyskalyr::max)(desc.maxMotorForceOrTorque, 0.0f) * h);
         }
         break;
     case JointType::ConeTwist:
@@ -380,7 +371,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
                     setRow(kRowLinUpper + ax, RowKind::Lower);
                 }
                 if (lin.enableMotor) {
-                    setRow(kRowLinMotor + ax, RowKind::Motor, lin.motorTargetVelocity, math::max(lin.maxMotorForceOrTorque, 0.0f) * h);
+                    setRow(kRowLinMotor + ax, RowKind::Motor, lin.motorTargetVelocity, (cyskalyr::max)(lin.maxMotorForceOrTorque, 0.0f) * h);
                 }
             }
             const AxisLimitMotor& ang = desc.angularAxes[ax];
@@ -392,7 +383,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
                     setRow(kRowAngUpper + ax, RowKind::Lower);
                 }
                 if (ang.enableMotor) {
-                    setRow(kRowAngMotor + ax, RowKind::Motor, ang.motorTargetVelocity, math::max(ang.maxMotorForceOrTorque, 0.0f) * h);
+                    setRow(kRowAngMotor + ax, RowKind::Motor, ang.motorTargetVelocity, (cyskalyr::max)(ang.maxMotorForceOrTorque, 0.0f) * h);
                 }
             }
         }
@@ -402,8 +393,8 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     c.useDrive = desc.type == JointType::ConeTwist && desc.enableAngularDrive && desc.maxDriveTorque > 0.0f;
     if (c.useDrive) {
         // Implicit spring-damper (soft constraint with stiffness k and damping c, Catto GDC 2011).
-        const float k = math::max(desc.driveStiffness, 0.0f);
-        const float damp = math::max(desc.driveDamping, 0.0f);
+        const float k = (cyskalyr::max)(desc.driveStiffness, 0.0f);
+        const float damp = (cyskalyr::max)(desc.driveDamping, 0.0f);
         const float g = h * (damp + h * k);
         c.driveGamma = (g > 0.0f) ? (1.0f / g) : 0.0f;
         c.driveBiasCoeff = h * k * c.driveGamma;
@@ -423,7 +414,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         }
         row.impulse *= ratio;
         if (row.kind == RowKind::Motor) {
-            row.impulse = math::clamp(row.impulse, -row.maxImpulse, row.maxImpulse);
+            row.impulse = cyskalyr::clamp(row.impulse, -row.maxImpulse, row.maxImpulse);
         }
     }
     c.rowMask = mask;
@@ -432,9 +423,9 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     if (c.useDrive) {
         c.driveImpulse = c.driveImpulse * ratio;
         c.driveImpulse = Vec3{
-            math::clamp(c.driveImpulse.x, -c.driveMaxImpulse, c.driveMaxImpulse),
-            math::clamp(c.driveImpulse.y, -c.driveMaxImpulse, c.driveMaxImpulse),
-            math::clamp(c.driveImpulse.z, -c.driveMaxImpulse, c.driveMaxImpulse),
+            cyskalyr::clamp(c.driveImpulse.x, -c.driveMaxImpulse, c.driveMaxImpulse),
+            cyskalyr::clamp(c.driveImpulse.y, -c.driveMaxImpulse, c.driveMaxImpulse),
+            cyskalyr::clamp(c.driveImpulse.z, -c.driveMaxImpulse, c.driveMaxImpulse),
         };
     } else {
         c.driveImpulse = Vec3::zero();
@@ -509,7 +500,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         const float k12 = b1.dot(Ib2);
         const float k22 = b2.dot(Ib2);
         const float det = k11 * k22 - k12 * k12;
-        const float invDet = (math::abs(det) > math::kSmallEpsilon) ? (1.0f / det) : 0.0f;
+        const float invDet = (cyskalyr::abs(det) > math::kSmallEpsilon) ? (1.0f / det) : 0.0f;
         c.hingeK[0] = k22 * invDet;
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
@@ -546,7 +537,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         Quat qTwist;
         qRel.swingTwistDecomposition(Vec3::unitX(), qSwing, qTwist);
         if (qTwist.w < 0.0f) qTwist = -qTwist;
-        const float twist = 2.0f * math::detAtan2(qTwist.x, qTwist.w);
+        const float twist = 2.0f * cyskalyr::atan2(qTwist.x, qTwist.w);
         const Vec3 twistAxis = c.frameA.c0;
         setAngRow(kRowAng, twistAxis, twist - desc.twistLowerLimit, 1.0f);
         setAngRow(kRowAngUpper, twistAxis, desc.twistUpperLimit - twist, -1.0f);
@@ -558,10 +549,10 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         const float r = math::safeSqrt(sy * sy + sz * sz);
         Row& swingRow = c.rows[kRowSwing];
         if (r > 1e-4f) {
-            const float limY = math::max(desc.swingLimitY, 1e-3f);
-            const float limZ = math::max(desc.swingLimitZ, 1e-3f);
+            const float limY = (cyskalyr::max)(desc.swingLimitY, 1e-3f);
+            const float limZ = (cyskalyr::max)(desc.swingLimitZ, 1e-3f);
             const float ell = (sy / limY) * (sy / limY) + (sz / limZ) * (sz / limZ);
-            const float boundary = r / std::sqrt(ell);
+            const float boundary = r / cyskalyr::sqrt(ell);
             const Vec3 dirLocal{0.0f, sy / r, sz / r};
             setAngRow(kRowSwing, c.frameA * dirLocal, boundary - r, -1.0f);
         } else {
@@ -653,7 +644,7 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
         float lambda = 0.0f;
         if (row.kind == RowKind::Motor) {
             lambda = -row.mass * (cdot - row.target);
-            const float newImpulse = math::clamp(row.impulse + lambda, -row.maxImpulse, row.maxImpulse);
+            const float newImpulse = cyskalyr::clamp(row.impulse + lambda, -row.maxImpulse, row.maxImpulse);
             lambda = newImpulse - row.impulse;
             row.impulse = newImpulse;
         } else {
@@ -670,7 +661,7 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
             lambda = -row.mass * mScale * (cdot + bias) - iScale * row.impulse;
             float newImpulse = row.impulse + lambda;
             if (row.kind == RowKind::Lower) {
-                newImpulse = math::max(newImpulse, 0.0f);
+                newImpulse = (cyskalyr::max)(newImpulse, 0.0f);
             }
             lambda = newImpulse - row.impulse;
             row.impulse = newImpulse;
@@ -689,7 +680,7 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
             const Vec3 axis = c.driveFrame.column(ax);
             const float cdot = (B.w - A.w).dot(axis);
             const float lambda = -c.driveMass[ax] * (cdot + c.driveBias[ax] + c.driveGamma * c.driveImpulse[ax]);
-            const float newImpulse = math::clamp(c.driveImpulse[ax] + lambda, -c.driveMaxImpulse, c.driveMaxImpulse);
+            const float newImpulse = cyskalyr::clamp(c.driveImpulse[ax] + lambda, -c.driveMaxImpulse, c.driveMaxImpulse);
             const float applied = newImpulse - c.driveImpulse[ax];
             c.driveImpulse[ax] = newImpulse;
             if (applied != 0.0f) {

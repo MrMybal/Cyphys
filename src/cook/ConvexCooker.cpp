@@ -50,7 +50,7 @@ struct HullTolerances {
     const std::vector<Vec3d>& pts, uint32_t a, uint32_t b, uint32_t c, double minCross,
     Vec3d& outNormal, double& outDist) noexcept {
     const Vec3d cr = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
-    const double len = std::sqrt(cr.lengthSq());
+    const double len = cyskalyr::sqrt(cr.lengthSq());
     if (!(len > minCross)) {
         return false;
     }
@@ -195,11 +195,11 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
 
     const Vec3 boxSize = inputBox.size();
     const double scale = static_cast<double>((std::max)({boxSize.x, boxSize.y, boxSize.z}));
-    if (!(scale > 0.0) || !math::isFinite(scale)) {
+    if (!(scale > 0.0) || !cyskalyr::isFinite(scale)) {
         return HullResult::Error(StatusCode::InvalidArgument, "Collapsed point cloud");
     }
 
-    const float weldEps = math::min(math::max(params.weldEpsilon, 0.0f), static_cast<float>(scale * 1e-3));
+    const float weldEps = (cyskalyr::min)((cyskalyr::max)(params.weldEpsilon, 0.0f), static_cast<float>(scale * 1e-3));
     const float weldSq = weldEps * weldEps;
     std::vector<Vec3> uniquePts;
     uniquePts.reserve(sorted.size());
@@ -224,8 +224,8 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     const Vec3d origin = Vec3d(inputBox.center());
     double maxAbs = 0.0;
     for (int k = 0; k < 3; ++k) {
-        maxAbs = (std::max)(maxAbs, std::fabs(static_cast<double>(inputBox.min[k])));
-        maxAbs = (std::max)(maxAbs, std::fabs(static_cast<double>(inputBox.max[k])));
+        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.min[k])));
+        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.max[k])));
     }
     // ~1 ulp of the largest input coordinate: planar input quantized to float deviates by this much.
     const double floatNoise = static_cast<double>(std::numeric_limits<float>::epsilon()) * maxAbs;
@@ -234,7 +234,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     tol.scale = scale;
     tol.degenerate = (std::max)(scale * 1e-6, floatNoise);
     tol.outside = (std::max)(
-        (std::min)(static_cast<double>(math::max(params.planeEpsilon, 0.0f)), scale * 1e-3),
+        (std::min)(static_cast<double>((cyskalyr::max)(params.planeEpsilon, 0.0f)), scale * 1e-3),
         (std::max)(scale * 1e-7, floatNoise));
     tol.visible = scale * 1e-10;
     tol.minCross = scale * scale * 1e-12;
@@ -270,7 +270,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
             }
         }
     }
-    if (!(std::sqrt(bestDistSq) > tol.degenerate)) {
+    if (!(cyskalyr::sqrt(bestDistSq) > tol.degenerate)) {
         return HullResult::Error(StatusCode::InvalidArgument, "Collinear/collapsed point cloud");
     }
 
@@ -287,7 +287,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
             i2 = i;
         }
     }
-    if (i2 == kNone || !(std::sqrt(bestLineDistSq) > tol.degenerate)) {
+    if (i2 == kNone || !(cyskalyr::sqrt(bestLineDistSq) > tol.degenerate)) {
         return HullResult::Error(StatusCode::InvalidArgument, "Collinear point cloud");
     }
 
@@ -296,7 +296,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     double bestPlaneDist = -1.0;
     for (uint32_t i = 0; i < n; ++i) {
         if (i == i0 || i == i1 || i == i2) continue;
-        const double d = std::fabs((P[i] - P[i0]).dot(triN));
+        const double d = cyskalyr::abs((P[i] - P[i0]).dot(triN));
         if (d > bestPlaneDist) {
             bestPlaneDist = d;
             i3 = i;
@@ -593,7 +593,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
                     if (nf.normal.dot(seedN) < cosThresh) continue;
                     bool onPlane = true;
                     for (size_t k = 0; k < 3 && onPlane; ++k) {
-                        onPlane = std::fabs(seedN.dot(compactLocal[nf.v[k]]) - seedD) <= tol.merge;
+                        onPlane = cyskalyr::abs(seedN.dot(compactLocal[nf.v[k]]) - seedD) <= tol.merge;
                     }
                     if (onPlane) {
                         groupOf[nb] = seed;
@@ -735,7 +735,7 @@ CompoundResult decomposeConvexImpl(
 
     ConvexCookParams cookParams{};
     cookParams.maxVertices = params.maxVerticesPerHull;
-    const float planarHalfThickness = math::max(params.planarClusterHalfThickness, 0.0f);
+    const float planarHalfThickness = (cyskalyr::max)(params.planarClusterHalfThickness, 0.0f);
 
     std::vector<Vec3> pts;
     // Cooks (once) the hull of a cluster. Planar clusters (hull fails as coplanar) are extruded by
@@ -766,7 +766,7 @@ CompoundResult decomposeConvexImpl(
             return;
         }
         const float diag = box.size().length();
-        const double areaLen = std::sqrt(areaNormal.lengthSq());
+        const double areaLen = cyskalyr::sqrt(areaNormal.lengthSq());
         if (planarHalfThickness <= 0.0f || !(diag > 0.0f) || !(areaLen > 0.0)) {
             return; // zero-area (collinear) cluster: nothing to collide with
         }
@@ -796,7 +796,7 @@ CompoundResult decomposeConvexImpl(
             box.expand(vertices[triangleIndices[t * 3 + 1]]);
             box.expand(vertices[triangleIndices[t * 3 + 2]]);
         }
-        const float diag = math::max(box.size().length(), 1e-4f);
+        const float diag = (cyskalyr::max)(box.size().length(), 1e-4f);
         cookClusterHull(c);
         if (!c.hull) return;
 

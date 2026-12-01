@@ -34,7 +34,7 @@ void Dbvt::freeNode(int32_t nodeId) {
 int32_t Dbvt::insert(BodyId id, const Aabb3d& bounds) {
     const int32_t leaf = allocateNode();
     Node& n = nodes_[static_cast<size_t>(leaf)];
-    n.bounds = bounds.expanded(fatMargin_);
+    n.bounds = cyskalyr::inflated(bounds.toSkalyr(), fatMargin_);
     n.bodyId = id;
     n.height = 0;
     insertLeaf(leaf);
@@ -55,7 +55,7 @@ void Dbvt::remove(int32_t proxyId) {
 
 bool Dbvt::update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displacement) {
     Node& n = nodes_[static_cast<size_t>(proxyId)];
-    if (n.bounds.contains(newBounds)) {
+    if (cyskalyr::contains(n.bounds, newBounds.toSkalyr())) {
         return false;
     }
     removeLeaf(proxyId);
@@ -66,7 +66,7 @@ bool Dbvt::update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displac
     if (pred.y < 0.0) fat.min.y += pred.y; else fat.max.y += pred.y;
     if (pred.z < 0.0) fat.min.z += pred.z; else fat.max.z += pred.z;
 
-    nodes_[static_cast<size_t>(proxyId)].bounds = fat;
+    nodes_[static_cast<size_t>(proxyId)].bounds = fat.toSkalyr();
     insertLeaf(proxyId);
     return true;
 }
@@ -78,21 +78,21 @@ void Dbvt::insertLeaf(int32_t leaf) {
         return;
     }
 
-    const Aabb3d leafAabb = nodes_[static_cast<size_t>(leaf)].bounds;
+    const cyskalyr::DAabb leafAabb = nodes_[static_cast<size_t>(leaf)].bounds;
     int32_t index = root_;
     while (!nodes_[static_cast<size_t>(index)].isLeaf()) {
         const int32_t left = nodes_[static_cast<size_t>(index)].left;
         const int32_t right = nodes_[static_cast<size_t>(index)].right;
 
         const double area = nodes_[static_cast<size_t>(index)].bounds.surfaceArea();
-        const Aabb3d combined = Aabb3d::merge(nodes_[static_cast<size_t>(index)].bounds, leafAabb);
+        const cyskalyr::DAabb combined = cyskalyr::merged(nodes_[static_cast<size_t>(index)].bounds, leafAabb);
         const double combinedArea = combined.surfaceArea();
 
         const double cost = 2.0 * combinedArea;
         const double inheritanceCost = 2.0 * (combinedArea - area);
 
         const auto childCost = [&](int32_t child) {
-            const Aabb3d m = Aabb3d::merge(leafAabb, nodes_[static_cast<size_t>(child)].bounds);
+            const cyskalyr::DAabb m = cyskalyr::merged(leafAabb, nodes_[static_cast<size_t>(child)].bounds);
             if (nodes_[static_cast<size_t>(child)].isLeaf()) {
                 return m.surfaceArea() + inheritanceCost;
             }
@@ -111,7 +111,7 @@ void Dbvt::insertLeaf(int32_t leaf) {
     const int32_t oldParent = nodes_[static_cast<size_t>(sibling)].parent;
     const int32_t newParent = allocateNode();
     nodes_[static_cast<size_t>(newParent)].parent = oldParent;
-    nodes_[static_cast<size_t>(newParent)].bounds = Aabb3d::merge(leafAabb, nodes_[static_cast<size_t>(sibling)].bounds);
+    nodes_[static_cast<size_t>(newParent)].bounds = cyskalyr::merged(leafAabb, nodes_[static_cast<size_t>(sibling)].bounds);
     nodes_[static_cast<size_t>(newParent)].height = nodes_[static_cast<size_t>(sibling)].height + 1;
 
     if (oldParent != kNullNode) {
@@ -135,7 +135,7 @@ void Dbvt::insertLeaf(int32_t leaf) {
         const int32_t l = nodes_[static_cast<size_t>(walk)].left;
         const int32_t r = nodes_[static_cast<size_t>(walk)].right;
         nodes_[static_cast<size_t>(walk)].height = 1 + (std::max)(nodes_[static_cast<size_t>(l)].height, nodes_[static_cast<size_t>(r)].height);
-        nodes_[static_cast<size_t>(walk)].bounds = Aabb3d::merge(nodes_[static_cast<size_t>(l)].bounds, nodes_[static_cast<size_t>(r)].bounds);
+        nodes_[static_cast<size_t>(walk)].bounds = cyskalyr::merged(nodes_[static_cast<size_t>(l)].bounds, nodes_[static_cast<size_t>(r)].bounds);
         walk = nodes_[static_cast<size_t>(walk)].parent;
     }
 }
@@ -167,7 +167,7 @@ void Dbvt::removeLeaf(int32_t leaf) {
             const int32_t l = nodes_[static_cast<size_t>(walk)].left;
             const int32_t r = nodes_[static_cast<size_t>(walk)].right;
             nodes_[static_cast<size_t>(walk)].height = 1 + (std::max)(nodes_[static_cast<size_t>(l)].height, nodes_[static_cast<size_t>(r)].height);
-            nodes_[static_cast<size_t>(walk)].bounds = Aabb3d::merge(nodes_[static_cast<size_t>(l)].bounds, nodes_[static_cast<size_t>(r)].bounds);
+            nodes_[static_cast<size_t>(walk)].bounds = cyskalyr::merged(nodes_[static_cast<size_t>(l)].bounds, nodes_[static_cast<size_t>(r)].bounds);
             walk = nodes_[static_cast<size_t>(walk)].parent;
         }
     } else {
@@ -211,16 +211,16 @@ int32_t Dbvt::balance(int32_t iA) {
             C.right = iF;
             A.right = iG;
             G.parent = iA;
-            A.bounds = Aabb3d::merge(B.bounds, G.bounds);
-            C.bounds = Aabb3d::merge(A.bounds, F.bounds);
+            A.bounds = cyskalyr::merged(B.bounds, G.bounds);
+            C.bounds = cyskalyr::merged(A.bounds, F.bounds);
             A.height = 1 + (std::max)(B.height, G.height);
             C.height = 1 + (std::max)(A.height, F.height);
         } else {
             C.right = iG;
             A.right = iF;
             F.parent = iA;
-            A.bounds = Aabb3d::merge(B.bounds, F.bounds);
-            C.bounds = Aabb3d::merge(A.bounds, G.bounds);
+            A.bounds = cyskalyr::merged(B.bounds, F.bounds);
+            C.bounds = cyskalyr::merged(A.bounds, G.bounds);
             A.height = 1 + (std::max)(B.height, F.height);
             C.height = 1 + (std::max)(A.height, G.height);
         }
@@ -250,16 +250,16 @@ int32_t Dbvt::balance(int32_t iA) {
             B.right = iD;
             A.left = iE;
             E.parent = iA;
-            A.bounds = Aabb3d::merge(C.bounds, E.bounds);
-            B.bounds = Aabb3d::merge(A.bounds, D.bounds);
+            A.bounds = cyskalyr::merged(C.bounds, E.bounds);
+            B.bounds = cyskalyr::merged(A.bounds, D.bounds);
             A.height = 1 + (std::max)(C.height, E.height);
             B.height = 1 + (std::max)(A.height, D.height);
         } else {
             B.right = iE;
             A.left = iD;
             D.parent = iA;
-            A.bounds = Aabb3d::merge(C.bounds, D.bounds);
-            B.bounds = Aabb3d::merge(A.bounds, E.bounds);
+            A.bounds = cyskalyr::merged(C.bounds, D.bounds);
+            B.bounds = cyskalyr::merged(A.bounds, E.bounds);
             A.height = 1 + (std::max)(C.height, D.height);
             B.height = 1 + (std::max)(A.height, E.height);
         }
@@ -275,9 +275,10 @@ void Dbvt::queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) cons
     if (root_ == kNullNode) {
         return;
     }
+    const cyskalyr::DAabb query = box.toSkalyr();
     auto recurse = [&](auto& self, int32_t idx) -> void {
         const Node& n = nodes_[static_cast<size_t>(idx)];
-        if (!n.bounds.overlaps(box)) return;
+        if (!cyskalyr::overlaps(n.bounds, query)) return;
         if (n.isLeaf()) {
             callback(n.bodyId);
             return;
@@ -291,7 +292,7 @@ void Dbvt::queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) cons
     while (sp > 0) {
         const int32_t idx = stack[--sp];
         const Node& n = nodes_[static_cast<size_t>(idx)];
-        if (!n.bounds.overlaps(box)) {
+        if (!cyskalyr::overlaps(n.bounds, query)) {
             continue;
         }
         if (n.isLeaf()) {
@@ -314,19 +315,19 @@ void Dbvt::queryRay(
     if (root_ == kNullNode) {
         return;
     }
-    constexpr double kLarge = 1e300;
-    const Vec3d invDir{
-        math::abs(dir.x) > 1e-300 ? 1.0 / dir.x : (dir.x < 0.0 ? -kLarge : kLarge),
-        math::abs(dir.y) > 1e-300 ? 1.0 / dir.y : (dir.y < 0.0 ? -kLarge : kLarge),
-        math::abs(dir.z) > 1e-300 ? 1.0 / dir.z : (dir.z < 0.0 ? -kLarge : kLarge),
-    };
+    // The divisions once per ray; +infinity where the direction is zero. The direction is unit to f32
+    // precision (normalised in f32), not to the f64 tolerance DRay's constructor checks: set the members.
+    cyskalyr::DRay ray;
+    ray.origin = origin.toSkalyr();
+    ray.direction = dir.toSkalyr();
+    const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(ray);
 
     auto recurse = [&](auto& self, int32_t idx) -> void {
         const Node& n = nodes_[static_cast<size_t>(idx)];
-        double tMin = 0.0;
-        if (!n.bounds.intersectRay(origin, invDir, maxT, tMin)) return;
+        const cyskalyr::DRayInterval span = cyskalyr::intersect(slabs, n.bounds, maxT);
+        if (!span.hit) return;
         if (n.isLeaf()) {
-            callback(n.bodyId, tMin);
+            callback(n.bodyId, span.entry);
             return;
         }
         self(self, n.left);
@@ -338,12 +339,12 @@ void Dbvt::queryRay(
     while (sp > 0) {
         const int32_t idx = stack[--sp];
         const Node& n = nodes_[static_cast<size_t>(idx)];
-        double tMin = 0.0;
-        if (!n.bounds.intersectRay(origin, invDir, maxT, tMin)) {
+        const cyskalyr::DRayInterval span = cyskalyr::intersect(slabs, n.bounds, maxT);
+        if (!span.hit) {
             continue;
         }
         if (n.isLeaf()) {
-            callback(n.bodyId, tMin);
+            callback(n.bodyId, span.entry);
         } else if (sp + 2 <= 256) {
             stack[sp++] = n.left;
             stack[sp++] = n.right;
@@ -469,7 +470,7 @@ void MultiLayerBroadPhase::computeOverlappingPairs(std::vector<BroadPhasePair>& 
         if (!it->second.active) {
             continue;
         }
-        const Aabb3d& box = dynTree.fatBounds(it->second.proxyId);
+        const Aabb3d box = dynTree.fatBounds(it->second.proxyId);
 
         // Dynamic vs Dynamic (avoid duplicates using strict ordering; a smaller-id partner that sleeps
         // does not query, so the awake side reports that pair)

@@ -25,7 +25,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const Vec3 up = chassisTf.rotation.rotate(Vec3::unitY());
     const Vec3 down = -up;
 
-    const float throttle = math::clamp(input.throttle, -1.0f, 1.0f);
+    const float throttle = cyskalyr::clamp(input.throttle, -1.0f, 1.0f);
     const bool reversing = throttle < 0.0f;
 
     // 1. Update simple automatic multi-gear transmission
@@ -33,14 +33,14 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const int numGears = static_cast<int>(desc_.gearRatios.size());
     if (reversing) {
         currentGear_ = 1;
-        const float wheelOmega = math::abs(fwdSpeed) / math::max(desc_.wheels[0].wheelRadius, 0.1f);
-        engineRpm_ = math::clamp(900.0f + wheelOmega * desc_.reverseGearRatio * desc_.finalDriveRatio * (60.0f / math::kTwoPi),
+        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 0.1f);
+        engineRpm_ = cyskalyr::clamp(900.0f + wheelOmega * desc_.reverseGearRatio * desc_.finalDriveRatio * (60.0f / cyskalyr::kTwoPi),
             900.0f, 7000.0f);
     } else if (numGears > 0) {
-        const float wheelOmega = math::abs(fwdSpeed) / math::max(desc_.wheels[0].wheelRadius, 0.1f);
-        const float curRatio = desc_.gearRatios[static_cast<size_t>(math::clamp(static_cast<float>(currentGear_ - 1), 0.0f, static_cast<float>(numGears - 1)))]
+        const float wheelOmega = cyskalyr::abs(fwdSpeed) / (cyskalyr::max)(desc_.wheels[0].wheelRadius, 0.1f);
+        const float curRatio = desc_.gearRatios[static_cast<size_t>(cyskalyr::clamp(static_cast<float>(currentGear_ - 1), 0.0f, static_cast<float>(numGears - 1)))]
                              * desc_.finalDriveRatio;
-        engineRpm_ = math::clamp(900.0f + wheelOmega * curRatio * (60.0f / math::kTwoPi), 900.0f, 7000.0f);
+        engineRpm_ = cyskalyr::clamp(900.0f + wheelOmega * curRatio * (60.0f / cyskalyr::kTwoPi), 900.0f, 7000.0f);
         if (engineRpm_ > 5800.0f && currentGear_ < numGears) {
             ++currentGear_;
         } else if (engineRpm_ < 2000.0f && currentGear_ > 1) {
@@ -48,7 +48,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         }
     }
 
-    const float brake = math::clamp(input.brake, 0.0f, 1.0f);
+    const float brake = cyskalyr::clamp(input.brake, 0.0f, 1.0f);
     const float brakeAmt = input.handbrake ? 1.0f : brake;
     int drivenCount = 0;
     for (const auto& w : desc_.wheels) {
@@ -84,15 +84,15 @@ void VehicleController::update(const VehicleInput& input, float dt) {
             ws.inContact = true;
             ws.contactPoint = hit.position;
             ws.contactNormal = hit.normal.normalized(up);
-            const float curLen = math::max(0.0f, hit.distance - wd.wheelRadius);
-            ws.compression = math::clamp(wd.suspensionRestLength - curLen, 0.0f, wd.suspensionRestLength);
+            const float curLen = (cyskalyr::max)(0.0f, hit.distance - wd.wheelRadius);
+            ws.compression = cyskalyr::clamp(wd.suspensionRestLength - curLen, 0.0f, wd.suspensionRestLength);
             if (!wasInContact) {
                 // First contact: no previous compression sample, so no damping spike from (c - 0) / dt.
                 ws.prevCompression = ws.compression;
             }
             const float compVel = (ws.compression - ws.prevCompression) / dt;
             const float rawF = wd.suspensionStiffness * ws.compression + wd.suspensionDamping * compVel;
-            ws.suspensionForce = math::clamp(rawF, 0.0f, wd.maxSuspensionForce);
+            ws.suspensionForce = cyskalyr::clamp(rawF, 0.0f, wd.maxSuspensionForce);
         } else {
             ws.inContact = false;
             ws.compression = 0.0f;
@@ -110,7 +110,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         if (wd.antiRollPairIndex >= 0 && static_cast<size_t>(wd.antiRollPairIndex) < wheelStates_.size()) {
             const float pairComp = wheelStates_[static_cast<size_t>(wd.antiRollPairIndex)].compression;
             const float antiRollF = (ws.compression - pairComp) * desc_.antiRollStiffness;
-            suspF = math::clamp(suspF + antiRollF, 0.0f, wd.maxSuspensionForce);
+            suspF = cyskalyr::clamp(suspF + antiRollF, 0.0f, wd.maxSuspensionForce);
         }
 
         // Apply suspension normal impulse
@@ -130,15 +130,15 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         const float vLong = wheelVel.dot(fwdPlane);
         const float vLat = wheelVel.dot(rightPlane);
 
-        ws.angularVelocity = vLong / math::max(wd.wheelRadius, 0.1f);
+        ws.angularVelocity = vLong / (cyskalyr::max)(wd.wheelRadius, 0.1f);
         ws.spinAngle += ws.angularVelocity * dt;
 
         // Longitudinal force: drive torque + rolling resistance (brakes are solved below as a velocity constraint)
         float fLong = 0.0f;
         if (wd.isDriven) {
-            fLong += driveTorquePerWheel / math::max(wd.wheelRadius, 0.1f);
+            fLong += driveTorquePerWheel / (cyskalyr::max)(wd.wheelRadius, 0.1f);
         }
-        if (brakeAmt <= 0.0f && math::abs(throttle) <= 0.01f) {
+        if (brakeAmt <= 0.0f && cyskalyr::abs(throttle) <= 0.01f) {
             fLong -= vLong * 35.0f; // mild rolling drag
         }
 
@@ -147,11 +147,11 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         float fLat = -vLat * suspF * 2.5f;
 
         // Clamp combined tire force to friction ellipse
-        const float maxLong = math::max(wd.tireGripLongitudinal * suspF, 1.0f);
-        const float maxLat = math::max(lateralGrip * suspF, 1.0f);
+        const float maxLong = (cyskalyr::max)(wd.tireGripLongitudinal * suspF, 1.0f);
+        const float maxLat = (cyskalyr::max)(lateralGrip * suspF, 1.0f);
         const float ell = (fLong / maxLong) * (fLong / maxLong) + (fLat / maxLat) * (fLat / maxLat);
         if (ell > 1.0f) {
-            const float inv = 1.0f / std::sqrt(ell);
+            const float inv = 1.0f / cyskalyr::sqrt(ell);
             fLong *= inv;
             fLat *= inv;
         }
@@ -161,7 +161,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
 
         ws.longitudinalAxis = fwdPlane;
         ws.brakeImpulseLimit = (brakeAmt > 0.0f)
-            ? math::min(desc_.maxBrakeTorque * brakeAmt / math::max(wd.wheelRadius, 0.1f),
+            ? (cyskalyr::min)(desc_.maxBrakeTorque * brakeAmt / (cyskalyr::max)(wd.wheelRadius, 0.1f),
                         wd.tireGripLongitudinal * suspF) * dt
             : 0.0f;
     }
@@ -194,7 +194,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
                     const Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
                     const float err = (v + w.cross(r) + gravityDv).dot(axis);
                     const float oldImp = ws.brakeImpulse;
-                    ws.brakeImpulse = math::clamp(oldImp - err / k, -ws.brakeImpulseLimit, ws.brakeImpulseLimit);
+                    ws.brakeImpulse = cyskalyr::clamp(oldImp - err / k, -ws.brakeImpulseLimit, ws.brakeImpulseLimit);
                     const float dImp = ws.brakeImpulse - oldImp;
                     if (dImp != 0.0f) {
                         world_.applyImpulseAtPoint(desc_.chassisBody, axis * dImp, ws.contactPoint);

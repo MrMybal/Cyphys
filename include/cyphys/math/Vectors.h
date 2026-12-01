@@ -2,7 +2,12 @@
 
 #include "cyphys/math/DeterminismMath.h"
 
+#include <cyskalyr/linear/Mat3.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Vec3.h>
+
 #include <array>
+#include <initializer_list>
 #include <cstdint>
 
 #include "cyphys/math/FpStrictBegin.h"
@@ -37,9 +42,10 @@ struct Vec3 {
     [[nodiscard]] constexpr Vec3 operator-(const Vec3& r) const noexcept { return {x - r.x, y - r.y, z - r.z}; }
     [[nodiscard]] constexpr Vec3 operator*(float s) const noexcept { return {x * s, y * s, z * s}; }
     [[nodiscard]] constexpr Vec3 operator*(const Vec3& r) const noexcept { return {x * r.x, y * r.y, z * r.z}; }
+    /// Division by s; the zero vector when |s| <= 1e-12.
     [[nodiscard]] Vec3 operator/(float s) const noexcept {
-        const float inv = math::safeDiv(1.0f, s, 0.0f);
-        return {x * inv, y * inv, z * inv};
+        if (math::abs(s) <= math::kSmallEpsilon) return Vec3::zero();
+        return fromSkalyr(toSkalyr() / s);
     }
 
     constexpr Vec3& operator+=(const Vec3& r) noexcept { x += r.x; y += r.y; z += r.z; return *this; }
@@ -48,37 +54,33 @@ struct Vec3 {
 
     [[nodiscard]] constexpr bool operator==(const Vec3& r) const noexcept = default;
 
+    /// The same vector as CySkalyr's type (until the public API uses CySkalyr's types, phase 3).
+    [[nodiscard]] constexpr cyskalyr::Vec3 toSkalyr() const noexcept { return {x, y, z}; }
+    [[nodiscard]] static constexpr Vec3 fromSkalyr(const cyskalyr::Vec3& v) noexcept { return {v.x, v.y, v.z}; }
+
     [[nodiscard]] constexpr float dot(const Vec3& r) const noexcept {
-        return (x * r.x + y * r.y) + z * r.z;
+        return cyskalyr::dot(toSkalyr(), r.toSkalyr());
     }
 
     [[nodiscard]] constexpr Vec3 cross(const Vec3& r) const noexcept {
-        return {
-            y * r.z - z * r.y,
-            z * r.x - x * r.z,
-            x * r.y - y * r.x,
-        };
+        return fromSkalyr(cyskalyr::cross(toSkalyr(), r.toSkalyr()));
     }
 
     [[nodiscard]] constexpr float lengthSq() const noexcept {
-        return dot(*this);
+        return cyskalyr::lengthSquared(toSkalyr());
     }
 
     [[nodiscard]] float length() const noexcept {
-        return math::safeSqrt(lengthSq());
+        return cyskalyr::length(toSkalyr());
     }
 
+    /// Unit vector, or `fallback` when the length is not above 1e-6 (or is not finite).
     [[nodiscard]] Vec3 normalized(const Vec3& fallback = Vec3::zero()) const noexcept {
-        const float lSq = lengthSq();
-        if (lSq <= math::kSmallEpsilon) {
-            return fallback;
-        }
-        const float invL = 1.0f / std::sqrt(lSq);
-        return {x * invL, y * invL, z * invL};
+        return fromSkalyr(cyskalyr::normalizeOr(toSkalyr(), fallback.toSkalyr(), math::kEpsilon));
     }
 
     [[nodiscard]] bool isFinite() const noexcept {
-        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z);
+        return cyskalyr::isFinite(x) && cyskalyr::isFinite(y) && cyskalyr::isFinite(z);
     }
 };
 
@@ -95,29 +97,27 @@ struct Vec3 {
 }
 
 [[nodiscard]] inline Vec3 minVec(const Vec3& a, const Vec3& b) noexcept {
-    return {math::min(a.x, b.x), math::min(a.y, b.y), math::min(a.z, b.z)};
+    return Vec3::fromSkalyr((cyskalyr::min)(a.toSkalyr(), b.toSkalyr()));
 }
 
 [[nodiscard]] inline Vec3 maxVec(const Vec3& a, const Vec3& b) noexcept {
-    return {math::max(a.x, b.x), math::max(a.y, b.y), math::max(a.z, b.z)};
+    return Vec3::fromSkalyr((cyskalyr::max)(a.toSkalyr(), b.toSkalyr()));
 }
 
 [[nodiscard]] inline Vec3 absVec(const Vec3& v) noexcept {
-    return {math::abs(v.x), math::abs(v.y), math::abs(v.z)};
+    return Vec3::fromSkalyr(cyskalyr::abs(v.toSkalyr()));
 }
 
 [[nodiscard]] inline Vec3 clampVec(const Vec3& v, const Vec3& lo, const Vec3& hi) noexcept {
     return {math::clamp(v.x, lo.x, hi.x), math::clamp(v.y, lo.y, hi.y), math::clamp(v.z, lo.z, hi.z)};
 }
 
-/// Computes an arbitrary deterministic orthonormal basis (t1, t2) orthogonal to unit vector n.
+/// Deterministic orthonormal basis (t1, t2) orthogonal to unit vector n, cross(t1, t2) == n
+/// (cyskalyr::stableOrthonormalBasis: continuous except across |n.x| == 1 / sqrt(3)).
 inline void computeOrthonormalBasis(const Vec3& n, Vec3& t1, Vec3& t2) noexcept {
-    if (math::abs(n.x) >= 0.57735f) {
-        t1 = Vec3{n.y, -n.x, 0.0f}.normalized(Vec3::unitX());
-    } else {
-        t1 = Vec3{0.0f, n.z, -n.y}.normalized(Vec3::unitY());
-    }
-    t2 = n.cross(t1).normalized(Vec3::unitZ());
+    const cyskalyr::OrthonormalBasis basis = cyskalyr::stableOrthonormalBasis(n.toSkalyr());
+    t1 = Vec3::fromSkalyr(basis.tangent);
+    t2 = Vec3::fromSkalyr(basis.bitangent);
 }
 
 struct Vec3d {
@@ -150,36 +150,30 @@ struct Vec3d {
 
     [[nodiscard]] constexpr bool operator==(const Vec3d& r) const noexcept = default;
 
-    [[nodiscard]] constexpr double dot(const Vec3d& r) const noexcept {
-        return (x * r.x + y * r.y) + z * r.z;
-    }
+    /// The same vector as CySkalyr's type (until the public API uses CySkalyr's types, phase 3).
+    [[nodiscard]] constexpr cyskalyr::DVec3 toSkalyr() const noexcept { return {x, y, z}; }
+    [[nodiscard]] static constexpr Vec3d fromSkalyr(const cyskalyr::DVec3& v) noexcept { return {v.x, v.y, v.z}; }
+
+    [[nodiscard]] constexpr double dot(const Vec3d& r) const noexcept { return cyskalyr::dot(toSkalyr(), r.toSkalyr()); }
 
     [[nodiscard]] constexpr Vec3d cross(const Vec3d& r) const noexcept {
-        return {
-            y * r.z - z * r.y,
-            z * r.x - x * r.z,
-            x * r.y - y * r.x,
-        };
+        return fromSkalyr(cyskalyr::cross(toSkalyr(), r.toSkalyr()));
     }
 
-    [[nodiscard]] constexpr double lengthSq() const noexcept { return dot(*this); }
-    [[nodiscard]] double length() const noexcept { return math::safeSqrt(lengthSq()); }
+    [[nodiscard]] constexpr double lengthSq() const noexcept { return cyskalyr::lengthSquared(toSkalyr()); }
+    [[nodiscard]] double length() const noexcept { return cyskalyr::length(toSkalyr()); }
 
+    /// Unit vector, or `fallback` when the length is not above 1e-12 (or is not finite).
     [[nodiscard]] Vec3d normalized(const Vec3d& fallback = Vec3d::zero()) const noexcept {
-        const double lSq = lengthSq();
-        if (lSq <= 1e-24) {
-            return fallback;
-        }
-        const double invL = 1.0 / std::sqrt(lSq);
-        return {x * invL, y * invL, z * invL};
+        return fromSkalyr(cyskalyr::normalizeOr(toSkalyr(), fallback.toSkalyr(), 1e-12));
     }
 
     [[nodiscard]] constexpr Vec3 toFloat() const noexcept {
-        return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+        return Vec3::fromSkalyr(cyskalyr::Vec3(toSkalyr()));
     }
 
     [[nodiscard]] bool isFinite() const noexcept {
-        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z);
+        return cyskalyr::isFinite(x) && cyskalyr::isFinite(y) && cyskalyr::isFinite(z);
     }
 };
 
@@ -241,20 +235,24 @@ struct Mat3 {
         return {c0[i], c1[i], c2[i]};
     }
 
+    /// The same matrix as CySkalyr's type (until the public API uses CySkalyr's types, phase 3).
+    [[nodiscard]] constexpr cyskalyr::Mat3 toSkalyr() const noexcept {
+        return {c0.toSkalyr(), c1.toSkalyr(), c2.toSkalyr()};
+    }
+    [[nodiscard]] static constexpr Mat3 fromSkalyr(const cyskalyr::Mat3& m) noexcept {
+        return {Vec3::fromSkalyr(m.c0), Vec3::fromSkalyr(m.c1), Vec3::fromSkalyr(m.c2)};
+    }
+
     [[nodiscard]] constexpr Mat3 transposed() const noexcept {
-        return Mat3{row(0), row(1), row(2)};
+        return fromSkalyr(cyskalyr::transpose(toSkalyr()));
     }
 
     [[nodiscard]] constexpr Vec3 operator*(const Vec3& v) const noexcept {
-        return {
-            (c0.x * v.x + c1.x * v.y) + c2.x * v.z,
-            (c0.y * v.x + c1.y * v.y) + c2.y * v.z,
-            (c0.z * v.x + c1.z * v.y) + c2.z * v.z,
-        };
+        return Vec3::fromSkalyr(toSkalyr() * v.toSkalyr());
     }
 
     [[nodiscard]] constexpr Mat3 operator*(const Mat3& r) const noexcept {
-        return Mat3{(*this) * r.c0, (*this) * r.c1, (*this) * r.c2};
+        return fromSkalyr(toSkalyr() * r.toSkalyr());
     }
 
     [[nodiscard]] constexpr Mat3 operator+(const Mat3& r) const noexcept {
@@ -270,45 +268,27 @@ struct Mat3 {
     }
 
     [[nodiscard]] constexpr float determinant() const noexcept {
-        return c0.dot(c1.cross(c2));
+        return cyskalyr::determinant(toSkalyr());
     }
 
     /// Inverse computed in double precision with a scale-relative singularity test, so that tiny but
     /// well-conditioned matrices (e.g. the inertia tensor of a 1 cm pebble) are inverted correctly.
     /// Returns zero for singular or non-finite input.
     [[nodiscard]] Mat3 inverse() const noexcept {
-        const double a00 = c0.x, a10 = c0.y, a20 = c0.z;
-        const double a01 = c1.x, a11 = c1.y, a21 = c1.z;
-        const double a02 = c2.x, a12 = c2.y, a22 = c2.z;
-        const double elems[9] = {a00, a10, a20, a01, a11, a21, a02, a12, a22};
+        const cyskalyr::DMat3 m(toSkalyr());
         double scale = 0.0;
-        for (double e : elems) {
-            const double ae = e < 0.0 ? -e : e;
-            if (!(ae <= 1.0e300)) return Mat3::zero(); // NaN / inf
-            scale = ae > scale ? ae : scale;
+        for (const cyskalyr::DVec3& column : {m.c0, m.c1, m.c2}) {
+            for (const double e : {column.x, column.y, column.z}) {
+                const double ae = cyskalyr::abs(e);
+                if (!(ae <= 1.0e300)) return Mat3::zero(); // NaN / inf
+                scale = (cyskalyr::max)(ae, scale);
+            }
         }
         if (scale == 0.0) return Mat3::zero();
-        // Adjugate (row-major inverse = adj / det).
-        const double i00 = a11 * a22 - a12 * a21;
-        const double i01 = a02 * a21 - a01 * a22;
-        const double i02 = a01 * a12 - a02 * a11;
-        const double i10 = a12 * a20 - a10 * a22;
-        const double i11 = a00 * a22 - a02 * a20;
-        const double i12 = a02 * a10 - a00 * a12;
-        const double i20 = a10 * a21 - a11 * a20;
-        const double i21 = a01 * a20 - a00 * a21;
-        const double i22 = a00 * a11 - a01 * a10;
-        const double det = a00 * i00 + a01 * i10 + a02 * i20;
-        const double detAbs = det < 0.0 ? -det : det;
-        if (!(detAbs > 1.0e-10 * scale * scale * scale)) {
+        if (!(cyskalyr::abs(cyskalyr::determinant(m)) > 1.0e-10 * scale * scale * scale)) {
             return Mat3::zero();
         }
-        const double invDet = 1.0 / det;
-        return Mat3{
-            Vec3{static_cast<float>(i00 * invDet), static_cast<float>(i10 * invDet), static_cast<float>(i20 * invDet)},
-            Vec3{static_cast<float>(i01 * invDet), static_cast<float>(i11 * invDet), static_cast<float>(i21 * invDet)},
-            Vec3{static_cast<float>(i02 * invDet), static_cast<float>(i12 * invDet), static_cast<float>(i22 * invDet)},
-        };
+        return fromSkalyr(cyskalyr::Mat3(cyskalyr::inverse(m)));
     }
 
     [[nodiscard]] bool isFinite() const noexcept {
@@ -325,11 +305,9 @@ struct Mat4 {
     [[nodiscard]] static constexpr Mat4 identity() noexcept { return Mat4{}; }
 
     [[nodiscard]] constexpr Vec3 transformPoint(const Vec3& p) const noexcept {
-        return {
-            (c0.x * p.x + c1.x * p.y) + (c2.x * p.z + c3.x),
-            (c0.y * p.x + c1.y * p.y) + (c2.y * p.z + c3.y),
-            (c0.z * p.x + c1.z * p.y) + (c2.z * p.z + c3.z),
-        };
+        const cyskalyr::Mat4 m{{c0.x, c0.y, c0.z, c0.w}, {c1.x, c1.y, c1.z, c1.w}, {c2.x, c2.y, c2.z, c2.w},
+                               {c3.x, c3.y, c3.z, c3.w}};
+        return Vec3::fromSkalyr(cyskalyr::transformPoint(m, p.toSkalyr()));
     }
 };
 

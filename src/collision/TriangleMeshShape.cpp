@@ -19,9 +19,9 @@ constexpr uint32_t kNoNeighbor = 0xFFFFFFFFu;
 
 inline void computeSafeInvDir(const Vec3& dir, float outInvDir[3]) noexcept {
     constexpr float kLarge = 1e30f;
-    outInvDir[0] = (math::abs(dir.x) > 1e-30f) ? (1.0f / dir.x) : (dir.x < 0.0f ? -kLarge : kLarge);
-    outInvDir[1] = (math::abs(dir.y) > 1e-30f) ? (1.0f / dir.y) : (dir.y < 0.0f ? -kLarge : kLarge);
-    outInvDir[2] = (math::abs(dir.z) > 1e-30f) ? (1.0f / dir.z) : (dir.z < 0.0f ? -kLarge : kLarge);
+    outInvDir[0] = (cyskalyr::abs(dir.x) > 1e-30f) ? (1.0f / dir.x) : (dir.x < 0.0f ? -kLarge : kLarge);
+    outInvDir[1] = (cyskalyr::abs(dir.y) > 1e-30f) ? (1.0f / dir.y) : (dir.y < 0.0f ? -kLarge : kLarge);
+    outInvDir[2] = (cyskalyr::abs(dir.z) > 1e-30f) ? (1.0f / dir.z) : (dir.z < 0.0f ? -kLarge : kLarge);
 }
 
 using OverlapAabb8Fn = uint32_t (*)(const float[3], const float[3], const float[8], const float[8], const float[8],
@@ -205,8 +205,8 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
 
 MassProperties TriangleMeshShape::computeMassProperties(float density) const noexcept {
     const Vec3 e = bounds_.extents();
-    const float vol = math::max(8.0f * e.x * e.y * e.z, math::kEpsilon);
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
 
@@ -226,7 +226,7 @@ bool TriangleMeshShape::intersectTriangleRay(
     const Vec3 e2 = v2 - v0;
     const Vec3 pvec = dir.cross(e2);
     const float det = e1.dot(pvec);
-    if (math::abs(det) <= 1e-10f) {
+    if (cyskalyr::abs(det) <= 1e-10f) {
         return false;
     }
     const float invDet = 1.0f / det;

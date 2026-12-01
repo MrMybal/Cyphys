@@ -273,7 +273,7 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
 // ---------------------------------------------------------------------------
 
 [[nodiscard]] bool finiteNonNegative(float v) noexcept {
-    return math::isFinite(v) && v >= 0.0f;
+    return cyskalyr::isFinite(v) && v >= 0.0f;
 }
 
 [[nodiscard]] ShapeResult corrupt(const char* msg) {
@@ -307,8 +307,8 @@ template <typename Node, uint32_t Arity>
             return false;
         }
         for (uint32_t c = 0; c < n.childCount; ++c) {
-            if (!math::isFinite(n.minX[c]) || !math::isFinite(n.minY[c]) || !math::isFinite(n.minZ[c])
-                || !math::isFinite(n.maxX[c]) || !math::isFinite(n.maxY[c]) || !math::isFinite(n.maxZ[c])) {
+            if (!cyskalyr::isFinite(n.minX[c]) || !cyskalyr::isFinite(n.minY[c]) || !cyskalyr::isFinite(n.minZ[c])
+                || !cyskalyr::isFinite(n.maxX[c]) || !cyskalyr::isFinite(n.maxY[c]) || !cyskalyr::isFinite(n.maxZ[c])) {
                 err = "Non-finite BVH bounds";
                 return false;
             }
@@ -409,7 +409,7 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
             if (indices[i] >= vCount) return corrupt("ConvexHull face index out of bounds");
         }
         for (const ConvexFace& f : faces) {
-            if (!f.normal.isFinite() || !math::isFinite(f.distance)) return corrupt("Non-finite ConvexHull face plane");
+            if (!f.normal.isFinite() || !cyskalyr::isFinite(f.distance)) return corrupt("Non-finite ConvexHull face plane");
             if (f.indexCount < 3
                 || static_cast<uint64_t>(f.firstIndex) + static_cast<uint64_t>(f.indexCount) > idxCount) {
                 return corrupt("ConvexHull face index range out of bounds");
@@ -422,7 +422,7 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
             || !r.readVec3(inertiaM.c0) || !r.readVec3(inertiaM.c1) || !r.readVec3(inertiaM.c2)) {
             return corrupt("Truncated ConvexHull mass properties");
         }
-        if (!math::isFinite(vol) || vol <= 0.0f || !com.isFinite() || !inertiaM.isFinite()) {
+        if (!cyskalyr::isFinite(vol) || vol <= 0.0f || !com.isFinite() || !inertiaM.isFinite()) {
             return corrupt("Invalid ConvexHull volume / center of mass / inertia");
         }
         out = std::make_shared<ConvexHullShape>(
@@ -523,13 +523,13 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
         if (w < 2 || h < 2 || static_cast<uint64_t>(w) * static_cast<uint64_t>(h) != sCount) {
             return corrupt("HeightField sample count does not match width * height (both must be >= 2)");
         }
-        if (!math::isFinite(cx) || !math::isFinite(cz) || cx <= 0.0f || cz <= 0.0f) {
+        if (!cyskalyr::isFinite(cx) || !cyskalyr::isFinite(cz) || cx <= 0.0f || cz <= 0.0f) {
             return corrupt("Invalid HeightField cell size");
         }
         std::vector<float> samples(sCount);
         for (uint32_t i = 0; i < sCount; ++i) {
             if (!r.readFloat(samples[i])) return corrupt("Truncated HeightField samples");
-            if (!math::isFinite(samples[i])) return corrupt("Non-finite HeightField sample");
+            if (!cyskalyr::isFinite(samples[i])) return corrupt("Non-finite HeightField sample");
         }
         out = std::make_shared<HeightFieldShape>(w, h, cx, cz, std::move(samples));
         break;

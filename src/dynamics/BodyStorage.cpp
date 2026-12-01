@@ -100,8 +100,8 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
     torqueX[idx] = torqueY[idx] = torqueZ[idx] = 0.0f;
 
     motionType[idx] = desc.motionType;
-    linearDamping[idx] = math::max(desc.linearDamping, 0.0f);
-    angularDamping[idx] = math::max(desc.angularDamping, 0.0f);
+    linearDamping[idx] = (cyskalyr::max)(desc.linearDamping, 0.0f);
+    angularDamping[idx] = (cyskalyr::max)(desc.angularDamping, 0.0f);
     gravityFactor[idx] = desc.gravityFactor;
     sleepTimer[idx] = 0.0f;
     sleeping[idx] = (desc.motionType == MotionType::Static) ? 1 : 0;
@@ -134,11 +134,11 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
     MassProperties mp{};
     const Shape* shape = shapes[idx] ? shapes[idx].get() : complexShapes[idx].get();
     if (shape) {
-        mp = shape->computeMassProperties(math::max(materials[idx].density, 1e-4f));
+        mp = shape->computeMassProperties((cyskalyr::max)(materials[idx].density, 1e-4f));
     }
     float mass = mp.mass;
     Mat3 inertiaMat = mp.inertia.matrix;
-    const bool shapeMassValid = std::isfinite(mp.mass) && mp.mass > 0.0f;
+    const bool shapeMassValid = cyskalyr::isFinite(mp.mass) && mp.mass > 0.0f;
     if (massOverride > 0.0f) {
         if (shapeMassValid) {
             inertiaMat = inertiaMat * (massOverride / mp.mass);
@@ -153,7 +153,7 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
     }
     invMass[idx] = 1.0f / mass;
     localInvInertia[idx] = inertiaMat.inverse();
-    if (std::isfinite(mp.centerOfMass.x) && std::isfinite(mp.centerOfMass.y) && std::isfinite(mp.centerOfMass.z)) {
+    if (cyskalyr::isFinite(mp.centerOfMass.x) && cyskalyr::isFinite(mp.centerOfMass.y) && cyskalyr::isFinite(mp.centerOfMass.z)) {
         localCom[idx] = mp.centerOfMass;
     }
 }

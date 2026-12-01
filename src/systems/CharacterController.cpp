@@ -37,7 +37,7 @@ bool CharacterController::isWalkableSupport(
     const WorldPos& castStart,
     float castDistance,
     Vec3& outNormal) const {
-    const float minCos = math::detCos(settings_.maxSlopeAngleRad);
+    const float minCos = cyskalyr::cos(settings_.maxSlopeAngleRad);
     const Vec3 n = hit.normal.normalized(Vec3::unitY());
     if (n.y >= minCos) {
         outNormal = n;
@@ -79,7 +79,7 @@ void CharacterController::probeGround(bool allowSnap) {
     // descending slopes and small steps down instead of hopping between InAir and OnGround).
     const float contactDist = settings_.skinWidth + 0.08f;
     const float probeDist = allowSnap
-        ? settings_.skinWidth + math::max(0.08f, settings_.groundSnapDistance)
+        ? settings_.skinWidth + (cyskalyr::max)(0.08f, settings_.groundSnapDistance)
         : contactDist;
     ShapeCastHit hit{};
     if (world_.queries().shapeCast(
@@ -96,7 +96,7 @@ void CharacterController::probeGround(bool allowSnap) {
             groundNormal_ = supportNormal;
             groundBodyId_ = hit.bodyId;
             groundState_ = GroundState::OnGround;
-            const float drop = math::max(0.0f, hitDist - settings_.skinWidth);
+            const float drop = (cyskalyr::max)(0.0f, hitDist - settings_.skinWidth);
             position_.y -= static_cast<double>(drop);
             return;
         }
@@ -187,7 +187,7 @@ bool CharacterController::tryStepUp(const Vec3& horizMove, float& outStepHeight)
             settings_.stepUpHeight,
             qf,
             upHit)) {
-        actualUp = math::max(0.0f, upHit.fraction * settings_.stepUpHeight - settings_.skinWidth);
+        actualUp = (cyskalyr::max)(0.0f, upHit.fraction * settings_.stepUpHeight - settings_.skinWidth);
     }
     if (actualUp <= 0.02f) {
         return false;
@@ -205,7 +205,7 @@ bool CharacterController::tryStepUp(const Vec3& horizMove, float& outStepHeight)
             hLen + settings_.skinWidth,
             qf,
             fwdHit)) {
-        fwdTravel = math::max(0.0f, fwdHit.fraction * (hLen + settings_.skinWidth) - settings_.skinWidth);
+        fwdTravel = (cyskalyr::max)(0.0f, fwdHit.fraction * (hLen + settings_.skinWidth) - settings_.skinWidth);
         if (fwdTravel <= 0.05f * hLen) {
             return false; // Still immediately blocked at top of step (a wall, not a step)
         }
@@ -230,7 +230,7 @@ bool CharacterController::tryStepUp(const Vec3& horizMove, float& outStepHeight)
     if (downHit.fraction <= 0.0f || !isWalkableSupport(downHit, steppedPos, downDist, supportNormal)) {
         return false;
     }
-    const float drop = math::max(0.0f, downHit.fraction * downDist - settings_.skinWidth);
+    const float drop = (cyskalyr::max)(0.0f, downHit.fraction * downDist - settings_.skinWidth);
     const WorldPos finalPos = steppedPos - Vec3d{0.0, static_cast<double>(drop), 0.0};
     outStepHeight = static_cast<float>(finalPos.y - position_.y);
     if (outStepHeight < -settings_.skinWidth) {
@@ -256,7 +256,7 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const Vec3& normal, c
     const Vec3 pushDir = -normal;
     const float approach = vel.dot(pushDir);
     if (approach > 0.0f) {
-        const float impMag = settings_.mass * approach * settings_.pushStrength * math::clamp(dt * 10.0f, 0.05f, 1.0f);
+        const float impMag = settings_.mass * approach * settings_.pushStrength * cyskalyr::clamp(dt * 10.0f, 0.05f, 1.0f);
         world_.applyImpulse(hitBody, pushDir * impMag);
     }
 }
@@ -310,7 +310,7 @@ void CharacterController::update(const Vec3& desiredVelocity, float dt) {
         // character hugs descending slopes instead of walking off them horizontally.
         const float slopeDot = horizDisp.dot(groundNormal_);
         const float mag = horizDisp.length();
-        if (mag > 1e-6f && math::abs(slopeDot) > 1e-6f) {
+        if (mag > 1e-6f && cyskalyr::abs(slopeDot) > 1e-6f) {
             horizDisp = (horizDisp - groundNormal_ * slopeDot).normalized(horizDisp * (1.0f / mag)) * mag;
         }
     }
@@ -334,12 +334,12 @@ void CharacterController::update(const Vec3& desiredVelocity, float dt) {
             break;
         }
 
-        const float travel = math::max(0.0f, hit.fraction * (remLen + settings_.skinWidth) - settings_.skinWidth);
+        const float travel = (cyskalyr::max)(0.0f, hit.fraction * (remLen + settings_.skinWidth) - settings_.skinWidth);
         position_ += Vec3d(dir) * static_cast<double>(travel);
         applyDynamicPush(hit.bodyId, hit.normal, velocity_, dt);
 
-        const float leftover = math::max(0.0f, remLen - travel);
-        const bool isWall = hit.normal.dot(Vec3::unitY()) < math::detCos(settings_.maxSlopeAngleRad);
+        const float leftover = (cyskalyr::max)(0.0f, remLen - travel);
+        const bool isWall = hit.normal.dot(Vec3::unitY()) < cyskalyr::cos(settings_.maxSlopeAngleRad);
 
         // Attempt stair step-up when grounded and blocked by a wall (at most once per update: 3 casts)
         float steppedH = 0.0f;
@@ -362,9 +362,9 @@ void CharacterController::update(const Vec3& desiredVelocity, float dt) {
 
     // 4. Vertical motion sweep
     const float vertDisp = velocity_.y * dt;
-    if (math::abs(vertDisp) > 1e-5f) {
+    if (cyskalyr::abs(vertDisp) > 1e-5f) {
         const Vec3 vDir = (vertDisp > 0.0f) ? Vec3::unitY() : -Vec3::unitY();
-        const float vLen = math::abs(vertDisp);
+        const float vLen = cyskalyr::abs(vertDisp);
         ShapeCastHit vHit{};
         if (world_.queries().shapeCast(
                 capsule_,
@@ -373,7 +373,7 @@ void CharacterController::update(const Vec3& desiredVelocity, float dt) {
                 vLen + settings_.skinWidth,
                 qf,
                 vHit)) {
-            const float travel = math::max(0.0f, vHit.fraction * (vLen + settings_.skinWidth) - settings_.skinWidth);
+            const float travel = (cyskalyr::max)(0.0f, vHit.fraction * (vLen + settings_.skinWidth) - settings_.skinWidth);
             position_.y += static_cast<double>(vDir.y * travel);
             velocity_.y = 0.0f;
         } else {

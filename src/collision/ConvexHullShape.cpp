@@ -29,9 +29,9 @@ ConvexHullShape::ConvexHullShape(
     }
     // Keep the cooked volume as is (tiny hulls, e.g. a 4 mm cube = 6.4e-8 m^3, are legitimate). Only a
     // non-finite or non-positive volume is replaced, by a floor relative to the hull's own size.
-    if (!(volume_ > 0.0f) || !math::isFinite(volume_)) {
+    if (!(volume_ > 0.0f) || !cyskalyr::isFinite(volume_)) {
         const Vec3 s = bounds_.size();
-        volume_ = math::max(1e-6f * s.x * s.y * s.z, std::numeric_limits<float>::min());
+        volume_ = (cyskalyr::max)(1e-6f * s.x * s.y * s.z, std::numeric_limits<float>::min());
     }
 
     // Vertex adjacency from the face polygons (only needed for large hulls).
@@ -124,7 +124,7 @@ Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
     // 2. Plateau search: explore the (connected) set of vertices within rounding tolerance of the local
     //    maximum and return the lowest index among the exact maxima, i.e. the linear-scan answer.
     const Vec3 e = bounds_.extents() + absVec(bounds_.center());
-    const float tol = 1e-5f * (math::abs(dir.x) * e.x + math::abs(dir.y) * e.y + math::abs(dir.z) * e.z) + 1e-30f;
+    const float tol = 1e-5f * (cyskalyr::abs(dir.x) * e.x + cyskalyr::abs(dir.y) * e.y + cyskalyr::abs(dir.z) * e.z) + 1e-30f;
     constexpr int kMaxPlateau = 64;
     uint32_t queue[kMaxPlateau];
     int count = 0;
@@ -161,8 +161,8 @@ Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
 
 MassProperties ConvexHullShape::computeMassProperties(float density) const noexcept {
     const float mass = volume_ * density;
-    if (!(mass > 0.0f) || !math::isFinite(mass)) {
-        return MassProperties{math::kEpsilon, volume_, centerOfMass_, InertiaTensor{unitInertia_.matrix * math::max(density, 0.0f)}};
+    if (!(mass > 0.0f) || !cyskalyr::isFinite(mass)) {
+        return MassProperties{math::kEpsilon, volume_, centerOfMass_, InertiaTensor{unitInertia_.matrix * (cyskalyr::max)(density, 0.0f)}};
     }
     const Mat3 scaledInertia = unitInertia_.matrix * density;
     return MassProperties{mass, volume_, centerOfMass_, InertiaTensor{scaledInertia}};
@@ -189,7 +189,7 @@ bool ConvexHullShape::raycastLocal(
         const float num = f.distance - f.normal.dot(origin);
         const float den = f.normal.dot(dir);
 
-        if (math::abs(den) <= math::kSmallEpsilon) {
+        if (cyskalyr::abs(den) <= math::kSmallEpsilon) {
             if (num < 0.0f) {
                 return false;
             }

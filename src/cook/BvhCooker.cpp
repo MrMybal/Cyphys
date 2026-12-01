@@ -86,7 +86,7 @@ uint32_t buildBvh2Recursive(
         int bestAxis = -1;
         int bestSplitBin = -1;
 
-        const float parentArea = math::max(bounds.surfaceArea(), 1e-8f);
+        const float parentArea = (cyskalyr::max)(bounds.surfaceArea(), 1e-8f);
 
         for (int axis = 0; axis < 3; ++axis) {
             if (cSize[axis] <= 1e-6f) {
@@ -303,7 +303,7 @@ void computeActiveEdges(
         return x.localEdge < y.localEdge;
     });
 
-    const float sinThresh = math::detSin(math::max(angleThresholdRad, 1e-4f));
+    const float sinThresh = cyskalyr::sin((cyskalyr::max)(angleThresholdRad, 1e-4f));
 
     for (auto& tri : triangles) {
         tri.activeEdges = 0x7u; // default all active (boundary edges stay active)

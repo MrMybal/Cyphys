@@ -350,7 +350,7 @@ Status decomposeBoneMatrix(
     }
     const double sMax = (std::max)({s0, s1, s2});
     const double sMin = (std::min)({s0, s1, s2});
-    if ((sMax - sMin) > static_cast<double>(math::max(tolerance, 0.0f)) * sMax) {
+    if ((sMax - sMin) > static_cast<double>((cyskalyr::max)(tolerance, 0.0f)) * sMax) {
         return Status::Error(StatusCode::InvalidArgument,
             "Non-uniform bind scale on bone '" + boneName + "' is not supported by physics shapes");
     }
@@ -380,7 +380,7 @@ Quat rotationFromYToAxis(const Vec3& targetAxis) noexcept {
     const Vec3 v = targetAxis.normalized(u);
     const float d = u.dot(v);
     if (d > 0.9999f) return Quat::identity();
-    if (d < -0.9999f) return Quat::fromAxisAngle(Vec3::unitX(), math::kPi);
+    if (d < -0.9999f) return Quat::fromAxisAngle(Vec3::unitX(), cyskalyr::kPi);
     const Vec3 axis = u.cross(v).normalized(Vec3::unitX());
     return Quat::fromAxisAngle(axis, math::safeAcos(d));
 }
@@ -501,7 +501,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             if (hullRes.ok()) {
                 dst.shape = hullRes.value;
                 dst.shapeLocalOffset = Transform::identity();
-                boneVolumes[i] = math::max(hullRes.value->volume(), 1e-9f);
+                boneVolumes[i] = (cyskalyr::max)(hullRes.value->volume(), 1e-9f);
                 totalVol += boneVolumes[i];
                 continue;
             }
@@ -521,8 +521,8 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             const Vec3 axisVec = (majorAxis == 0) ? Vec3::unitX() : ((majorAxis == 1) ? Vec3::unitY() : Vec3::unitZ());
             const float minorA = ext[(majorAxis + 1) % 3];
             const float minorB = ext[(majorAxis + 2) % 3];
-            const float radius = math::max(0.5f * (minorA + minorB), 0.04f);
-            const float halfHeight = math::max(ext[majorAxis] - radius, 0.02f);
+            const float radius = (cyskalyr::max)(0.5f * (minorA + minorB), 0.04f);
+            const float halfHeight = (cyskalyr::max)(ext[majorAxis] - radius, 0.02f);
 
             dst.shape = std::make_shared<CapsuleShape>(radius, halfHeight);
             dst.shapeLocalOffset = Transform{center, rotationFromYToAxis(axisVec)};
@@ -538,7 +538,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
             }
             const float len = seg.length();
             const float rad = options.fallbackBoneRadius;
-            const float hh = math::max(0.5f * len - rad, 0.02f);
+            const float hh = (cyskalyr::max)(0.5f * len - rad, 0.02f);
             dst.shape = std::make_shared<CapsuleShape>(rad, hh);
             dst.shapeLocalOffset = Transform{seg * 0.5f, rotationFromYToAxis(seg.normalized(Vec3::unitY()))};
             boneVolumes[i] = dst.shape->computeMassProperties(1.0f).volume;
@@ -554,7 +554,7 @@ Result<SkeletalPhysicsAsset> cookSkeletalPhysicsFromCyprisme(
     //   target = parentAnchor.rot^-1 * qRel * childAnchor.rot   (identity when the pose is the bind pose).
     for (size_t i = 0; i < boneCount; ++i) {
         auto& dst = outAsset.bones[i];
-        dst.mass = math::max(options.totalCharacterMass * (boneVolumes[i] / math::max(totalVol, 1e-4f)), 0.5f);
+        dst.mass = (cyskalyr::max)(options.totalCharacterMass * (boneVolumes[i] / (cyskalyr::max)(totalVol, 1e-4f)), 0.5f);
         if (dst.parentIndex >= 0 && static_cast<size_t>(dst.parentIndex) < boneCount) {
             const auto& pWorld = bindWorlds[static_cast<size_t>(dst.parentIndex)];
             const auto& cWorld = bindWorlds[i];

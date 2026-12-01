@@ -192,7 +192,7 @@ bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, flo
         const Transform tf{s.start.position + s.disp * t, s.start.rotation};
         const GjkConvex a = GjkConvex::fromShapeCore(*s.castShape, tf);
         const float radii = a.radius + target.radius;
-        const float reach = s.dispLen * math::max(0.0f, maxT - t) + radii + kToiTolerance;
+        const float reach = s.dispLen * (cyskalyr::max)(0.0f, maxT - t) + radii + kToiTolerance;
         const GjkResult g = gjkDistance(a, target, reach);
         if (g.beyondMaxDistance) {
             return false;

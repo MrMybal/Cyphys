@@ -2,6 +2,8 @@
 
 #include "cyphys/math/Vectors.h"
 
+#include <cyskalyr/linear/Quat.h>
+
 #include "cyphys/math/FpStrictBegin.h"
 
 namespace cyphys {
@@ -19,12 +21,14 @@ struct Quat {
         return {0.0f, 0.0f, 0.0f, 1.0f};
     }
 
+    /// The same quaternion as CySkalyr's type (until the public API uses CySkalyr's types, phase 3).
+    [[nodiscard]] constexpr cyskalyr::Quat toSkalyr() const noexcept { return {x, y, z, w}; }
+    [[nodiscard]] static constexpr Quat fromSkalyr(const cyskalyr::Quat& q) noexcept { return {q.x, q.y, q.z, q.w}; }
+
+    /// Rotation of `radians` about `axis`, which need not be unit (the +Y axis when it has no direction).
     [[nodiscard]] static Quat fromAxisAngle(const Vec3& axis, float radians) noexcept {
         const Vec3 n = axis.normalized(Vec3::unitY());
-        const float half = 0.5f * radians;
-        const float s = math::detSin(half);
-        const float c = math::detCos(half);
-        return Quat{n.x * s, n.y * s, n.z * s, c}.normalized();
+        return fromSkalyr(cyskalyr::Quat::fromAxisAngle(n.toSkalyr(), radians));
     }
 
     [[nodiscard]] static Quat fromEulerXYZ(float rx, float ry, float rz) noexcept {
@@ -35,157 +39,68 @@ struct Quat {
     }
 
     [[nodiscard]] static Quat fromMat3(const Mat3& m) noexcept {
-        const float trace = m.c0.x + m.c1.y + m.c2.z;
-        Quat q;
-        if (trace > 0.0f) {
-            const float s = std::sqrt(trace + 1.0f) * 2.0f;
-            const float invS = 1.0f / s;
-            q.w = 0.25f * s;
-            q.x = (m.c1.z - m.c2.y) * invS;
-            q.y = (m.c2.x - m.c0.z) * invS;
-            q.z = (m.c0.y - m.c1.x) * invS;
-        } else if (m.c0.x > m.c1.y && m.c0.x > m.c2.z) {
-            const float s = std::sqrt(1.0f + m.c0.x - m.c1.y - m.c2.z) * 2.0f;
-            const float invS = 1.0f / s;
-            q.w = (m.c1.z - m.c2.y) * invS;
-            q.x = 0.25f * s;
-            q.y = (m.c0.y + m.c1.x) * invS;
-            q.z = (m.c2.x + m.c0.z) * invS;
-        } else if (m.c1.y > m.c2.z) {
-            const float s = std::sqrt(1.0f + m.c1.y - m.c0.x - m.c2.z) * 2.0f;
-            const float invS = 1.0f / s;
-            q.w = (m.c2.x - m.c0.z) * invS;
-            q.x = (m.c0.y + m.c1.x) * invS;
-            q.y = 0.25f * s;
-            q.z = (m.c1.z + m.c2.y) * invS;
-        } else {
-            const float s = std::sqrt(1.0f + m.c2.z - m.c0.x - m.c1.y) * 2.0f;
-            const float invS = 1.0f / s;
-            q.w = (m.c0.y - m.c1.x) * invS;
-            q.x = (m.c2.x + m.c0.z) * invS;
-            q.y = (m.c1.z + m.c2.y) * invS;
-            q.z = 0.25f * s;
-        }
-        return q.normalized();
+        return fromSkalyr(cyskalyr::toQuat(m.toSkalyr())).normalized();
     }
 
     [[nodiscard]] constexpr float dot(const Quat& r) const noexcept {
-        return (x * r.x + y * r.y) + (z * r.z + w * r.w);
+        return cyskalyr::dot(toSkalyr(), r.toSkalyr());
     }
 
     [[nodiscard]] constexpr float lengthSq() const noexcept {
-        return dot(*this);
+        return cyskalyr::lengthSquared(toSkalyr());
     }
 
+    /// Unit quaternion, or the identity when the length is not above 1e-6 (or is not finite).
     [[nodiscard]] Quat normalized() const noexcept {
-        const float lSq = lengthSq();
-        if (lSq <= math::kSmallEpsilon) {
-            return Quat::identity();
-        }
-        const float invL = 1.0f / std::sqrt(lSq);
-        return {x * invL, y * invL, z * invL, w * invL};
+        return fromSkalyr(cyskalyr::normalizeOr(toSkalyr(), cyskalyr::Quat::identity(), math::kEpsilon));
     }
 
     [[nodiscard]] constexpr Quat conjugate() const noexcept {
-        return {-x, -y, -z, w};
+        return fromSkalyr(cyskalyr::conjugate(toSkalyr()));
     }
 
     [[nodiscard]] constexpr Quat operator-() const noexcept {
-        return {-x, -y, -z, -w};
+        return fromSkalyr(-toSkalyr());
     }
 
     [[nodiscard]] constexpr Quat operator*(const Quat& r) const noexcept {
-        return {
-            w * r.x + x * r.w + y * r.z - z * r.y,
-            w * r.y - x * r.z + y * r.w + z * r.x,
-            w * r.z + x * r.y - y * r.x + z * r.w,
-            w * r.w - x * r.x - y * r.y - z * r.z,
-        };
+        return fromSkalyr(toSkalyr() * r.toSkalyr());
     }
 
     [[nodiscard]] constexpr Vec3 rotate(const Vec3& v) const noexcept {
-        const Vec3 qv{x, y, z};
-        const Vec3 t = 2.0f * qv.cross(v);
-        return v + t * w + qv.cross(t);
+        return Vec3::fromSkalyr(cyskalyr::rotate(toSkalyr(), v.toSkalyr()));
     }
 
     [[nodiscard]] constexpr Vec3 rotateInv(const Vec3& v) const noexcept {
-        return conjugate().rotate(v);
+        return Vec3::fromSkalyr(cyskalyr::inverseRotate(toSkalyr(), v.toSkalyr()));
     }
 
     [[nodiscard]] Mat3 toMat3() const noexcept {
-        const float xx = x * x;
-        const float yy = y * y;
-        const float zz = z * z;
-        const float xy = x * y;
-        const float xz = x * z;
-        const float yz = y * z;
-        const float wx = w * x;
-        const float wy = w * y;
-        const float wz = w * z;
-
-        return Mat3{
-            {1.0f - 2.0f * (yy + zz), 2.0f * (xy + wz), 2.0f * (xz - wy)},
-            {2.0f * (xy - wz), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + wx)},
-            {2.0f * (xz + wy), 2.0f * (yz - wx), 1.0f - 2.0f * (xx + yy)},
-        };
+        return Mat3::fromSkalyr(cyskalyr::Mat3::fromQuat(toSkalyr()));
     }
 
-    /// Integrates angular velocity omega (rad/s) over dt using exponential map.
+    /// Integrates angular velocity omega (rad/s, world axes) over dt with the exponential map
+    /// (cyskalyr::integrateRotation): exact for a constant velocity, renormalised.
     [[nodiscard]] Quat integrate(const Vec3& omega, float dt) const noexcept {
-        const float angle = omega.length() * dt;
-        if (angle <= math::kSmallEpsilon) {
-            return *this;
-        }
-        const Vec3 axis = omega * (dt / angle);
-        const Quat dq = Quat::fromAxisAngle(axis, angle);
-        return (dq * (*this)).normalized();
+        return fromSkalyr(cyskalyr::integrateRotation(toSkalyr(), omega.toSkalyr(), dt));
     }
 
     /// Decomposes this quaternion into q = swing * twist around unit axis twistAxis.
+    /// (cyskalyr::swingTwist): the twist keeps the sign of this quaternion; a half turn about an axis
+    /// perpendicular to the twist axis has no defined twist (identity twist, swing = this).
     void swingTwistDecomposition(const Vec3& twistAxis, Quat& outSwing, Quat& outTwist) const noexcept {
         const Vec3 axis = twistAxis.normalized(Vec3::unitX());
-        const Vec3 ra{x, y, z};
-        const Vec3 proj = axis * ra.dot(axis);
-        Quat twist{proj.x, proj.y, proj.z, w};
-        if (twist.lengthSq() <= math::kSmallEpsilon) {
-            outTwist = Quat::identity();
-            outSwing = *this;
-            return;
-        }
-        outTwist = twist.normalized();
-        outSwing = ((*this) * outTwist.conjugate()).normalized();
+        const cyskalyr::SwingTwist parts = cyskalyr::swingTwist(toSkalyr(), axis.toSkalyr());
+        outSwing = fromSkalyr(parts.swing);
+        outTwist = fromSkalyr(parts.twist);
     }
 
     [[nodiscard]] static Quat slerp(const Quat& a, const Quat& b, float t) noexcept {
-        float cosTheta = a.dot(b);
-        Quat bAdj = b;
-        if (cosTheta < 0.0f) {
-            cosTheta = -cosTheta;
-            bAdj = -b;
-        }
-        if (cosTheta > 0.9995f) {
-            return Quat{
-                a.x + (bAdj.x - a.x) * t,
-                a.y + (bAdj.y - a.y) * t,
-                a.z + (bAdj.z - a.z) * t,
-                a.w + (bAdj.w - a.w) * t,
-            }.normalized();
-        }
-        const float theta = math::safeAcos(cosTheta);
-        const float sinTheta = math::detSin(theta);
-        const float s0 = math::detSin((1.0f - t) * theta) / sinTheta;
-        const float s1 = math::detSin(t * theta) / sinTheta;
-        return Quat{
-            a.x * s0 + bAdj.x * s1,
-            a.y * s0 + bAdj.y * s1,
-            a.z * s0 + bAdj.z * s1,
-            a.w * s0 + bAdj.w * s1,
-        }.normalized();
+        return fromSkalyr(cyskalyr::slerp(a.toSkalyr(), b.toSkalyr(), t));
     }
 
     [[nodiscard]] bool isFinite() const noexcept {
-        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z) && math::isFinite(w);
+        return cyskalyr::isFinite(x) && cyskalyr::isFinite(y) && cyskalyr::isFinite(z) && cyskalyr::isFinite(w);
     }
 };
 

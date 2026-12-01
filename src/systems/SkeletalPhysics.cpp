@@ -9,15 +9,8 @@ namespace {
 
 Vec3 computeAngularVelocityBetween(const Quat& qPrev, const Quat& qCur, float dt) noexcept {
     if (dt <= math::kSmallEpsilon) return Vec3::zero();
-    Quat dq = (qCur * qPrev.conjugate()).normalized();
-    if (dq.w < 0.0f) dq = -dq;
-    const Vec3 v{dq.x, dq.y, dq.z};
-    const float sinHalf = v.length();
-    if (sinHalf <= math::kSmallEpsilon) {
-        return v * (2.0f / dt);
-    }
-    const float angle = 2.0f * math::detAtan2(sinHalf, dq.w);
-    return v * ((angle / sinHalf) / dt);
+    const Quat dq = (qCur * qPrev.conjugate()).normalized();
+    return Vec3::fromSkalyr(cyskalyr::rotationVector(dq.toSkalyr())) * (1.0f / dt); // shortest way
 }
 
 } // namespace
@@ -81,7 +74,7 @@ bool SkeletalPhysicsInstance::instantiate(
         bd.motionType = initMotion;
         bd.transform = bodyTf;
         bd.shape = b.shape ? b.shape : std::make_shared<SphereShape>(0.08f);
-        bd.massOverride = math::max(b.mass, 0.1f);
+        bd.massOverride = (cyskalyr::max)(b.mass, 0.1f);
         bd.linearDamping = 0.08f;
         bd.angularDamping = 0.12f;
         bd.allowSleep = true;
@@ -256,7 +249,7 @@ void SkeletalPhysicsInstance::applyBoneMode(size_t idx, SkeletalBodyMode mode) {
             joints_.setAngularDriveEnabled(boneJoints_[idx], false);
         }
     } else {
-        world_.setBodyMotionType(boneBodies_[idx], MotionType::Dynamic, math::max(asset_.bones[idx].mass, 0.1f));
+        world_.setBodyMotionType(boneBodies_[idx], MotionType::Dynamic, (cyskalyr::max)(asset_.bones[idx].mass, 0.1f));
         // Transfer exact animation momentum seamlessly when switching from Kinematic -> Dynamic/PhysicalAnimation!
         if (oldMode == SkeletalBodyMode::Kinematic) {
             world_.setBodyLinearVelocity(boneBodies_[idx], lastLinearVelocities_[idx]);

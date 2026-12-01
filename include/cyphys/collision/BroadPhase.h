@@ -37,8 +37,8 @@ public:
     void remove(int32_t proxyId);
     bool update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displacement = Vec3d::zero());
 
-    [[nodiscard]] const Aabb3d& fatBounds(int32_t proxyId) const noexcept {
-        return nodes_[static_cast<size_t>(proxyId)].bounds;
+    [[nodiscard]] Aabb3d fatBounds(int32_t proxyId) const noexcept {
+        return Aabb3d::fromSkalyr(nodes_[static_cast<size_t>(proxyId)].bounds);
     }
 
     [[nodiscard]] BodyId bodyId(int32_t proxyId) const noexcept {
@@ -56,7 +56,7 @@ public:
 
 private:
     struct Node {
-        Aabb3d bounds = Aabb3d::empty();
+        cyskalyr::DAabb bounds{}; // CySkalyr's box: the queries test it without converting
         BodyId bodyId = BodyId::invalid();
         int32_t parent = kNullNode;
         int32_t left = kNullNode;

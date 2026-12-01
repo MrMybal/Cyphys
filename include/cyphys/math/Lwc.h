@@ -2,7 +2,9 @@
 
 #include "cyphys/math/Bounds.h"
 
-#include <cmath>
+#include <cyskalyr/lwc/Sectors.h>
+#include <cyskalyr/lwc/WorldCoords.h>
+
 #include <cstdint>
 
 #include "cyphys/math/FpStrictBegin.h"
@@ -20,20 +22,11 @@ struct SectorCoord {
     int64_t sz = 0;
     Vec3d local = Vec3d::zero();
 
+    /// The sector is cyskalyr::sectorOf (floor(p / size), lower faces included); the offset stays f64.
     [[nodiscard]] static SectorCoord fromWorldPos(const WorldPos& p, double sectorSize = kDefaultSectorSize) noexcept {
-        const int64_t ix = static_cast<int64_t>(std::floor(p.x / sectorSize));
-        const int64_t iy = static_cast<int64_t>(std::floor(p.y / sectorSize));
-        const int64_t iz = static_cast<int64_t>(std::floor(p.z / sectorSize));
-        return SectorCoord{
-            ix,
-            iy,
-            iz,
-            {
-                p.x - static_cast<double>(ix) * sectorSize,
-                p.y - static_cast<double>(iy) * sectorSize,
-                p.z - static_cast<double>(iz) * sectorSize,
-            },
-        };
+        const cyskalyr::SectorCoord s = cyskalyr::sectorOf(p.toSkalyr(), sectorSize);
+        return SectorCoord{s.x, s.y, s.z,
+                           p - Vec3d::fromSkalyr(cyskalyr::sectorOrigin(s, sectorSize))};
     }
 
     [[nodiscard]] WorldPos toWorldPos(double sectorSize = kDefaultSectorSize) const noexcept {
@@ -62,46 +55,32 @@ struct WorldTransform {
         return {WorldPos::zero(), Quat::identity()};
     }
 
+    /// Rotated in f32, offset in f64 (cyskalyr::toWorld).
     [[nodiscard]] WorldPos transformPoint(const Vec3& localPoint) const noexcept {
-        const Vec3 r = rotation.rotate(localPoint);
-        return {position.x + r.x, position.y + r.y, position.z + r.z};
+        return Vec3d::fromSkalyr(cyskalyr::toWorld(rotation.rotate(localPoint).toSkalyr(), position.toSkalyr()));
     }
 
+    /// The whole computation in f64, with the f32 rotation.
     [[nodiscard]] WorldPos transformPoint(const Vec3d& localPoint) const noexcept {
-        const Mat3 m = rotation.toMat3();
-        return {
-            position.x + (m.c0.x * localPoint.x + m.c1.x * localPoint.y + m.c2.x * localPoint.z),
-            position.y + (m.c0.y * localPoint.x + m.c1.y * localPoint.y + m.c2.y * localPoint.z),
-            position.z + (m.c0.z * localPoint.x + m.c1.z * localPoint.y + m.c2.z * localPoint.z),
-        };
+        const cyskalyr::DMat3 m(rotation.toMat3().toSkalyr());
+        return Vec3d::fromSkalyr(position.toSkalyr() + m * localPoint.toSkalyr());
     }
 
     [[nodiscard]] Vec3 inverseTransformPointFloat(const WorldPos& worldPoint) const noexcept {
-        const Vec3d rel = worldPoint - position;
-        return rotation.rotateInv(rel.toFloat());
+        return rotation.rotateInv(Vec3::fromSkalyr(cyskalyr::toCameraRelative(worldPoint.toSkalyr(), position.toSkalyr())));
     }
 
     [[nodiscard]] Vec3d inverseTransformPointDouble(const WorldPos& worldPoint) const noexcept {
-        const Vec3d rel = worldPoint - position;
-        const Mat3 m = rotation.toMat3().transposed();
-        return {
-            m.c0.x * rel.x + m.c1.x * rel.y + m.c2.x * rel.z,
-            m.c0.y * rel.x + m.c1.y * rel.y + m.c2.y * rel.z,
-            m.c0.z * rel.x + m.c1.z * rel.y + m.c2.z * rel.z,
-        };
+        const cyskalyr::DMat3 m(rotation.toMat3().transposed().toSkalyr());
+        return Vec3d::fromSkalyr(m * (worldPoint - position).toSkalyr());
     }
 
+    /// Conservative world bounds: the local box rotated in f32, then placed in f64.
     [[nodiscard]] Aabb3d transformAabb(const Aabb3f& localBounds) const noexcept {
-        const Vec3 lc = localBounds.center();
-        const Vec3 le = localBounds.extents();
-        const WorldPos wc = transformPoint(lc);
-        const Mat3 r = rotation.toMat3();
-        const Vec3d we{
-            static_cast<double>(math::abs(r.c0.x) * le.x + math::abs(r.c1.x) * le.y + math::abs(r.c2.x) * le.z),
-            static_cast<double>(math::abs(r.c0.y) * le.x + math::abs(r.c1.y) * le.y + math::abs(r.c2.y) * le.z),
-            static_cast<double>(math::abs(r.c0.z) * le.x + math::abs(r.c1.z) * le.y + math::abs(r.c2.z) * le.z),
-        };
-        return Aabb3d::fromCenterExtents(wc, we);
+        const Aabb3f rotated = localBounds.transformed(Transform{Vec3::zero(), rotation});
+        const cyskalyr::DVec3 at = position.toSkalyr();
+        return Aabb3d{Vec3d::fromSkalyr(cyskalyr::toWorld(rotated.min.toSkalyr(), at)),
+                      Vec3d::fromSkalyr(cyskalyr::toWorld(rotated.max.toSkalyr(), at))};
     }
 };
 
@@ -111,7 +90,7 @@ struct IslandFrame {
     WorldPos origin = WorldPos::zero();
 
     [[nodiscard]] Vec3 toLocal(const WorldPos& worldPos) const noexcept {
-        return (worldPos - origin).toFloat();
+        return Vec3::fromSkalyr(cyskalyr::toCameraRelative(worldPos.toSkalyr(), origin.toSkalyr()));
     }
 
     [[nodiscard]] Transform toLocal(const WorldTransform& tf) const noexcept {
@@ -119,11 +98,7 @@ struct IslandFrame {
     }
 
     [[nodiscard]] WorldPos toWorld(const Vec3& localPos) const noexcept {
-        return WorldPos{
-            origin.x + static_cast<double>(localPos.x),
-            origin.y + static_cast<double>(localPos.y),
-            origin.z + static_cast<double>(localPos.z),
-        };
+        return Vec3d::fromSkalyr(cyskalyr::toWorld(localPos.toSkalyr(), origin.toSkalyr()));
     }
 
     [[nodiscard]] WorldTransform toWorld(const Transform& localTf) const noexcept {

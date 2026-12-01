@@ -304,7 +304,7 @@ void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisp
 
 void PhysicsWorld::step(float dt) {
     // Rejects zero, negative, NaN and infinite timesteps (NaN would poison the whole state).
-    if (!(dt > math::kSmallEpsilon) || !std::isfinite(dt)) {
+    if (!(dt > math::kSmallEpsilon) || !cyskalyr::isFinite(dt)) {
         return;
     }
 
@@ -409,8 +409,8 @@ void PhysicsWorld::step(float dt) {
                 const auto& matA = bodies_.materials[iA];
                 const auto& matB = bodies_.materials[iB];
                 const float combinedFriction = math::safeSqrt(matA.friction * matB.friction);
-                const float combinedRestitution = math::max(matA.restitution, matB.restitution);
-                const float combinedThresh = math::min(matA.restitutionThreshold, matB.restitutionThreshold);
+                const float combinedRestitution = (cyskalyr::max)(matA.restitution, matB.restitution);
+                const float combinedThresh = (cyskalyr::min)(matA.restitutionThreshold, matB.restitutionThreshold);
                 const bool trigger = (response == CollisionResponse::Overlap)
                     || (bodies_.isTrigger[iA] != 0) || (bodies_.isTrigger[iB] != 0);
 
@@ -507,7 +507,7 @@ void PhysicsWorld::dispatchContactEvents() {
                 // Speculative points (positive gap) that received no impulse are not real contacts yet.
                 if (cp.separation <= 0.0f || cp.totalNormalImpulse > 0.0f) touching = true;
                 totalImp += cp.totalNormalImpulse;
-                minRelVel = math::min(minRelVel, cp.relativeVelocity);
+                minRelVel = (cyskalyr::min)(minRelVel, cp.relativeVelocity);
                 if (cp.separation < deepest) {
                     deepest = cp.separation;
                     deepestManifold = &m;

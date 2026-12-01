@@ -26,7 +26,7 @@ public:
         if (lSq <= math::kSmallEpsilon) {
             return {radius_, 0.0f, 0.0f};
         }
-        return dir * (radius_ / std::sqrt(lSq));
+        return dir * (radius_ / cyskalyr::sqrt(lSq));
     }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;
@@ -110,7 +110,7 @@ public:
         if (lSq <= math::kSmallEpsilon) {
             return capCenter + Vec3{radius_, 0.0f, 0.0f};
         }
-        return capCenter + dir * (radius_ / std::sqrt(lSq));
+        return capCenter + dir * (radius_ / cyskalyr::sqrt(lSq));
     }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;
@@ -152,7 +152,7 @@ public:
         if (xzSq <= math::kSmallEpsilon) {
             return {radius_, y, 0.0f};
         }
-        const float inv = radius_ / std::sqrt(xzSq);
+        const float inv = radius_ / cyskalyr::sqrt(xzSq);
         return {dir.x * inv, y, dir.z * inv};
     }
 

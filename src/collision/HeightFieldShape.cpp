@@ -26,7 +26,7 @@ bool rayTriangleMT(
     const Vec3 e2 = v2 - v0;
     const Vec3 pvec = dir.cross(e2);
     const float det = e1.dot(pvec);
-    if (math::abs(det) <= 1e-10f) {
+    if (cyskalyr::abs(det) <= 1e-10f) {
         return false;
     }
     const float invDet = 1.0f / det;
@@ -57,8 +57,8 @@ bool rayTriangleMT(
 // Clamps in float BEFORE casting, so huge / infinite / NaN bounds never hit the float->int UB.
 bool cellRange(float lo, float hi, float cell, uint32_t cells, int32_t& outMin, int32_t& outMax) noexcept {
     const float last = static_cast<float>(cells - 1u);
-    const float a = math::clamp(std::floor(lo / cell), 0.0f, last);
-    const float b = math::clamp(std::floor(hi / cell), 0.0f, last);
+    const float a = cyskalyr::clamp(cyskalyr::floor(lo / cell), 0.0f, last);
+    const float b = cyskalyr::clamp(cyskalyr::floor(hi / cell), 0.0f, last);
     outMin = static_cast<int32_t>(a);
     outMax = static_cast<int32_t>(b);
     return outMin <= outMax;
@@ -74,16 +74,16 @@ HeightFieldShape::HeightFieldShape(
     std::vector<float> samples)
     : width_(width),
       height_(height),
-      cellSizeX_(math::max(cellSizeX, 1e-4f)),
-      cellSizeZ_(math::max(cellSizeZ, 1e-4f)),
+      cellSizeX_((cyskalyr::max)(cellSizeX, 1e-4f)),
+      cellSizeZ_((cyskalyr::max)(cellSizeZ, 1e-4f)),
       samples_(std::move(samples)) {
     flags_ = ShapeFlag_ComplexCollision | ShapeFlag_VisibilityCollision;
     if (width_ >= 2 && height_ >= 2 && samples_.size() >= static_cast<size_t>(width_) * height_) {
         float minH = std::numeric_limits<float>::max();
         float maxH = -std::numeric_limits<float>::max();
         for (size_t i = 0; i < static_cast<size_t>(width_) * height_; ++i) {
-            minH = math::min(minH, samples_[i]);
-            maxH = math::max(maxH, samples_[i]);
+            minH = (cyskalyr::min)(minH, samples_[i]);
+            maxH = (cyskalyr::max)(maxH, samples_[i]);
         }
         bounds_.min = {0.0f, minH, 0.0f};
         bounds_.max = {
@@ -112,10 +112,10 @@ float HeightFieldShape::interpolateHeight(float x, float z) const noexcept {
     if (width_ < 2 || height_ < 2) {
         return 0.0f;
     }
-    const float fx = math::clamp(x / cellSizeX_, 0.0f, static_cast<float>(width_ - 1) - 1e-5f);
-    const float fz = math::clamp(z / cellSizeZ_, 0.0f, static_cast<float>(height_ - 1) - 1e-5f);
-    const uint32_t ix = static_cast<uint32_t>(std::floor(fx));
-    const uint32_t iz = static_cast<uint32_t>(std::floor(fz));
+    const float fx = cyskalyr::clamp(x / cellSizeX_, 0.0f, static_cast<float>(width_ - 1) - 1e-5f);
+    const float fz = cyskalyr::clamp(z / cellSizeZ_, 0.0f, static_cast<float>(height_ - 1) - 1e-5f);
+    const uint32_t ix = static_cast<uint32_t>(cyskalyr::floor(fx));
+    const uint32_t iz = static_cast<uint32_t>(cyskalyr::floor(fz));
     const float tx = fx - static_cast<float>(ix);
     const float tz = fz - static_cast<float>(iz);
 
@@ -132,8 +132,8 @@ float HeightFieldShape::interpolateHeight(float x, float z) const noexcept {
 
 MassProperties HeightFieldShape::computeMassProperties(float density) const noexcept {
     const Vec3 e = bounds_.extents();
-    const float vol = math::max(8.0f * e.x * e.y * e.z, math::kEpsilon);
-    const float mass = math::max(vol * density, math::kEpsilon);
+    const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, math::kEpsilon);
+    const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
 }
 
@@ -306,14 +306,14 @@ bool HeightFieldShape::raycastLocal(
 
     // 1. Slab clip against slightly inflated bounds.
     const Vec3 ext = bounds_.extents();
-    const float pad = 1e-4f * (1.0f + math::max(ext.x, math::max(ext.y, ext.z)));
+    const float pad = 1e-4f * (1.0f + (cyskalyr::max)(ext.x, (cyskalyr::max)(ext.y, ext.z)));
     const Aabb3f box = bounds_.expanded(pad);
     float t0 = 0.0f;
-    float t1 = math::min(maxT, kHugeT);
+    float t1 = (cyskalyr::min)(maxT, kHugeT);
     for (int a = 0; a < 3; ++a) {
         const float o = origin[a];
         const float d = dir[a];
-        if (math::abs(d) <= 1e-30f) {
+        if (cyskalyr::abs(d) <= 1e-30f) {
             if (o < box.min[a] || o > box.max[a]) {
                 return false;
             }
@@ -323,8 +323,8 @@ bool HeightFieldShape::raycastLocal(
         float ta = (box.min[a] - o) * inv;
         float tb = (box.max[a] - o) * inv;
         if (ta > tb) std::swap(ta, tb);
-        t0 = math::max(t0, ta);
-        t1 = math::min(t1, tb);
+        t0 = (cyskalyr::max)(t0, ta);
+        t1 = (cyskalyr::min)(t1, tb);
         if (t0 > t1) {
             return false;
         }
@@ -334,8 +334,8 @@ bool HeightFieldShape::raycastLocal(
     const int32_t lastIx = static_cast<int32_t>(width_) - 2;
     const int32_t lastIz = static_cast<int32_t>(height_) - 2;
     const Vec3 pStart = origin + dir * t0;
-    int32_t ix = static_cast<int32_t>(math::clamp(std::floor(pStart.x / cellSizeX_), 0.0f, static_cast<float>(lastIx)));
-    int32_t iz = static_cast<int32_t>(math::clamp(std::floor(pStart.z / cellSizeZ_), 0.0f, static_cast<float>(lastIz)));
+    int32_t ix = static_cast<int32_t>(cyskalyr::clamp(cyskalyr::floor(pStart.x / cellSizeX_), 0.0f, static_cast<float>(lastIx)));
+    int32_t iz = static_cast<int32_t>(cyskalyr::clamp(cyskalyr::floor(pStart.z / cellSizeZ_), 0.0f, static_cast<float>(lastIz)));
     const int32_t stepX = (dir.x > 1e-30f) ? 1 : ((dir.x < -1e-30f) ? -1 : 0);
     const int32_t stepZ = (dir.z > 1e-30f) ? 1 : ((dir.z < -1e-30f) ? -1 : 0);
 
@@ -352,7 +352,7 @@ bool HeightFieldShape::raycastLocal(
     for (int64_t s = 0; s < maxSteps; ++s) {
         const float tExitX = nextBoundaryT(ix, stepX, cellSizeX_, origin.x, dir.x);
         const float tExitZ = nextBoundaryT(iz, stepZ, cellSizeZ_, origin.z, dir.z);
-        const float cellExit = math::min(tExitX, tExitZ);
+        const float cellExit = (cyskalyr::min)(tExitX, tExitZ);
 
         for (uint32_t w = 0; w < 2; ++w) {
             const HeightFieldTriangle tri = cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iz), w);
