@@ -62,8 +62,17 @@ int main() {
 
         CHECK(character.position().isFinite());
         CHECK(character.position().x > 3.5);
-        CHECK(character.isGrounded());
         CHECK(world.getBodyTransform(crate).position.x > 5.0); // pushed dynamic crate!
+        // Standing on the crate must not push it: the push fed back into the carry and the crate ran away
+        // (above 9 m/s at frame 140). One push from the side, then friction slows it down.
+        CHECK(world.getBodyLinearVelocity(crate).length() < 5.0f);
+
+        // The character may be stepping off the crate at frame 140: once it stops, it must stand.
+        for (int f = 0; f < 60 && !character.isGrounded(); ++f) {
+            character.update({0.0f, 0.0f, 0.0f}, 1.0f / 60.0f);
+            world.step(1.0f / 60.0f);
+        }
+        CHECK(character.isGrounded());
 
         // Moving kinematic platform test
         cyphys::PhysicsWorld platWorld(cfg);

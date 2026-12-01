@@ -248,6 +248,11 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const Vec3& normal, c
     if (world_.bodies().motionType[hitBody.index] != MotionType::Dynamic) {
         return;
     }
+    // Never push the body the character stands on: it already carries the character (step 1 of update()),
+    // and pushing it as well feeds the push back into the carry, so a crate walked onto ran away.
+    if (groundState_ == GroundState::OnGround && hitBody == groundBodyId_) {
+        return;
+    }
     const Vec3 pushDir = -normal;
     const float approach = vel.dot(pushDir);
     if (approach > 0.0f) {
