@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Cyphys for Android ARM64")
     parser.add_argument("--ndk", default=os.environ.get("ANDROID_NDK_HOME", ""), help="Path to Android NDK")
-    parser.add_argument("--api", default="26", help="Android API level (default: 26)")
+    parser.add_argument("--api", default="28", help="Android API level (default: 28)")
     parser.add_argument("--abi", default="arm64-v8a", help="Android ABI (default: arm64-v8a)")
     parser.add_argument("--build-dir", default=str(ROOT / "build" / "android-arm64"))
     parser.add_argument("--cyskalyr-shared", action="store_true", help="Link the shared CySkalyr / CySokl")
