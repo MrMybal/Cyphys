@@ -43,7 +43,7 @@ struct Softness {
     if (hertz <= 0.0f || h <= 0.0f) {
         return Softness{0.0f, 1.0f, 0.0f};
     }
-    const float omega = math::kTwoPi * hertz;
+    const float omega = cyskalyr::kTwoPi * hertz;
     const float a1 = 2.0f * dampingRatio + h * omega;
     const float a2 = h * omega * a1;
     const float a3 = 1.0f / (1.0f + a2);
@@ -54,20 +54,20 @@ struct Softness {
 /// Velocities are those of the center of mass; dp / dq are the COM displacement and rotation accumulated since the
 /// beginning of the step. The world inverse inertia is frozen for the whole step.
 struct SolverBody {
-    Vec3 v = Vec3::zero();
+    cyskalyr::Vec3 v = cyskalyr::Vec3::zero();
     float invMass = 0.0f;
-    Vec3 w = Vec3::zero();
+    cyskalyr::Vec3 w = cyskalyr::Vec3::zero();
     float linearDampingFactor = 1.0f;
-    Mat3 invI = Mat3::zero();
+    cyskalyr::Mat3 invI = cyskalyr::Mat3::zero();
     float angularDampingFactor = 1.0f;
-    Vec3 dp = Vec3::zero();
-    Quat dq = Quat::identity();
+    cyskalyr::Vec3 dp = cyskalyr::Vec3::zero();
+    cyskalyr::Quat dq = cyskalyr::Quat::identity();
     /// Accumulated rotation vector sum(w * h) since the start of the step (linearised contact separation update:
     /// exact for rolling round shapes, whose contact point is not a material point).
-    Vec3 dtheta = Vec3::zero();
+    cyskalyr::Vec3 dtheta = cyskalyr::Vec3::zero();
     /// Per-substep velocity increments from gravity and external forces / torques.
-    Vec3 dv = Vec3::zero();
-    Vec3 dw = Vec3::zero();
+    cyskalyr::Vec3 dv = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 dw = cyskalyr::Vec3::zero();
 };
 
 /// Per-island context handed to constraint hooks (joints). `bodies[k]` is the solver state of island.bodyIndices[k];
@@ -110,7 +110,7 @@ public:
         std::vector<ContactManifold>& manifolds,
         const std::vector<Island>& islands,
         size_t activeIslandCount,
-        const Vec3& gravity,
+        const cyskalyr::Vec3& gravity,
         float dt,
         uint64_t stepIndex,
         const SolverSettings& settings,
@@ -157,7 +157,7 @@ private:
         std::vector<ContactManifold>& manifolds,
         const Island& island,
         size_t islandIndex,
-        const Vec3& gravity,
+        const cyskalyr::Vec3& gravity,
         float dt,
         const SolverSettings& settings,
         const SubstepConstraintHooks* constraintHooks);

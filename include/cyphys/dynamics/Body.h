@@ -2,7 +2,7 @@
 
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 
 #include <cstdint>
 #include <memory>
@@ -26,8 +26,8 @@ struct PhysicsMaterial {
 struct BodyDesc {
     MotionType motionType = MotionType::Dynamic;
     WorldTransform transform = WorldTransform::identity();
-    Vec3 linearVelocity = Vec3::zero();
-    Vec3 angularVelocity = Vec3::zero();
+    cyskalyr::Vec3 linearVelocity = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 angularVelocity = cyskalyr::Vec3::zero();
     std::shared_ptr<const Shape> shape;
     std::shared_ptr<const Shape> complexShape;
     std::shared_ptr<const Shape> visibilityShape;

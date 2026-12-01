@@ -11,11 +11,7 @@
 #include "cyphys/core/Units.h"
 #include "cyphys/core/Version.h"
 
-#include "cyphys/math/Bounds.h"
-#include "cyphys/math/DeterminismMath.h"
-#include "cyphys/math/Lwc.h"
-#include "cyphys/math/Quat.h"
-#include "cyphys/math/Vectors.h"
+#include "cyphys/math/Poses.h"
 
 #include "cyphys/collision/BroadPhase.h"
 #include "cyphys/collision/Channels.h"
@@ -31,6 +27,7 @@
 #include "cyphys/dynamics/Body.h"
 #include "cyphys/dynamics/BodyStorage.h"
 #include "cyphys/dynamics/Ccd.h"
+#include "cyphys/dynamics/InertiaTensor.h"
 #include "cyphys/dynamics/ContactListener.h"
 #include "cyphys/dynamics/IslandBuilder.h"
 #include "cyphys/dynamics/LocalPhysicsGrid.h"

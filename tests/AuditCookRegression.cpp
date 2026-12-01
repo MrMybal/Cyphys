@@ -29,7 +29,7 @@ void check(bool cond, const char* expr, int line) {
 
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
-using cyphys::Vec3;
+using cyskalyr::Vec3;
 using cyphys::StatusCode;
 namespace cook = cyphys::cook;
 
@@ -43,7 +43,7 @@ struct Blob {
     void u16(uint16_t v) { u8(static_cast<uint8_t>(v & 0xFF)); u8(static_cast<uint8_t>(v >> 8)); }
     void u32(uint32_t v) { for (int i = 0; i < 4; ++i) u8(static_cast<uint8_t>((v >> (8 * i)) & 0xFF)); }
     void f32(float v) { u32(std::bit_cast<uint32_t>(v)); }
-    void vec3(const Vec3& v) { f32(v.x); f32(v.y); f32(v.z); }
+    void vec3(const cyskalyr::Vec3& v) { f32(v.x); f32(v.y); f32(v.z); }
     void header() { u32(cook::kCyphysMagic); u32(cook::kCyphysFormatVersion); }
     void shapeHeader(cyphys::ShapeType t) { u8(static_cast<uint8_t>(t)); u32(0u); }
     void identityChild() { vec3({0, 0, 0}); f32(0); f32(0); f32(0); f32(1); u32(0); }
@@ -72,8 +72,8 @@ bool isCorrupt(const std::vector<uint8_t>& bytes) {
     return !res.ok() && res.status.code == StatusCode::CorruptData;
 }
 
-std::vector<Vec3> boxCorners(const Vec3& center, const Vec3& half) {
-    std::vector<Vec3> pts;
+std::vector<cyskalyr::Vec3> boxCorners(const cyskalyr::Vec3& center, const cyskalyr::Vec3& half) {
+    std::vector<cyskalyr::Vec3> pts;
     for (int sx : {-1, 1})
         for (int sy : {-1, 1})
             for (int sz : {-1, 1})
@@ -83,7 +83,7 @@ std::vector<Vec3> boxCorners(const Vec3& center, const Vec3& half) {
     return pts;
 }
 
-void appendBoxMesh(std::vector<Vec3>& v, std::vector<uint32_t>& idx, const Vec3& c, const Vec3& h) {
+void appendBoxMesh(std::vector<cyskalyr::Vec3>& v, std::vector<uint32_t>& idx, const cyskalyr::Vec3& c, const cyskalyr::Vec3& h) {
     const uint32_t base = static_cast<uint32_t>(v.size());
     const float sx[8] = {-1, 1, 1, -1, -1, 1, 1, -1};
     const float sy[8] = {-1, -1, 1, 1, -1, -1, 1, 1};
@@ -134,10 +134,10 @@ bool hullTrianglesClosed(const cyphys::ConvexHullShape& h) {
     return !edges.empty();
 }
 
-bool allPointsInside(const cyphys::ConvexHullShape& h, const std::vector<Vec3>& pts, float tol) {
+bool allPointsInside(const cyphys::ConvexHullShape& h, const std::vector<cyskalyr::Vec3>& pts, float tol) {
     for (const auto& f : h.faces()) {
-        for (const Vec3& p : pts) {
-            if (f.normal.dot(p) - f.distance > tol) return false;
+        for (const cyskalyr::Vec3& p : pts) {
+            if (cyskalyr::dot(f.normal, p) - f.distance > tol) return false;
         }
     }
     return true;
@@ -158,6 +158,23 @@ void testCodecHostileInputs() {
         const auto bytes = b.finish();
         CHECK(bytes.size() <= 48);
         CHECK(isCorrupt(bytes));
+    }
+    // A version 1 file (Y up, metres) is refused with UnsupportedVersion and a message that says why;
+    // the current version of the same shape is read.
+    {
+        const auto sphereFile = [](uint32_t version) {
+            Blob b;
+            b.u32(cook::kCyphysMagic);
+            b.u32(version);
+            b.shapeHeader(cyphys::ShapeType::Sphere);
+            b.f32(50.0f);
+            return b.finish();
+        };
+        CHECK(cook::kCyphysFormatVersion == 2u);
+        const auto v1 = cook::deserializeShape(sphereFile(1u));
+        CHECK(!v1.ok() && v1.status.code == StatusCode::UnsupportedVersion);
+        CHECK(!v1.ok() && v1.status.message.find("version 1") != std::string::npos);
+        CHECK(cook::deserializeShape(sphereFile(cook::kCyphysFormatVersion)).ok());
     }
     // Oversized counts in every variable-length array.
     for (cyphys::ShapeType t : {cyphys::ShapeType::Compound, cyphys::ShapeType::TriangleMesh, cyphys::ShapeType::HeightField}) {
@@ -309,7 +326,7 @@ void testCodecHostileInputs() {
 
     // A hand-built BVH8 chain deeper than the 128-entry traversal stack guarantee is rejected.
     {
-        std::vector<Vec3> verts = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}};
+        std::vector<cyskalyr::Vec3> verts = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}};
         std::vector<cyphys::MeshTriangle> tris(1);
         tris[0].i0 = 0; tris[0].i1 = 1; tris[0].i2 = 2;
         const uint32_t chain = cook::kMaxBvh8Depth + 2;
@@ -321,7 +338,7 @@ void testCodecHostileInputs() {
             n.childCount = 1;
             if (i + 1 < chain) { n.childRef[1] = i + 1; n.childCount = 2; }
         }
-        cyphys::Aabb3f bounds{{0, 0, 0}, {100, 100, 0}};
+        cyskalyr::Aabb bounds{{0, 0, 0}, {100, 100, 0}};
         cyphys::TriangleMeshShape deep(verts, tris, {}, nodes, {}, bounds);
         std::vector<uint8_t> bytes;
         CHECK(cook::serializeShape(deep, bytes).ok());
@@ -364,7 +381,7 @@ void testBvhDepthBound() {
     CHECK(cook::deserializeShape(bytes).ok());
     // Traversal agrees with brute force on every triangle (no node dropped by stack overflow).
     for (uint32_t i = 0; i < n; i += 97) {
-        const Vec3 c = (in.vertices[i * 3] + in.vertices[i * 3 + 1] + in.vertices[i * 3 + 2]) * (1.0f / 3.0f);
+        const cyskalyr::Vec3 c = (in.vertices[i * 3] + in.vertices[i * 3 + 1] + in.vertices[i * 3 + 2]) * (1.0f / 3.0f);
         cyphys::LocalRayHit a{}, b{}, q{};
         const bool hb = m.raycastBruteForceLocal({c.x, c.y, 100.0f}, {0, 0, -1}, 500.0f, b);
         CHECK(hb);
@@ -378,7 +395,7 @@ void testBvhDepthBound() {
 // Finding 4: small-hull mass properties vs analytic box
 // ---------------------------------------------------------------------------
 
-void checkBoxMassProps(const Vec3& center, const Vec3& half) {
+void checkBoxMassProps(const cyskalyr::Vec3& center, const cyskalyr::Vec3& half) {
     auto res = cook::cookConvexHull(boxCorners(center, half));
     CHECK(res.ok());
     if (!res.ok()) return;
@@ -391,7 +408,7 @@ void checkBoxMassProps(const Vec3& center, const Vec3& half) {
     const auto relErr = [](double got, double want) { return std::abs(got - want) / std::abs(want); };
     CHECK(relErr(h.volume(), vol) < 1e-4);
     if (relErr(h.volume(), vol) >= 1e-4) std::cerr << "  box vol " << h.volume() << " vs " << vol << " center.x=" << center.x << "\n";
-    CHECK((h.centerOfMass() - center).length() < 1e-4f * (std::max)({half.x, half.y, half.z}) + 1e-6f * center.length());
+    CHECK(cyskalyr::length(h.centerOfMass() - center) < 1e-4f * (std::max)({half.x, half.y, half.z}) + 1e-6f * cyskalyr::length(center));
     const auto& I = h.unitInertia().matrix;
     CHECK(relErr(I.c0.x, vol * (b * b + c * c) / 12.0) < 2e-3);
     CHECK(relErr(I.c1.y, vol * (a * a + c * c) / 12.0) < 2e-3);
@@ -421,10 +438,10 @@ void testHullClosure() {
     cook::ConvexCookParams mergedParams{};
     mergedParams.maxVertices = 100000;
 
-    std::vector<std::vector<Vec3>> clouds;
+    std::vector<std::vector<cyskalyr::Vec3>> clouds;
     // (a) cube with dense coplanar face grids, edge points and near-duplicates.
     {
-        std::vector<Vec3> pts;
+        std::vector<cyskalyr::Vec3> pts;
         for (int i = 0; i <= 8; ++i)
             for (int j = 0; j <= 8; ++j) {
                 const float u = -50.0f + 100.0f * static_cast<float>(i) / 8.0f, v = -50.0f + 100.0f * static_cast<float>(j) / 8.0f;
@@ -437,29 +454,29 @@ void testHullClosure() {
     }
     // (b) cylinder made of stacked coplanar circles (many coplanar & cocircular points).
     {
-        std::vector<Vec3> pts;
+        std::vector<cyskalyr::Vec3> pts;
         for (int ring = 0; ring <= 4; ++ring)
             for (int k = 0; k < 48; ++k) {
-                const float ang = static_cast<float>(k) * (2.0f * cyphys::math::kPi / 48.0f);
-                pts.push_back({30.0f * cyphys::math::detSin(ang), 30.0f * cyphys::math::detCos(ang), -100.0f + 50.0f * static_cast<float>(ring)});
+                const float ang = static_cast<float>(k) * (2.0f * cyskalyr::kPi / 48.0f);
+                pts.push_back({30.0f * cyskalyr::sin(ang), 30.0f * cyskalyr::cos(ang), -100.0f + 50.0f * static_cast<float>(ring)});
             }
         clouds.push_back(pts);
     }
     // (c) random sphere shell + jittered interior points.
     {
-        std::vector<Vec3> pts;
+        std::vector<cyskalyr::Vec3> pts;
         Lcg rng;
         for (int i = 0; i < 2000; ++i) {
-            Vec3 d{rng.unit() * 2 - 1, rng.unit() * 2 - 1, rng.unit() * 2 - 1};
-            d = d.normalized(Vec3::unitZ());
+            cyskalyr::Vec3 d{rng.unit() * 2 - 1, rng.unit() * 2 - 1, rng.unit() * 2 - 1};
+            d = cyskalyr::normalizeOr(d, cyskalyr::Vec3::unitZ(), 1e-6f);
             const float r = (i % 3 == 0) ? 50.0f * rng.unit() : 100.0f;
-            pts.push_back(d * r + Vec3{500.0f, 10000.0f, -2000.0f});
+            pts.push_back(d * r + cyskalyr::Vec3{500.0f, 10000.0f, -2000.0f});
         }
         clouds.push_back(pts);
     }
     // (d) tiny (5 mm) almost-flat slab: thickness 1e-4 relative.
     {
-        std::vector<Vec3> pts;
+        std::vector<cyskalyr::Vec3> pts;
         Lcg rng;
         for (int i = 0; i < 300; ++i) {
             pts.push_back({(i % 2) ? 5e-5f : 0.0f, 0.5f * rng.unit(), 0.5f * rng.unit()});
@@ -469,8 +486,8 @@ void testHullClosure() {
 
     for (size_t ci = 0; ci < clouds.size(); ++ci) {
         const auto& pts = clouds[ci];
-        cyphys::Aabb3f box = cyphys::Aabb3f::empty();
-        for (const Vec3& p : pts) box.expand(p);
+        cyskalyr::Aabb box = cyskalyr::Aabb::empty();
+        for (const cyskalyr::Vec3& p : pts) box.expand(p);
         const float scale = (std::max)({box.size().x, box.size().y, box.size().z});
 
         auto res = cook::cookConvexHull(pts, tri);
@@ -485,7 +502,7 @@ void testHullClosure() {
         CHECK(allPointsInside(h, pts, 2e-3f * scale));
         if (!allPointsInside(h, pts, 2e-3f * scale)) {
             float worst = 0.0f;
-            for (const auto& f : h.faces()) for (const Vec3& p : pts) worst = (std::max)(worst, f.normal.dot(p) - f.distance);
+            for (const auto& f : h.faces()) for (const cyskalyr::Vec3& p : pts) worst = (std::max)(worst, cyskalyr::dot(f.normal, p) - f.distance);
             std::cerr << "  cloud " << ci << " worst outside " << worst << " scale " << scale << " V=" << h.vertices().size() << "\n";
         }
         CHECK(h.volume() > 0.0f);
@@ -511,10 +528,10 @@ void testHullClosure() {
     {
         // Large cloud (skinned-character sized, with many duplicates): conflict-list Quickhull stays fast
         // and closed with the default 256-vertex cap.
-        std::vector<Vec3> big;
+        std::vector<cyskalyr::Vec3> big;
         Lcg rng;
         for (int i = 0; i < 60000; ++i) {
-            const Vec3 p{rng.unit() * 40.0f, rng.unit() * 100.0f - 50.0f, rng.unit() * 180.0f};
+            const cyskalyr::Vec3 p{rng.unit() * 40.0f, rng.unit() * 100.0f - 50.0f, rng.unit() * 180.0f};
             big.push_back(p);
             if (i % 4 == 0) big.push_back(p); // exact duplicates
         }
@@ -530,10 +547,10 @@ void testHullClosure() {
     }
     {
         // Hexagonal antiprism (ZeroAllocAudit scene): 12 vertices, 2 hexagons + 12 side triangles.
-        std::vector<Vec3> prism;
+        std::vector<cyskalyr::Vec3> prism;
         for (int i = 0; i < 12; ++i) {
             const float a = 0.5236f * static_cast<float>(i);
-            prism.push_back({35.0f * cyphys::math::detSin(a), 35.0f * cyphys::math::detCos(a), (i % 2) ? 30.0f : -30.0f});
+            prism.push_back({35.0f * cyskalyr::sin(a), 35.0f * cyskalyr::cos(a), (i % 2) ? 30.0f : -30.0f});
         }
         auto r = cook::cookConvexHull(prism);
         CHECK(r.ok());
@@ -557,9 +574,9 @@ void testHullClosure() {
 
     // Translation invariance of coplanar merging: same box far from the origin -> same face count.
     {
-        std::vector<Vec3> pts = boxCorners({0, 0, 0}, {10.0f, 30.0f, 20.0f});
-        std::vector<Vec3> far = pts;
-        for (Vec3& p : far) p = p + Vec3{6000.0f, 25000.0f, -12500.0f};
+        std::vector<cyskalyr::Vec3> pts = boxCorners({0, 0, 0}, {10.0f, 30.0f, 20.0f});
+        std::vector<cyskalyr::Vec3> far = pts;
+        for (cyskalyr::Vec3& p : far) p = p + cyskalyr::Vec3{6000.0f, 25000.0f, -12500.0f};
         auto a = cook::cookConvexHull(pts);
         auto b = cook::cookConvexHull(far);
         CHECK(a.ok() && b.ok());
@@ -569,8 +586,8 @@ void testHullClosure() {
             // Merged planes are refitted: every vertex lies on its face plane.
             for (const auto& f : b.value->faces()) {
                 for (uint32_t k = 0; k < f.indexCount; ++k) {
-                    const Vec3& v = b.value->vertices()[b.value->faceIndices()[f.firstIndex + k]];
-                    CHECK(std::abs(f.normal.dot(v) - f.distance) < 0.1f);
+                    const cyskalyr::Vec3& v = b.value->vertices()[b.value->faceIndices()[f.firstIndex + k]];
+                    CHECK(std::abs(cyskalyr::dot(f.normal, v) - f.distance) < 0.1f);
                 }
             }
         }
@@ -578,14 +595,14 @@ void testHullClosure() {
 
     // Degenerate inputs fail cleanly.
     {
-        std::vector<Vec3> planar;
+        std::vector<cyskalyr::Vec3> planar;
         for (int i = 0; i < 20; ++i) planar.push_back({0.0f, 100.0f * static_cast<float>(i % 5), 100.0f * static_cast<float>(i / 5)});
         auto r = cook::cookConvexHull(planar);
         CHECK(!r.ok() && r.status.code == StatusCode::InvalidArgument);
-        std::vector<Vec3> line;
+        std::vector<cyskalyr::Vec3> line;
         for (int i = 0; i < 20; ++i) line.push_back({0, 100.0f * static_cast<float>(i), 0});
         CHECK(!cook::cookConvexHull(line).ok());
-        std::vector<Vec3> nanPts(8, Vec3{0, std::numeric_limits<float>::quiet_NaN(), 0});
+        std::vector<cyskalyr::Vec3> nanPts(8, cyskalyr::Vec3{0, std::numeric_limits<float>::quiet_NaN(), 0});
         CHECK(!cook::cookConvexHull(nanPts).ok());
     }
 }
@@ -595,7 +612,7 @@ void testHullClosure() {
 // ---------------------------------------------------------------------------
 
 void testDecomposition() {
-    std::vector<Vec3> v;
+    std::vector<cyskalyr::Vec3> v;
     std::vector<uint32_t> idx;
     appendBoxMesh(v, idx, {0, 0, 0}, {50.0f, 50.0f, 50.0f});
 
@@ -632,7 +649,7 @@ void testDecomposition() {
 
     // Purely planar mesh: previously "zero valid hulls", now one thin slab.
     {
-        std::vector<Vec3> pv(v.begin() + plateBase, v.end());
+        std::vector<cyskalyr::Vec3> pv(v.begin() + plateBase, v.end());
         std::vector<uint32_t> pi;
         for (size_t i = 36; i < idx.size(); ++i) pi.push_back(idx[i] - plateBase);
         auto pr = cook::decomposeConvex(pv, pi);

@@ -34,14 +34,14 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
     cfg.solver.velocityIterations = 6;
     cyphys::PhysicsWorld world(cfg);
 
-    auto floorShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{6000.0f, 6000.0f, 100.0f});
+    auto floorShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{6000.0f, 6000.0f, 100.0f});
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
     floorDesc.shape = floorShape;
     floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
-    auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 40.0f, 40.0f});
+    auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
     auto sphereShape = std::make_shared<cyphys::SphereShape>(40.0f);
     auto capsuleShape = std::make_shared<cyphys::CapsuleShape>(30.0f, 35.0f);
 
@@ -60,9 +60,9 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
                 baseY + static_cast<double>((k % 2) * 15.0 - 7.5),
                 100.0 + static_cast<double>(k) * 110.0,
             };
-            bd.transform.rotation = cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitX(), 0.05f * k)
-                                  * cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitZ(), 0.2f * cluster)
-                                  * cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitY(), 0.1f * k);
+            bd.transform.rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitX(), 0.05f * k)
+                                  * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.2f * cluster)
+                                  * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.1f * k);
             bd.linearVelocity = {-15.0f * static_cast<float>(cluster % 2), 20.0f * static_cast<float>((k % 3) - 1), 0.0f};
             bd.material.friction = 0.55f;
             bd.material.restitution = (k % 3 == 1) ? 0.35f : 0.05f;
@@ -92,13 +92,13 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
 
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
-    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{6000.0f, 6000.0f, 100.0f});
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{6000.0f, 6000.0f, 100.0f});
     floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
     // Joint frames: the joint axis is the frame's local X; jointFrame takes it to world +Y (X->Y, Y->Z, Z->X).
-    const cyphys::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
-    auto link = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{10.0f, 10.0f, 25.0f});
+    const cyskalyr::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
+    auto link = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{10.0f, 10.0f, 25.0f});
     for (int chain = 0; chain < 4; ++chain) {
         cyphys::BodyDesc anchor;
         anchor.motionType = (chain % 2 == 0) ? cyphys::MotionType::Static : cyphys::MotionType::Kinematic;
@@ -126,7 +126,7 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
             jd.motorTargetVelocity = 2.0f;
             jd.maxMotorForceOrTorque = 5.0e4f;
             jd.enableAngularDrive = (i == 3);
-            jd.targetRelativeRotation = cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitZ(), 0.4f);
+            jd.targetRelativeRotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.4f);
             jd.maxDriveTorque = 2.0e5f;
             (void)joints.createJoint(jd);
             prev = cur;
@@ -135,8 +135,8 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
 
     // Off-centre compound bodies and fast CCD spheres.
     std::vector<cyphys::SubShape> children;
-    children.push_back(cyphys::SubShape{std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 40.0f, 10.0f}), cyphys::Transform::identity(), 0});
-    children.push_back(cyphys::SubShape{std::make_shared<cyphys::SphereShape>(30.0f), cyphys::Transform{{0.0f, 50.0f, 40.0f}, cyphys::Quat::identity()}, 1});
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 10.0f}), cyphys::Transform::identity(), 0});
+    children.push_back(cyphys::SubShape{std::make_shared<cyphys::SphereShape>(30.0f), cyphys::Transform{{0.0f, 50.0f, 40.0f}, cyskalyr::Quat::identity()}, 1});
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(children));
     for (int k = 0; k < 6; ++k) {
         cyphys::BodyDesc bd;

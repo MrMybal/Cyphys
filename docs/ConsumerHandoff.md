@@ -23,6 +23,21 @@ Cyphys works in Cyngine's frame and unit, the convention of CySkalyr and of ever
 
 Capsules and cylinders lie along their local Z axis. A height field is a grid in its local XY plane with heights along Z. The vehicle chassis frame is +X forward, +Y right, +Z up, and a positive steer angle turns right. The front face of a triangle is the side its normal `cross(b - a, c - a)` points to (outward for closed meshes, up for ground): its vertices turn clockwise seen from the front. `cyphys/core/Units.h` lists every derived unit.
 
+### Maths types
+
+The public API takes and returns CySkalyr's types, written in full: `cyskalyr::Vec3` (local positions,
+directions, velocities, f32), `cyskalyr::DVec3` (world positions, f64), `cyskalyr::Quat`, `cyskalyr::Mat3`,
+`cyskalyr::Mat4`, `cyskalyr::Aabb` (local bounds, `lower` / `upper`, empty box at +-infinity) and
+`cyskalyr::DAabb` (world bounds). Cyphys has no maths of its own in its API: `cyphys::Vec3`, `Vec3d`,
+`WorldPos`, `Quat`, `Mat3`, `Aabb3f`, `Aabb3d`, `SectorCoord`, `cyphys::math::` and the headers
+`cyphys/math/{Vectors,Quat,Bounds,Lwc,DeterminismMath}.h` are gone (use CySkalyr's `lwc/Sectors.h` for
+sectors). Domain types stay Cyphys': `InertiaTensor` (`cyphys/dynamics/InertiaTensor.h`, kg.cm²) and
+`IslandFrame`.
+
+Rigid poses are the exception for now: `cyphys::Transform` (f32 position and rotation) and
+`cyphys::WorldTransform` (f64 position, f32 rotation) in `cyphys/math/Poses.h`, with CySkalyr members.
+They will be replaced by CySkalyr's rigid transforms when CySkalyr 0.9.0 publishes them.
+
 ## 1. Installed Package Location & CMake Integration
 
 - Set **`CMAKE_PREFIX_PATH`** to the prefix chosen when installing Cyphys (for example, `build/install` in your checkout).
@@ -69,7 +84,7 @@ At the end of every `PhysicsWorld::step(dt)`, Cyphys publishes a lock-free **tri
 cyphys::ReadSnapshotView snap = world.readSnapshot();
 for (size_t i = 0; i < snap.count; ++i) {
     const cyphys::BodyTransformSnapshot& b = snap.data[i];
-    // b.id (BodyId), b.position (WorldPos double3), b.rotation (Quat), b.linearVelocity, b.sleeping
+    // b.id (BodyId), b.position (cyskalyr::DVec3, cm), b.rotation (cyskalyr::Quat), b.linearVelocity, b.sleeping
 }
 ```
 
@@ -116,4 +131,4 @@ cyphys::bridge::refitDeformableMeshFromCyprismePage(asset.value(), page, boneSki
 ### E. Future Unreal Engine Plugin (`CyphysUE`)
 
 - Keep Unreal glue strictly inside `CyphysUE` (zero Unreal headers in `Cyphys`).
-- Bridge `FVector` (double) ↔ `cyphys::WorldPos`, `FQuat4f` ↔ `cyphys::Quat`, `TaskGraph` ↔ `cyphys::IJobSystem`, and Unreal trace channels ↔ `cyphys::CollisionChannel` + `QueryComplexity`.
+- Bridge `FVector` (double) ↔ `cyskalyr::DVec3`, `FQuat4f` ↔ `cyskalyr::Quat` (in Cyngine's frame and centimetres), `TaskGraph` ↔ `cyphys::IJobSystem`, and Unreal trace channels ↔ `cyphys::CollisionChannel` + `QueryComplexity`.

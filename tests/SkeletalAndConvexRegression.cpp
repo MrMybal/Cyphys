@@ -18,10 +18,10 @@ void check(bool cond, const char* expr, int line) {
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
 void appendBoxMesh(
-    std::vector<cyphys::Vec3>& verts,
+    std::vector<cyskalyr::Vec3>& verts,
     std::vector<uint32_t>& indices,
-    const cyphys::Vec3& c,
-    const cyphys::Vec3& he) {
+    const cyskalyr::Vec3& c,
+    const cyskalyr::Vec3& he) {
     const uint32_t b = static_cast<uint32_t>(verts.size());
     const float sx[8] = {-1, 1, 1, -1, -1, 1, 1, -1};
     const float sy[8] = {-1, -1, 1, 1, -1, -1, 1, 1};
@@ -45,7 +45,7 @@ void appendBoxMesh(
 int main() {
     // 1. Coplanar face merging (box hull -> 6 clean quad faces) + ConvexHull-vs-ConvexHull 4-pt polygon clipping!
     {
-        std::vector<cyphys::Vec3> pts;
+        std::vector<cyskalyr::Vec3> pts;
         for (int sx : {-1, 1})
             for (int sy : {-1, 1})
                 for (int sz : {-1, 1})
@@ -56,12 +56,12 @@ int main() {
         const auto& hull = *hullRes.value;
         CHECK(hull.vertices().size() == 8);
         CHECK(hull.faces().size() == 6); // 12 triangles cleanly merged into 6 quad faces!
-        CHECK(cyphys::math::abs(hull.volume() - 1.0e6f) < 1e3f);
+        CHECK(cyskalyr::abs(hull.volume() - 1.0e6f) < 1e3f);
 
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
-            hull, cyphys::Transform{{0, 0, 0}, cyphys::Quat::identity()},
-            hull, cyphys::Transform{{0, 0, 95.0f}, cyphys::Quat::identity()},
+            hull, cyphys::Transform{{0, 0, 0}, cyskalyr::Quat::identity()},
+            hull, cyphys::Transform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
             0.0f, manifolds);
         CHECK(!manifolds.empty());
         CHECK(manifolds[0].pointCount == 4); // Exact 4-point Sutherland-Hodgman face clipping!
@@ -69,7 +69,7 @@ int main() {
 
     // 2. Concavity-driven Convex Decomposition (convex cube stays 1 hull; concave L-shape splits cleanly!)
     {
-        std::vector<cyphys::Vec3> cubeV;
+        std::vector<cyskalyr::Vec3> cubeV;
         std::vector<uint32_t> cubeI;
         appendBoxMesh(cubeV, cubeI, {0, 0, 0}, {100, 100, 100});
         auto cubeDecomp = cyphys::cook::decomposeConvex(cubeV, cubeI);
@@ -77,7 +77,7 @@ int main() {
         CHECK(cubeDecomp.value->children().size() == 1); // Already convex -> zero unnecessary splits!
 
         // L-shaped concave mesh: vertical pillar [-50..50, -200..-100, 100..400] + horizontal base [-50..50, -200..200, 0..100]
-        std::vector<cyphys::Vec3> lVerts;
+        std::vector<cyskalyr::Vec3> lVerts;
         std::vector<uint32_t> lIndices;
         appendBoxMesh(lVerts, lIndices, {0.0f, -150.0f, 250.0f}, {50.0f, 50.0f, 150.0f});
         appendBoxMesh(lVerts, lIndices, {0.0f, 0.0f, 50.0f}, {50.0f, 200.0f, 50.0f});
@@ -116,20 +116,20 @@ int main() {
         qf.complexity = cyphys::QueryComplexity::Complex;
         cyphys::RaycastHit h1{};
         CHECK(world.queries().raycast({0.0, 0.0, 1000.0}, {0.0f, 0.0f, -1.0f}, 1500.0f, qf, h1));
-        CHECK(cyphys::math::abs(h1.distance - 1000.0f) < 1e-2f);
+        CHECK(cyskalyr::abs(h1.distance - 1000.0f) < 1e-2f);
 
         // Deform vertices in-place to Z=+350 and refit BVH8 + BVH4!
-        std::vector<cyphys::Vec3> deformed = {{-200, -200, 350.0f}, {-200, 200, 350.0f}, {200, -200, 350.0f}, {200, 200, 350.0f}};
+        std::vector<cyskalyr::Vec3> deformed = {{-200, -200, 350.0f}, {-200, 200, 350.0f}, {200, -200, 350.0f}, {200, 200, 350.0f}};
         CHECK(mesh->refitVertices(deformed));
         world.notifyShapeBoundsChanged(body);
 
         cyphys::RaycastHit h2{};
         CHECK(world.queries().raycast({0.0, 0.0, 1000.0}, {0.0f, 0.0f, -1.0f}, 1500.0f, qf, h2));
-        CHECK(cyphys::math::abs(h2.distance - 650.0f) < 1e-2f);
+        CHECK(cyskalyr::abs(h2.distance - 650.0f) < 1e-2f);
 
         cyphys::LocalRayHit h4{};
         CHECK(mesh->raycastBvh4Local({0.0f, 0.0f, 1000.0f}, {0.0f, 0.0f, -1.0f}, 1500.0f, h4));
-        CHECK(cyphys::math::abs(h4.t - 650.0f) < 1e-2f);
+        CHECK(cyskalyr::abs(h4.t - 650.0f) < 1e-2f);
     }
 
     // 4. SkeletalPhysicsInstance: Kinematic animated hitboxes -> Partial Ragdoll -> Full Ragdoll with momentum!
@@ -141,12 +141,12 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{4000.0f, 4000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{4000.0f, 4000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
         // Joint frames: twist axis (frame X) along the bone's +Y (right), swing axes along its +Z and +X.
-        const cyphys::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
+        const cyskalyr::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
 
         cyphys::SkeletalPhysicsAsset skelAsset;
         skelAsset.bones.resize(3);
@@ -183,9 +183,9 @@ int main() {
         std::vector<cyphys::WorldTransform> animPose(3);
         for (int f = 1; f <= 10; ++f) {
             const double y = static_cast<double>(f) * 600.0 * static_cast<double>(dt);
-            animPose[0] = {{0.0, y, 120.0}, cyphys::Quat::identity()};
-            animPose[1] = {{0.0, y, 180.0}, cyphys::Quat::identity()};
-            animPose[2] = {{0.0, y, 235.0}, cyphys::Quat::identity()};
+            animPose[0] = {{0.0, y, 120.0}, cyskalyr::Quat::identity()};
+            animPose[1] = {{0.0, y, 180.0}, cyskalyr::Quat::identity()};
+            animPose[2] = {{0.0, y, 235.0}, cyskalyr::Quat::identity()};
             skel.syncFromAnimationPose(animPose, dt);
             world.step(dt);
         }

@@ -15,7 +15,7 @@ namespace cyphys::cook {
 namespace {
 
 struct Bvh2Node {
-    Aabb3f bounds = Aabb3f::empty();
+    cyskalyr::Aabb bounds = cyskalyr::Aabb::empty();
     uint32_t left = 0;
     uint32_t right = 0;
     uint32_t firstTri = 0;
@@ -26,8 +26,8 @@ struct Bvh2Node {
 
 struct TriBuildInfo {
     uint32_t originalIdx = 0;
-    Aabb3f bounds = Aabb3f::empty();
-    Vec3 centroid = Vec3::zero();
+    cyskalyr::Aabb bounds = cyskalyr::Aabb::empty();
+    cyskalyr::Vec3 centroid = cyskalyr::Vec3::zero();
 };
 
 /// Beyond this BVH2 depth the builder stops using SAH and switches to balanced median splits, so the
@@ -36,7 +36,7 @@ struct TriBuildInfo {
 /// >= 2 per BVH4 level, i.e. BVH8 depth <= 18 = kMaxBvh8Depth and BVH4 depth <= 27 <= kMaxBvh4Depth.
 constexpr uint32_t kSahMaxDepth = 30;
 
-void sortByLongestAxis(std::vector<TriBuildInfo>& tris, uint32_t start, uint32_t count, const Vec3& cSize) {
+void sortByLongestAxis(std::vector<TriBuildInfo>& tris, uint32_t start, uint32_t count, const cyskalyr::Vec3& cSize) {
     // Ties between axes prefer right (Y), then up (Z), then forward (X).
     int axis = 1;
     if (cSize.z > cSize.y && cSize.z >= cSize.x) axis = 2;
@@ -60,8 +60,8 @@ uint32_t buildBvh2Recursive(
     const uint32_t nodeIdx = static_cast<uint32_t>(nodes.size());
     nodes.emplace_back();
 
-    Aabb3f bounds = Aabb3f::empty();
-    Aabb3f centroidBounds = Aabb3f::empty();
+    cyskalyr::Aabb bounds = cyskalyr::Aabb::empty();
+    cyskalyr::Aabb centroidBounds = cyskalyr::Aabb::empty();
     for (uint32_t i = 0; i < count; ++i) {
         bounds.expand(tris[start + i].bounds);
         centroidBounds.expand(tris[start + i].centroid);
@@ -74,7 +74,7 @@ uint32_t buildBvh2Recursive(
         return nodeIdx;
     }
 
-    const Vec3 cSize = centroidBounds.size();
+    const cyskalyr::Vec3 cSize = centroidBounds.size();
     uint32_t leftCount = count / 2;
 
     if (depth >= kSahMaxDepth) {
@@ -95,22 +95,22 @@ uint32_t buildBvh2Recursive(
                 continue;
             }
             struct Bin {
-                Aabb3f bounds = Aabb3f::empty();
+                cyskalyr::Aabb bounds = cyskalyr::Aabb::empty();
                 uint32_t count = 0;
             };
             std::array<Bin, kBins> bins{};
             const float scale = static_cast<float>(kBins) / cSize[axis];
 
             for (uint32_t i = 0; i < count; ++i) {
-                int b = static_cast<int>((tris[start + i].centroid[axis] - centroidBounds.min[axis]) * scale);
+                int b = static_cast<int>((tris[start + i].centroid[axis] - centroidBounds.lower[axis]) * scale);
                 b = (std::max)(0, (std::min)(kBins - 1, b));
                 bins[static_cast<size_t>(b)].bounds.expand(tris[start + i].bounds);
                 bins[static_cast<size_t>(b)].count += 1;
             }
 
-            std::array<Aabb3f, kBins - 1> leftBounds{};
+            std::array<cyskalyr::Aabb, kBins - 1> leftBounds{};
             std::array<uint32_t, kBins - 1> leftCounts{};
-            Aabb3f accL = Aabb3f::empty();
+            cyskalyr::Aabb accL = cyskalyr::Aabb::empty();
             uint32_t cntL = 0;
             for (int b = 0; b < kBins - 1; ++b) {
                 accL.expand(bins[static_cast<size_t>(b)].bounds);
@@ -119,7 +119,7 @@ uint32_t buildBvh2Recursive(
                 leftCounts[static_cast<size_t>(b)] = cntL;
             }
 
-            Aabb3f accR = Aabb3f::empty();
+            cyskalyr::Aabb accR = cyskalyr::Aabb::empty();
             uint32_t cntR = 0;
             for (int b = kBins - 2; b >= 0; --b) {
                 accR.expand(bins[static_cast<size_t>(b + 1)].bounds);
@@ -137,7 +137,7 @@ uint32_t buildBvh2Recursive(
         }
 
         if (bestAxis >= 0) {
-            const float splitPos = centroidBounds.min[bestAxis]
+            const float splitPos = centroidBounds.lower[bestAxis]
                 + cSize[bestAxis] * (static_cast<float>(bestSplitBin + 1) / static_cast<float>(kBins));
             auto midIt = std::stable_partition(
                 tris.begin() + static_cast<ptrdiff_t>(start),
@@ -231,12 +231,12 @@ uint32_t collapseBvhRecursive(
     for (size_t i = 0; i < Width; ++i) {
         if (i < childCount) {
             const Bvh2Node& c = bvh2[children[i]];
-            wideNodes[outIdx].minX[i] = c.bounds.min.x;
-            wideNodes[outIdx].minY[i] = c.bounds.min.y;
-            wideNodes[outIdx].minZ[i] = c.bounds.min.z;
-            wideNodes[outIdx].maxX[i] = c.bounds.max.x;
-            wideNodes[outIdx].maxY[i] = c.bounds.max.y;
-            wideNodes[outIdx].maxZ[i] = c.bounds.max.z;
+            wideNodes[outIdx].minX[i] = c.bounds.lower.x;
+            wideNodes[outIdx].minY[i] = c.bounds.lower.y;
+            wideNodes[outIdx].minZ[i] = c.bounds.lower.z;
+            wideNodes[outIdx].maxX[i] = c.bounds.upper.x;
+            wideNodes[outIdx].maxY[i] = c.bounds.upper.y;
+            wideNodes[outIdx].maxZ[i] = c.bounds.upper.z;
             if (c.isLeaf()) {
                 wideNodes[outIdx].childRef[i] = Bvh8Node::makeLeaf(c.firstTri, c.triCount);
             } else {
@@ -274,7 +274,7 @@ bool collapseBvhBounded(const std::vector<Bvh2Node>& bvh2, std::vector<WideNode>
 }
 
 void computeActiveEdges(
-    const std::vector<Vec3>& vertices,
+    const std::vector<cyskalyr::Vec3>& vertices,
     std::vector<MeshTriangle>& triangles,
     float angleThresholdRad) {
     struct EdgeAdj {
@@ -311,9 +311,9 @@ void computeActiveEdges(
         tri.activeEdges = 0x7u; // default all active (boundary edges stay active)
     }
 
-    const auto triNormal = [&](uint32_t ti) -> Vec3 {
+    const auto triNormal = [&](uint32_t ti) -> cyskalyr::Vec3 {
         const auto& tr = triangles[ti];
-        return (vertices[tr.i1] - vertices[tr.i0]).cross(vertices[tr.i2] - vertices[tr.i0]).normalized();
+        return cyskalyr::normalizeOr(cyskalyr::cross(vertices[tr.i1] - vertices[tr.i0], vertices[tr.i2] - vertices[tr.i0]), cyskalyr::Vec3::zero(), 1e-6f);
     };
 
     for (size_t i = 0; i < edges.size();) {
@@ -325,16 +325,16 @@ void computeActiveEdges(
             const EdgeAdj& a = edges[i];
             const EdgeAdj& b = edges[i + 1];
 
-            const Vec3 nA = triNormal(a.triIdx);
-            const Vec3 nB = triNormal(b.triIdx);
-            const Vec3& vEdge0 = vertices[a.lo];
+            const cyskalyr::Vec3 nA = triNormal(a.triIdx);
+            const cyskalyr::Vec3 nB = triNormal(b.triIdx);
+            const cyskalyr::Vec3& vEdge0 = vertices[a.lo];
 
             // Check whether b's opposite vertex lies strictly behind a's plane (convex ridge).
             // If opposite vertex is coplanar or in front (flat seam or concave valley), mark edge INACTIVE!
-            const Vec3 toOppB = (vertices[b.oppVertex] - vEdge0).normalized();
-            const Vec3 toOppA = (vertices[a.oppVertex] - vEdge0).normalized();
-            const bool convexForA = nA.dot(toOppB) < -sinThresh;
-            const bool convexForB = nB.dot(toOppA) < -sinThresh;
+            const cyskalyr::Vec3 toOppB = cyskalyr::normalizeOr(vertices[b.oppVertex] - vEdge0, cyskalyr::Vec3::zero(), 1e-6f);
+            const cyskalyr::Vec3 toOppA = cyskalyr::normalizeOr(vertices[a.oppVertex] - vEdge0, cyskalyr::Vec3::zero(), 1e-6f);
+            const bool convexForA = cyskalyr::dot(nA, toOppB) < -sinThresh;
+            const bool convexForB = cyskalyr::dot(nB, toOppA) < -sinThresh;
 
             if (!convexForA) {
                 triangles[a.triIdx].activeEdges &= static_cast<uint8_t>(~(1u << a.localEdge));
@@ -370,7 +370,7 @@ Result<std::shared_ptr<TriangleMeshShape>> cookTriangleMeshImpl(
 
     std::vector<TriBuildInfo> buildTris;
     buildTris.reserve(triCount);
-    Aabb3f meshBounds = Aabb3f::empty();
+    cyskalyr::Aabb meshBounds = cyskalyr::Aabb::empty();
 
     for (uint32_t t = 0; t < triCount; ++t) {
         const uint32_t i0 = input.indices[t * 3 + 0];
@@ -379,13 +379,13 @@ Result<std::shared_ptr<TriangleMeshShape>> cookTriangleMeshImpl(
         if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount) {
             return R::Error(StatusCode::InvalidArgument, "Triangle index out of bounds");
         }
-        const Vec3& v0 = input.vertices[i0];
-        const Vec3& v1 = input.vertices[i1];
-        const Vec3& v2 = input.vertices[i2];
-        if (!v0.isFinite() || !v1.isFinite() || !v2.isFinite()) {
+        const cyskalyr::Vec3& v0 = input.vertices[i0];
+        const cyskalyr::Vec3& v1 = input.vertices[i1];
+        const cyskalyr::Vec3& v2 = input.vertices[i2];
+        if (!cyskalyr::isFinite(v0) || !cyskalyr::isFinite(v1) || !cyskalyr::isFinite(v2)) {
             return R::Error(StatusCode::InvalidArgument, "Non-finite triangle vertex");
         }
-        Aabb3f tb = Aabb3f::empty();
+        cyskalyr::Aabb tb = cyskalyr::Aabb::empty();
         tb.expand(v0);
         tb.expand(v1);
         tb.expand(v2);

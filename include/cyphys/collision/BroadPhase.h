@@ -3,7 +3,7 @@
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/FunctionRef.h"
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Bounds.h"
+#include <cyskalyr/geom/Aabb.h>
 
 #include <array>
 #include <cstdint>
@@ -26,29 +26,29 @@ struct BroadPhasePair {
     }
 };
 
-/// Dynamic Bounding Volume Tree in LWC double coordinates (Aabb3d).
+/// Dynamic Bounding Volume Tree in LWC double coordinates (cyskalyr::DAabb).
 class Dbvt {
 public:
     static constexpr int32_t kNullNode = -1;
 
     Dbvt() = default;
 
-    int32_t insert(BodyId id, const Aabb3d& bounds);
+    int32_t insert(BodyId id, const cyskalyr::DAabb& bounds);
     void remove(int32_t proxyId);
-    bool update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displacement = Vec3d::zero());
+    bool update(int32_t proxyId, const cyskalyr::DAabb& newBounds, const cyskalyr::DVec3& displacement = cyskalyr::DVec3::zero());
 
-    [[nodiscard]] Aabb3d fatBounds(int32_t proxyId) const noexcept {
-        return Aabb3d::fromSkalyr(nodes_[static_cast<size_t>(proxyId)].bounds);
+    [[nodiscard]] cyskalyr::DAabb fatBounds(int32_t proxyId) const noexcept {
+        return nodes_[static_cast<size_t>(proxyId)].bounds;
     }
 
     [[nodiscard]] BodyId bodyId(int32_t proxyId) const noexcept {
         return nodes_[static_cast<size_t>(proxyId)].bodyId;
     }
 
-    void queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) const;
+    void queryAabb(const cyskalyr::DAabb& box, FunctionRef<void(BodyId)> callback) const;
     void queryRay(
-        const Vec3d& origin,
-        const Vec3d& dir,
+        const cyskalyr::DVec3& origin,
+        const cyskalyr::DVec3& dir,
         double maxT,
         FunctionRef<void(BodyId, double tMin)> callback) const;
 
@@ -83,20 +83,20 @@ private:
 /// Multi-layer Broad-Phase separating Static, Dynamic, QueryOnly, and Visibility trees.
 class MultiLayerBroadPhase {
 public:
-    void insert(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds);
-    void update(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds, const Vec3d& displacement = Vec3d::zero());
+    void insert(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds);
+    void update(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds, const cyskalyr::DVec3& displacement = cyskalyr::DVec3::zero());
     void remove(BroadPhaseLayer layer, BodyId id);
     void clear();
 
     void queryAabb(
         BroadPhaseLayerMask layerMask,
-        const Aabb3d& box,
+        const cyskalyr::DAabb& box,
         FunctionRef<void(BodyId)> callback) const;
 
     void queryRay(
         BroadPhaseLayerMask layerMask,
-        const Vec3d& origin,
-        const Vec3d& dir,
+        const cyskalyr::DVec3& origin,
+        const cyskalyr::DVec3& dir,
         double maxT,
         FunctionRef<void(BodyId, double tMin)> callback) const;
 

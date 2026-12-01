@@ -1,7 +1,8 @@
 #pragma once
 
+#include "cyphys/core/Units.h"
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <memory>
@@ -10,9 +11,9 @@ namespace cyphys {
 
 struct LocalGridConfig {
     WorldTransform initialTransform = WorldTransform::identity();
-    Vec3 initialLinearVelocity = Vec3::zero();
-    Vec3 initialAngularVelocity = Vec3::zero();
-    Vec3 localGravity{0.0f, 0.0f, -kStandardGravity}; // cm/s^2
+    cyskalyr::Vec3 initialLinearVelocity = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 initialAngularVelocity = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 localGravity{0.0f, 0.0f, -kStandardGravity}; // cm/s^2
     /// Fraction [0..1] of ship linear acceleration transferred as fictitious inertial force inside the grid.
     float inertialTransferFactor = 1.0f;
     PhysicsWorldConfig worldConfig{};
@@ -25,18 +26,18 @@ public:
     explicit LocalPhysicsGrid(const LocalGridConfig& config = {});
 
     [[nodiscard]] const WorldTransform& gridTransform() const noexcept { return transform_; }
-    [[nodiscard]] const Vec3& gridLinearVelocity() const noexcept { return linearVelocity_; }
-    [[nodiscard]] const Vec3& gridAngularVelocity() const noexcept { return angularVelocity_; }
-    [[nodiscard]] const Vec3& gridLinearAcceleration() const noexcept { return linearAcceleration_; }
-    [[nodiscard]] const Vec3& gridAngularAcceleration() const noexcept { return angularAcceleration_; }
+    [[nodiscard]] const cyskalyr::Vec3& gridLinearVelocity() const noexcept { return linearVelocity_; }
+    [[nodiscard]] const cyskalyr::Vec3& gridAngularVelocity() const noexcept { return angularVelocity_; }
+    [[nodiscard]] const cyskalyr::Vec3& gridLinearAcceleration() const noexcept { return linearAcceleration_; }
+    [[nodiscard]] const cyskalyr::Vec3& gridAngularAcceleration() const noexcept { return angularAcceleration_; }
 
     void setGridTransform(const WorldTransform& tf) noexcept { transform_ = tf; }
-    void setGridLinearVelocity(const Vec3& v) noexcept { linearVelocity_ = v; }
+    void setGridLinearVelocity(const cyskalyr::Vec3& v) noexcept { linearVelocity_ = v; }
     /// Angular velocity of the grid, in world axes (rad/s).
-    void setGridAngularVelocity(const Vec3& w) noexcept { angularVelocity_ = w; }
-    void setGridLinearAcceleration(const Vec3& a) noexcept { linearAcceleration_ = a; }
+    void setGridAngularVelocity(const cyskalyr::Vec3& w) noexcept { angularVelocity_ = w; }
+    void setGridLinearAcceleration(const cyskalyr::Vec3& a) noexcept { linearAcceleration_ = a; }
     /// Angular acceleration of the grid, in world axes (rad/s^2); integrated into the angular velocity by step().
-    void setGridAngularAcceleration(const Vec3& a) noexcept { angularAcceleration_ = a; }
+    void setGridAngularAcceleration(const cyskalyr::Vec3& a) noexcept { angularAcceleration_ = a; }
 
     /// Advances the grid's global LWC transform and steps its internal local PhysicsWorld.
     /// Inside the grid every awake dynamic body receives the fictitious forces of the non-inertial frame
@@ -50,8 +51,8 @@ public:
     /// Coordinate conversions between grid-local space and global LWC world space.
     [[nodiscard]] WorldTransform localToWorld(const WorldTransform& localTf) const noexcept;
     [[nodiscard]] WorldTransform worldToLocal(const WorldTransform& worldTf) const noexcept;
-    [[nodiscard]] Vec3 localVelocityToWorld(const Vec3& localPos, const Vec3& localVel) const noexcept;
-    [[nodiscard]] Vec3 worldVelocityToLocal(const WorldPos& worldPos, const Vec3& worldVel) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 localVelocityToWorld(const cyskalyr::Vec3& localPos, const cyskalyr::Vec3& localVel) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 worldVelocityToLocal(const cyskalyr::DVec3& worldPos, const cyskalyr::Vec3& worldVel) const noexcept;
 
     /// Seamlessly transfers a body from this LocalPhysicsGrid out into the global PhysicsWorld (e.g. exiting an airlock).
     [[nodiscard]] BodyId transferBodyToWorld(BodyId localBodyId, PhysicsWorld& globalWorld);
@@ -61,11 +62,11 @@ public:
 
 private:
     WorldTransform transform_ = WorldTransform::identity();
-    Vec3 linearVelocity_ = Vec3::zero();
-    Vec3 angularVelocity_ = Vec3::zero();
-    Vec3 linearAcceleration_ = Vec3::zero();
-    Vec3 angularAcceleration_ = Vec3::zero();
-    Vec3 localGravity_{0.0f, 0.0f, -kStandardGravity};
+    cyskalyr::Vec3 linearVelocity_ = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 angularVelocity_ = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 linearAcceleration_ = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 angularAcceleration_ = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 localGravity_{0.0f, 0.0f, -kStandardGravity};
     float inertialTransferFactor_ = 1.0f;
     PhysicsWorld localWorld_;
 };

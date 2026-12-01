@@ -12,14 +12,14 @@ int main() {
 
     cyphys::BodyDesc road;
     road.motionType = cyphys::MotionType::Static;
-    road.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{20000.0f, 20000.0f, 100.0f});
+    road.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20000.0f, 20000.0f, 100.0f});
     road.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(road);
 
     // 1. 4-wheel Vehicle (chassis frame: +X forward, +Y right, +Z up)
     cyphys::BodyDesc chassisDesc;
     chassisDesc.motionType = cyphys::MotionType::Dynamic;
-    chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 90.0f, 35.0f});
+    chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
     chassisDesc.transform.position = {0.0, 0.0, 90.0};
     chassisDesc.massOverride = 1200.0f;
     chassisDesc.allowSleep = false;
@@ -27,7 +27,7 @@ int main() {
 
     cyphys::VehicleDesc vDesc;
     vDesc.chassisBody = chassis;
-    const cyphys::Vec3 attach[4] = {{130.0f, -85.0f, -20.0f}, {130.0f, 85.0f, -20.0f}, {-130.0f, -85.0f, -20.0f}, {-130.0f, 85.0f, -20.0f}};
+    const cyskalyr::Vec3 attach[4] = {{130.0f, -85.0f, -20.0f}, {130.0f, 85.0f, -20.0f}, {-130.0f, -85.0f, -20.0f}, {-130.0f, 85.0f, -20.0f}};
     const int pairs[4] = {1, 0, 3, 2};
     for (int i = 0; i < 4; ++i) {
         cyphys::WheelDesc w{};
@@ -41,7 +41,7 @@ int main() {
 
     // 2. 3-bone active Ragdoll next to the vehicle. The joint twist axis is the anchor frame's local X:
     //    the frame rotation C maps it onto +Z (up the spine).
-    const cyphys::Quat spineFrame{0.5f, 0.5f, 0.5f, 0.5f};
+    const cyskalyr::Quat spineFrame{0.5f, 0.5f, 0.5f, 0.5f};
     std::vector<cyphys::RagdollBoneDesc> bones(3);
     bones[0].name = "Pelvis";
     bones[0].shape = std::make_shared<cyphys::CapsuleShape>(18.0f, 25.0f);

@@ -80,7 +80,7 @@ constexpr float kDt = 1.0f / 60.0f;
 
 // Joint frame rotation taking local X -> +Y, Y -> +Z, Z -> +X: the twist axis (frame X) lies along the
 // bone's +Y, the swing axes along its +Z and +X.
-constexpr cyphys::Quat kTwistAlongY{0.5f, 0.5f, 0.5f, 0.5f};
+constexpr cyskalyr::Quat kTwistAlongY{0.5f, 0.5f, 0.5f, 0.5f};
 
 cyphys::PhysicsWorldConfig singleThreadConfig() {
     cyphys::PhysicsWorldConfig cfg;
@@ -88,8 +88,8 @@ cyphys::PhysicsWorldConfig singleThreadConfig() {
     return cfg;
 }
 
-void addStaticBox(cyphys::PhysicsWorld& world, const cyphys::WorldPos& pos, const cyphys::Vec3& halfExtents,
-                  const cyphys::Quat& rot = cyphys::Quat::identity()) {
+void addStaticBox(cyphys::PhysicsWorld& world, const cyskalyr::DVec3& pos, const cyskalyr::Vec3& halfExtents,
+                  const cyskalyr::Quat& rot = cyskalyr::Quat::identity()) {
     cyphys::BodyDesc d;
     d.motionType = cyphys::MotionType::Static;
     d.shape = std::make_shared<cyphys::BoxShape>(halfExtents);
@@ -98,24 +98,24 @@ void addStaticBox(cyphys::PhysicsWorld& world, const cyphys::WorldPos& pos, cons
     (void)world.createBody(d);
 }
 
-float rotationAngleBetween(const cyphys::Quat& a, const cyphys::Quat& b) {
-    cyphys::Quat d = (a.conjugate() * b).normalized();
-    const float w = cyphys::math::min(cyphys::math::abs(d.w), 1.0f);
-    return 2.0f * cyphys::math::detAcos(w);
+float rotationAngleBetween(const cyskalyr::Quat& a, const cyskalyr::Quat& b) {
+    cyskalyr::Quat d = cyskalyr::normalizeOr(cyskalyr::conjugate(a) * b, cyskalyr::Quat::identity(), 1e-6f);
+    const float w = (cyskalyr::min)(cyskalyr::abs(d.w), 1.0f);
+    return 2.0f * cyskalyr::acos(w);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Finding 1: PhysicalAnimation drive target must compensate the bind rotation stored in the anchors.
 void testSkeletalDriveAtBindPose() {
     auto cfg = singleThreadConfig();
-    cfg.gravity = cyphys::Vec3::zero();
+    cfg.gravity = cyskalyr::Vec3::zero();
     cyphys::PhysicsWorld world(cfg);
     cyphys::JointManager joints(world);
 
-    const cyphys::Quat qRoot = cyphys::Quat::fromAxisAngle(cyphys::Vec3{1.0f, 0.3f, 0.2f}, 0.7f);
-    const cyphys::Quat qChild = (qRoot * cyphys::Quat::fromAxisAngle(cyphys::Vec3{0.4f, 0.0f, 1.0f}, 0.55f)).normalized();
+    const cyskalyr::Quat qRoot = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{1.0f, 0.3f, 0.2f}), 0.7f);
+    const cyskalyr::Quat qChild = cyskalyr::normalizeOr(qRoot * cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{0.4f, 0.0f, 1.0f}), 0.55f), cyskalyr::Quat::identity(), 1e-6f);
     const cyphys::WorldTransform rootBind{{0.0, 0.0, 200.0}, qRoot};
-    const cyphys::WorldTransform childBind{rootBind.transformPoint(cyphys::Vec3{0.0f, 0.0f, 50.0f}), qChild};
+    const cyphys::WorldTransform childBind{rootBind.transformPoint(cyskalyr::Vec3{0.0f, 0.0f, 50.0f}), qChild};
 
     cyphys::SkeletalPhysicsAsset asset;
     asset.bones.resize(2);
@@ -131,9 +131,9 @@ void testSkeletalDriveAtBindPose() {
     // both anchors carrying the same joint frame rotation (twist axis along the child bone's +Y).
     asset.bones[1].parentAnchor = cyphys::Transform{
         rootBind.inverseTransformPointFloat(childBind.position),
-        ((qRoot.conjugate() * qChild) * kTwistAlongY).normalized(),
+        cyskalyr::normalizeOr((cyskalyr::conjugate(qRoot) * qChild) * kTwistAlongY, cyskalyr::Quat::identity(), 1e-6f),
     };
-    asset.bones[1].childAnchor = cyphys::Transform{cyphys::Vec3::zero(), kTwistAlongY};
+    asset.bones[1].childAnchor = cyphys::Transform{cyskalyr::Vec3::zero(), kTwistAlongY};
 
     cyphys::SkeletalPhysicsInstance skel(world, joints);
     CHECK(skel.instantiate(asset, cyphys::WorldTransform::identity(), cyphys::SkeletalBodyMode::Kinematic));
@@ -146,12 +146,12 @@ void testSkeletalDriveAtBindPose() {
     for (int f = 0; f < 180; ++f) {
         skel.syncFromAnimationPose(pose, kDt);
         world.step(kDt);
-        const cyphys::Quat rootNow = skel.boneWorldTransform(0).rotation;
-        const cyphys::Quat childNow = skel.boneWorldTransform(1).rotation;
+        const cyskalyr::Quat rootNow = skel.boneWorldTransform(0).rotation;
+        const cyskalyr::Quat childNow = skel.boneWorldTransform(1).rotation;
         // Relative pose child vs root must stay at the bind relative rotation.
-        const cyphys::Quat relNow = rootNow.conjugate() * childNow;
-        const cyphys::Quat relBind = qRoot.conjugate() * qChild;
-        maxDrift = cyphys::math::max(maxDrift, rotationAngleBetween(relNow, relBind));
+        const cyskalyr::Quat relNow = cyskalyr::conjugate(rootNow) * childNow;
+        const cyskalyr::Quat relBind = cyskalyr::conjugate(qRoot) * qChild;
+        maxDrift = (cyskalyr::max)(maxDrift, rotationAngleBetween(relNow, relBind));
     }
     CHECK(skel.isFinite());
     CHECK(maxDrift < 0.03f);
@@ -180,20 +180,20 @@ void testSkeletalKinematicExactTracking() {
     for (int f = 1; f <= 40; ++f) {
         const double t = static_cast<double>(f) * static_cast<double>(kDt);
         // Fast swing: 2500 cm/s along Y plus a vertical sine, spinning 9 rad/s about a tilted axis.
-        pose[0].position = {0.0, 2500.0 * t, 100.0 + 30.0 * static_cast<double>(cyphys::math::detSin(static_cast<float>(t * 6.0)))};
-        pose[0].rotation = cyphys::Quat::fromAxisAngle(cyphys::Vec3{0.3f, 0.2f, 1.0f}, static_cast<float>(9.0 * t));
+        pose[0].position = {0.0, 2500.0 * t, 100.0 + 30.0 * static_cast<double>(cyskalyr::sin(static_cast<float>(t * 6.0)))};
+        pose[0].rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{0.3f, 0.2f, 1.0f}), static_cast<float>(9.0 * t));
         skel.syncFromAnimationPose(pose, kDt);
         world.step(kDt);
 
         const cyphys::WorldTransform bone = skel.boneWorldTransform(0);
-        maxPosErr = (std::max)(maxPosErr, (bone.position - pose[0].position).length());
-        maxRotErr = cyphys::math::max(maxRotErr, rotationAngleBetween(bone.rotation, pose[0].rotation));
+        maxPosErr = (std::max)(maxPosErr, cyskalyr::length(bone.position - pose[0].position));
+        maxRotErr = (cyskalyr::max)(maxRotErr, rotationAngleBetween(bone.rotation, pose[0].rotation));
 
         // The hitbox must be where the animation is *now* (not one frame ahead).
-        const cyphys::WorldPos hitboxCenter = pose[0].transformPoint(cyphys::Vec3{0.0f, 5.0f, 0.0f});
+        const cyskalyr::DVec3 hitboxCenter = pose[0].transformPoint(cyskalyr::Vec3{0.0f, 5.0f, 0.0f});
         cyphys::QueryFilter qf{};
         cyphys::RaycastHit hit{};
-        const bool got = world.queries().raycast(hitboxCenter + cyphys::Vec3d{-100.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}, 200.0f, qf, hit);
+        const bool got = world.queries().raycast(hitboxCenter + cyskalyr::DVec3{-100.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}, 200.0f, qf, hit);
         if (!got || skel.findBoneByBody(hit.bodyId) != 0) rayHitEveryFrame = false;
     }
     CHECK(maxPosErr < 0.1);
@@ -205,7 +205,7 @@ void testSkeletalKinematicExactTracking() {
 // Finding 9 (skeletal): two characters on the same channel collide; adjacent bones are excluded.
 void testSkeletalInstancesCollide() {
     auto cfg = singleThreadConfig();
-    cfg.gravity = cyphys::Vec3::zero();
+    cfg.gravity = cyskalyr::Vec3::zero();
     cyphys::PhysicsWorld world(cfg);
     cyphys::JointManager joints(world);
 
@@ -252,7 +252,7 @@ void testClothWeightTransfer() {
 
     cyphys::BodyDesc boxDesc;
     boxDesc.motionType = cyphys::MotionType::Dynamic;
-    boxDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{150.0f, 150.0f, 25.0f});
+    boxDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{150.0f, 150.0f, 25.0f});
     boxDesc.transform.position = {0.0, 0.0, 0.0};
     boxDesc.massOverride = 4.0f;
     boxDesc.gravityFactor = 0.0f; // only the cloth is pulled by gravity
@@ -277,12 +277,12 @@ void testClothWeightTransfer() {
 
     // Total momentum must equal the gravity impulse received by the cloth: m_c * g * T.
     const float boxMass = 4.0f;
-    const cyphys::Vec3 boxV = world.getBodyLinearVelocity(box);
+    const cyskalyr::Vec3 boxV = world.getBodyLinearVelocity(box);
     float clothMomZ = 0.0f;
     for (const auto& p : cloth.particles()) clothMomZ += particleMass * p.velocity.z;
     const float totalMomZ = boxMass * boxV.z + clothMomZ;
     const float expectedMomZ = -clothMass * 981.0f * kDt * static_cast<float>(frames);
-    CHECK(cyphys::math::abs(totalMomZ - expectedMomZ) < 0.05f * cyphys::math::abs(expectedMomZ));
+    CHECK(cyskalyr::abs(totalMomZ - expectedMomZ) < 0.05f * cyskalyr::abs(expectedMomZ));
     // The box was actually dragged down by the cloth weight (about m_c/(m_c+m_b) * g once resting).
     CHECK(boxV.z < -0.5f * (clothMass / (clothMass + boxMass)) * 981.0f * 0.5f);
     // The cloth rests on top of the box (not tunnelled through).
@@ -293,8 +293,8 @@ void testClothWeightTransfer() {
 float maxStretch(const cyphys::XpbdSoftBody& sb) {
     float m = 0.0f;
     for (const auto& c : sb.distanceConstraints()) {
-        const float d = (sb.particles()[c.j].position - sb.particles()[c.i].position).length();
-        m = cyphys::math::max(m, d / c.restLength - 1.0f);
+        const float d = cyskalyr::length(sb.particles()[c.j].position - sb.particles()[c.i].position);
+        m = (cyskalyr::max)(m, d / c.restLength - 1.0f);
     }
     return m;
 }
@@ -306,7 +306,7 @@ void testHardPinnedCapeStretch() {
 
     cyphys::BodyDesc barDesc;
     barDesc.motionType = cyphys::MotionType::Kinematic;
-    barDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{5.0f, 150.0f, 5.0f});
+    barDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{5.0f, 150.0f, 5.0f});
     barDesc.transform.position = {0.0, 0.0, 300.0};
     const cyphys::BodyId bar = world.createBody(barDesc);
 
@@ -319,7 +319,7 @@ void testHardPinnedCapeStretch() {
     cyphys::XpbdSoftBody cape({20.0, -67.5, 290.0});
     cape.buildClothGrid(cols, 12, spacing, 0.1f, 0.0005f, 0.01f, false);
     for (uint32_t c = 0; c < cols; ++c) {
-        const cyphys::Vec3 anchor{20.0f, -67.5f + static_cast<float>(c) * spacing, -10.0f};
+        const cyskalyr::Vec3 anchor{20.0f, -67.5f + static_cast<float>(c) * spacing, -10.0f};
         cape.attachParticleToBody(c, bar, anchor, 0.0f);
     }
 
@@ -333,8 +333,8 @@ void testHardPinnedCapeStretch() {
     const float capeStretch = maxStretch(cape);
     CHECK(capeStretch < refStretch * 1.1f + 1e-3f);
     // Pinned particles stay exactly on their anchors.
-    const auto anchorWorld = world.getBodyTransform(bar).transformPoint(cyphys::Vec3{20.0f, -67.5f, -10.0f});
-    CHECK((cape.particleWorldPosition(0) - anchorWorld).length() < 1e-2);
+    const auto anchorWorld = world.getBodyTransform(bar).transformPoint(cyskalyr::Vec3{20.0f, -67.5f, -10.0f});
+    CHECK(cyskalyr::length(cape.particleWorldPosition(0) - anchorWorld) < 1e-2);
 }
 
 // Optimisation: candidate caching must keep collisions working against bodies far apart.
@@ -464,8 +464,8 @@ void testCharacterDescendsSlope() {
     cyphys::PhysicsWorld world(cfg);
     const float angle = 0.5235988f; // 30 deg
     // Ramp rising toward +Y: top face normal (0, -sin, cos).
-    addStaticBox(world, {0.0, 0.0, 0.0}, {300.0f, 1000.0f, 50.0f}, cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitX(), angle));
-    const cyphys::Vec3 n{0.0f, -cyphys::math::detSin(angle), cyphys::math::detCos(angle)};
+    addStaticBox(world, {0.0, 0.0, 0.0}, {300.0f, 1000.0f, 50.0f}, cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitX(), angle));
+    const cyskalyr::Vec3 n{0.0f, -cyskalyr::sin(angle), cyskalyr::cos(angle)};
     const auto surfaceZ = [&](double y) {
         // Plane n.p = 50 (top face at distance 50 cm from the box centre).
         return (50.0 - static_cast<double>(n.y) * y) / static_cast<double>(n.z);
@@ -473,7 +473,7 @@ void testCharacterDescendsSlope() {
     const cyphys::CharacterSettings cs = defaultCharacter();
     const double y0 = 400.0;
     // Bottom sphere centre at distance radius from the plane, capsule centre halfHeight above it.
-    const cyphys::WorldPos start{
+    const cyskalyr::DVec3 start{
         0.0,
         y0 + static_cast<double>(n.y * (cs.radius + 3.0f)),
         surfaceZ(y0) + static_cast<double>(n.z * (cs.radius + 3.0f) + cs.halfHeight),
@@ -503,13 +503,13 @@ VehicleRig makeVehicle(cyphys::PhysicsWorld& world, double z = 90.0) {
     VehicleRig rig;
     cyphys::BodyDesc chassisDesc;
     chassisDesc.motionType = cyphys::MotionType::Dynamic;
-    chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 90.0f, 35.0f});
+    chassisDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
     chassisDesc.transform.position = {0.0, 0.0, z};
     chassisDesc.massOverride = 1200.0f;
     chassisDesc.allowSleep = false;
     rig.chassis = world.createBody(chassisDesc);
     rig.desc.chassisBody = rig.chassis;
-    const cyphys::Vec3 attach[4] = {
+    const cyskalyr::Vec3 attach[4] = {
         {130.0f, -85.0f, -20.0f}, {130.0f, 85.0f, -20.0f}, {-130.0f, -85.0f, -20.0f}, {-130.0f, 85.0f, -20.0f},
     };
     const int pairs[4] = {1, 0, 3, 2};
@@ -528,7 +528,7 @@ VehicleRig makeVehicle(cyphys::PhysicsWorld& world, double z = 90.0) {
 void testVehicleHandbrakeHoldsOnSlope() {
     auto cfg = singleThreadConfig();
     const float slope = 0.14f;
-    cfg.gravity = {-981.0f * cyphys::math::detSin(slope), 0.0f, -981.0f * cyphys::math::detCos(slope)};
+    cfg.gravity = {-981.0f * cyskalyr::sin(slope), 0.0f, -981.0f * cyskalyr::cos(slope)};
     cyphys::PhysicsWorld world(cfg);
     addStaticBox(world, {0.0, 0.0, -100.0}, {20000.0f, 20000.0f, 100.0f});
     VehicleRig rig = makeVehicle(world);
@@ -543,7 +543,7 @@ void testVehicleHandbrakeHoldsOnSlope() {
     }
     const double xEnd = world.getBodyTransform(rig.chassis).position.x;
     CHECK(std::fabs(xEnd - xAt1s) < 3.0);
-    CHECK(cyphys::math::abs(vehicle.forwardSpeed()) < 2.0f);
+    CHECK(cyskalyr::abs(vehicle.forwardSpeed()) < 2.0f);
 }
 
 // Finding 8b: braking from speed stops without oscillating around zero; reverse throttle drives backwards.
@@ -579,7 +579,7 @@ void testVehicleBrakeAndReverse() {
     // Never pushed into reverse by the brake: after stopping, only the suspension pitch rebound moves the
     // chassis centre (a few centimetres), the tire contacts hold.
     CHECK(world.getBodyTransform(rig.chassis).position.x > maxX - 6.0);
-    CHECK(cyphys::math::abs(vehicle.forwardSpeed()) < 2.0f); // stopped and held
+    CHECK(cyskalyr::abs(vehicle.forwardSpeed()) < 2.0f); // stopped and held
 
     inp.brake = 0.0f;
     inp.throttle = -0.8f;
@@ -588,7 +588,7 @@ void testVehicleBrakeAndReverse() {
         world.step(kDt);
     }
     CHECK(vehicle.forwardSpeed() < -200.0f);
-    CHECK(world.getBodyTransform(rig.chassis).position.isFinite());
+    CHECK(cyskalyr::isFinite(world.getBodyTransform(rig.chassis).position));
 }
 
 // Finding 8c: no damping spike on the first suspension contact frame.
@@ -607,9 +607,9 @@ void testVehicleFirstContactNoSpike() {
         for (size_t i = 0; i < states.size(); ++i) {
             if (states[i].inContact && !wasInContact[i]) {
                 ++firstContacts;
-                const float springOnly = cyphys::math::min(
+                const float springOnly = (cyskalyr::min)(
                     rig.desc.wheels[i].suspensionStiffness * states[i].compression, rig.desc.wheels[i].maxSuspensionForce);
-                CHECK(cyphys::math::abs(states[i].suspensionForce - springOnly) <= 1e-3f * springOnly + 0.1f);
+                CHECK(cyskalyr::abs(states[i].suspensionForce - springOnly) <= 1e-3f * springOnly + 0.1f);
             }
             wasInContact[i] = states[i].inContact;
         }
@@ -638,7 +638,7 @@ std::vector<cyphys::RagdollBoneDesc> makeRagdollBones(double y) {
 // Finding 9: two ragdolls collide; Ragdoll is RAII + movable; FractureCluster rebuild does not leak.
 void testRagdollsCollideAndOwnership() {
     auto cfg = singleThreadConfig();
-    cfg.gravity = cyphys::Vec3::zero();
+    cfg.gravity = cyskalyr::Vec3::zero();
     cyphys::PhysicsWorld world(cfg);
     cyphys::JointManager joints(world);
 

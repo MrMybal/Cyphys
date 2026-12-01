@@ -24,7 +24,7 @@ struct HullFace {
     std::array<uint32_t, 3> v{};
     /// adj[e] = face sharing the directed edge (v[e] -> v[(e+1)%3]) in reverse.
     std::array<uint32_t, 3> adj{kNone, kNone, kNone};
-    Vec3d normal{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 normal{0.0, 1.0, 0.0};
     double dist = 0.0; // dot(normal, p) - dist = 0 (local frame)
     bool alive = true;
 };
@@ -47,42 +47,42 @@ struct HullTolerances {
 };
 
 [[nodiscard]] bool computePlane(
-    const std::vector<Vec3d>& pts, uint32_t a, uint32_t b, uint32_t c, double minCross,
-    Vec3d& outNormal, double& outDist) noexcept {
-    const Vec3d cr = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
-    const double len = cyskalyr::sqrt(cr.lengthSq());
+    const std::vector<cyskalyr::DVec3>& pts, uint32_t a, uint32_t b, uint32_t c, double minCross,
+    cyskalyr::DVec3& outNormal, double& outDist) noexcept {
+    const cyskalyr::DVec3 cr = cyskalyr::cross(pts[b] - pts[a], pts[c] - pts[a]);
+    const double len = cyskalyr::sqrt(cyskalyr::lengthSquared(cr));
     if (!(len > minCross)) {
         return false;
     }
     outNormal = cr * (1.0 / len);
-    outDist = outNormal.dot(pts[a]);
+    outDist = cyskalyr::dot(outNormal, pts[a]);
     return true;
 }
 
-[[nodiscard]] double faceDistance(const HullFace& f, const Vec3d& p) noexcept {
-    return f.normal.dot(p) - f.dist;
+[[nodiscard]] double faceDistance(const HullFace& f, const cyskalyr::DVec3& p) noexcept {
+    return cyskalyr::dot(f.normal, p) - f.dist;
 }
 
 /// Exact mass properties of a closed, outward-oriented triangle mesh (signed tetrahedra about the
 /// local origin). Returns false for a degenerate (zero / negative) volume.
 [[nodiscard]] bool computeExactMassProps(
-    const std::vector<Vec3d>& localVerts,
+    const std::vector<cyskalyr::DVec3>& localVerts,
     const std::vector<HullFace>& faces,
-    const Vec3d& origin,
+    const cyskalyr::DVec3& origin,
     const HullTolerances& tol,
     float& outVol,
-    Vec3& outCom,
+    cyskalyr::Vec3& outCom,
     InertiaTensor& outUnitInertia) noexcept {
     double totalVol6 = 0.0;
-    Vec3d weightedCom{0.0, 0.0, 0.0};
+    cyskalyr::DVec3 weightedCom{0.0, 0.0, 0.0};
     double cxx = 0.0, cyy = 0.0, czz = 0.0;
     double cxy = 0.0, cyz = 0.0, czx = 0.0;
 
     for (const auto& f : faces) {
-        const Vec3d& p0 = localVerts[f.v[0]];
-        const Vec3d& p1 = localVerts[f.v[1]];
-        const Vec3d& p2 = localVerts[f.v[2]];
-        const double det = p0.dot(p1.cross(p2)); // 6 * signed volume
+        const cyskalyr::DVec3& p0 = localVerts[f.v[0]];
+        const cyskalyr::DVec3& p1 = localVerts[f.v[1]];
+        const cyskalyr::DVec3& p2 = localVerts[f.v[2]];
+        const double det = cyskalyr::dot(p0, cyskalyr::cross(p1, p2)); // 6 * signed volume
         totalVol6 += det;
         weightedCom += (p0 + p1 + p2) * (det * 0.25);
 
@@ -111,7 +111,7 @@ struct HullTolerances {
         return false;
     }
 
-    const Vec3d com = weightedCom * (1.0 / totalVol6);
+    const cyskalyr::DVec3 com = weightedCom * (1.0 / totalVol6);
 
     // Shift covariance from the local origin to the center of mass: C_com = C_origin - V * (com * com^T)
     cxx -= vol * com.x * com.x;
@@ -132,8 +132,8 @@ struct HullTolerances {
     const float izx = static_cast<float>(-czx);
 
     outVol = static_cast<float>(vol);
-    outCom = (origin + com).toFloat();
-    outUnitInertia = InertiaTensor{Mat3{
+    outCom = cyskalyr::Vec3(origin + com);
+    outUnitInertia = InertiaTensor{cyskalyr::Mat3{
         {ixx, ixy, izx},
         {ixy, iyy, iyz},
         {izx, iyz, izz},
@@ -166,34 +166,34 @@ struct HullTolerances {
     return (it != sorted.end() && it->first == key) ? it->second : kNone;
 }
 
-HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookParams& params) {
+HullResult cookConvexHullImpl(const std::vector<cyskalyr::Vec3>& points, const ConvexCookParams& params) {
     if (points.size() < 4) {
         return HullResult::Error(StatusCode::InvalidArgument, "ConvexHull requires at least 4 points");
     }
 
     // 1. Deterministic dedup + spatial weld (sort lexicographically, drop exact duplicates, then
     //    filter near-duplicates). The weld radius never exceeds 0.1% of the cloud extent.
-    std::vector<Vec3> sorted;
+    std::vector<cyskalyr::Vec3> sorted;
     sorted.reserve(points.size());
-    Aabb3f inputBox = Aabb3f::empty();
-    for (const Vec3& p : points) {
-        if (!p.isFinite()) continue;
+    cyskalyr::Aabb inputBox = cyskalyr::Aabb::empty();
+    for (const cyskalyr::Vec3& p : points) {
+        if (!cyskalyr::isFinite(p)) continue;
         sorted.push_back(p);
         inputBox.expand(p);
     }
     if (sorted.size() < 4) {
         return HullResult::Error(StatusCode::InvalidArgument, "Degenerate point cloud (< 4 finite points)");
     }
-    std::sort(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) { // by y, then z, then x
+    std::sort(sorted.begin(), sorted.end(), [](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b) { // by y, then z, then x
         if (a.y != b.y) return a.y < b.y;
         if (a.z != b.z) return a.z < b.z;
         return a.x < b.x;
     });
-    sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const Vec3& a, const Vec3& b) {
+    sorted.erase(std::unique(sorted.begin(), sorted.end(), [](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b) {
         return a.x == b.x && a.y == b.y && a.z == b.z;
     }), sorted.end());
 
-    const Vec3 boxSize = inputBox.size();
+    const cyskalyr::Vec3 boxSize = inputBox.size();
     const double scale = static_cast<double>((std::max)({boxSize.x, boxSize.y, boxSize.z}));
     if (!(scale > 0.0) || !cyskalyr::isFinite(scale)) {
         return HullResult::Error(StatusCode::InvalidArgument, "Collapsed point cloud");
@@ -201,12 +201,12 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
 
     const float weldEps = (cyskalyr::min)((cyskalyr::max)(params.weldEpsilon, 0.0f), static_cast<float>(scale * 1e-3));
     const float weldSq = weldEps * weldEps;
-    std::vector<Vec3> uniquePts;
+    std::vector<cyskalyr::Vec3> uniquePts;
     uniquePts.reserve(sorted.size());
-    for (const Vec3& p : sorted) {
+    for (const cyskalyr::Vec3& p : sorted) {
         bool dup = false;
         for (size_t i = uniquePts.size(); i > 0 && uniquePts.size() - i < 32; --i) {
-            if ((uniquePts[i - 1] - p).lengthSq() <= weldSq) {
+            if (cyskalyr::lengthSquared(uniquePts[i - 1] - p) <= weldSq) {
                 dup = true;
                 break;
             }
@@ -221,11 +221,11 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     }
 
     // Local double-precision frame (bounding-box center) + scale-relative tolerances.
-    const Vec3d origin = Vec3d(inputBox.center());
+    const cyskalyr::DVec3 origin = cyskalyr::DVec3(inputBox.center());
     double maxAbs = 0.0;
     for (int k = 0; k < 3; ++k) {
-        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.min[k])));
-        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.max[k])));
+        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.lower[k])));
+        maxAbs = (std::max)(maxAbs, cyskalyr::abs(static_cast<double>(inputBox.upper[k])));
     }
     // ~1 ulp of the largest input coordinate: planar input quantized to float deviates by this much.
     const double floatNoise = static_cast<double>(std::numeric_limits<float>::epsilon()) * maxAbs;
@@ -241,9 +241,9 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     tol.merge = 4.0 * tol.outside;
 
     const uint32_t n = static_cast<uint32_t>(uniquePts.size());
-    std::vector<Vec3d> P(n);
+    std::vector<cyskalyr::DVec3> P(n);
     for (uint32_t i = 0; i < n; ++i) {
-        P[i] = Vec3d(uniquePts[i]) - origin;
+        P[i] = cyskalyr::DVec3(uniquePts[i]) - origin;
     }
 
     // 2. Find initial non-degenerate simplex (tetrahedron) deterministically.
@@ -262,7 +262,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     double bestDistSq = -1.0;
     for (size_t a = 0; a < 6; ++a) {
         for (size_t b = a + 1; b < 6; ++b) {
-            const double dSq = (P[ext[a]] - P[ext[b]]).lengthSq();
+            const double dSq = cyskalyr::lengthSquared(P[ext[a]] - P[ext[b]]);
             if (dSq > bestDistSq) {
                 bestDistSq = dSq;
                 i0 = ext[a];
@@ -276,12 +276,12 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
 
     uint32_t i2 = kNone;
     double bestLineDistSq = -1.0;
-    const Vec3d lineDir = (P[i1] - P[i0]).normalized();
+    const cyskalyr::DVec3 lineDir = cyskalyr::normalizeOr(P[i1] - P[i0], cyskalyr::DVec3::zero(), 1e-12);
     for (uint32_t i = 0; i < n; ++i) {
         if (i == i0 || i == i1) continue;
-        const Vec3d v = P[i] - P[i0];
-        const Vec3d perp = v - lineDir * v.dot(lineDir);
-        const double dSq = perp.lengthSq();
+        const cyskalyr::DVec3 v = P[i] - P[i0];
+        const cyskalyr::DVec3 perp = v - lineDir * cyskalyr::dot(v, lineDir);
+        const double dSq = cyskalyr::lengthSquared(perp);
         if (dSq > bestLineDistSq) {
             bestLineDistSq = dSq;
             i2 = i;
@@ -291,12 +291,12 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
         return HullResult::Error(StatusCode::InvalidArgument, "Collinear point cloud");
     }
 
-    const Vec3d triN = (P[i1] - P[i0]).cross(P[i2] - P[i0]).normalized();
+    const cyskalyr::DVec3 triN = cyskalyr::normalizeOr(cyskalyr::cross(P[i1] - P[i0], P[i2] - P[i0]), cyskalyr::DVec3::zero(), 1e-12);
     uint32_t i3 = kNone;
     double bestPlaneDist = -1.0;
     for (uint32_t i = 0; i < n; ++i) {
         if (i == i0 || i == i1 || i == i2) continue;
-        const double d = cyskalyr::abs((P[i] - P[i0]).dot(triN));
+        const double d = cyskalyr::abs(cyskalyr::dot(P[i] - P[i0], triN));
         if (d > bestPlaneDist) {
             bestPlaneDist = d;
             i3 = i;
@@ -307,7 +307,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     }
 
     // Strictly interior reference point (tetrahedron centroid) used for orientation checks.
-    const Vec3d interior = (P[i0] + P[i1] + P[i2] + P[i3]) * 0.25;
+    const cyskalyr::DVec3 interior = (P[i0] + P[i1] + P[i2] + P[i3]) * 0.25;
 
     std::vector<HullFace> faces;
     faces.reserve(64);
@@ -515,8 +515,8 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     // 4. Compact alive faces / referenced vertices (first-use order) and verify closure.
     std::vector<uint32_t> vertRemap(n, kNone);
     std::vector<uint32_t> faceRemap(faces.size(), kNone);
-    std::vector<Vec3> compactVerts;
-    std::vector<Vec3d> compactLocal;
+    std::vector<cyskalyr::Vec3> compactVerts;
+    std::vector<cyskalyr::DVec3> compactLocal;
     std::vector<HullFace> aliveFaces;
     for (uint32_t fi = 0; fi < static_cast<uint32_t>(faces.size()); ++fi) {
         if (faces[fi].alive) {
@@ -545,7 +545,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     }
 
     float volume = 0.0f;
-    Vec3 com = Vec3::zero();
+    cyskalyr::Vec3 com = cyskalyr::Vec3::zero();
     InertiaTensor unitInertia;
     if (!computeExactMassProps(compactLocal, aliveFaces, origin, tol, volume, com, unitInertia)) {
         return HullResult::Error(StatusCode::InvalidArgument, "Degenerate convex hull volume");
@@ -555,8 +555,8 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
     std::vector<uint32_t> outIndices;
     const auto emitTriangle = [&](const HullFace& f) {
         ConvexFace cf{};
-        cf.normal = f.normal.toFloat();
-        cf.distance = static_cast<float>(f.dist + f.normal.dot(origin));
+        cf.normal = cyskalyr::Vec3(f.normal);
+        cf.distance = static_cast<float>(f.dist + cyskalyr::dot(f.normal, origin));
         cf.firstIndex = static_cast<uint32_t>(outIndices.size());
         cf.indexCount = 3;
         outIndices.push_back(f.v[0]);
@@ -581,7 +581,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
             if (groupOf[seed] != kNone) continue;
             groupOf[seed] = seed;
             group.assign(1, seed);
-            const Vec3d seedN = aliveFaces[seed].normal;
+            const cyskalyr::DVec3 seedN = aliveFaces[seed].normal;
             const double seedD = aliveFaces[seed].dist;
 
             for (size_t qi = 0; qi < group.size(); ++qi) {
@@ -590,10 +590,10 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
                     const uint32_t nb = cur.adj[e];
                     if (nb == kNone || groupOf[nb] != kNone) continue;
                     const HullFace& nf = aliveFaces[nb];
-                    if (nf.normal.dot(seedN) < cosThresh) continue;
+                    if (cyskalyr::dot(nf.normal, seedN) < cosThresh) continue;
                     bool onPlane = true;
                     for (size_t k = 0; k < 3 && onPlane; ++k) {
-                        onPlane = cyskalyr::abs(seedN.dot(compactLocal[nf.v[k]]) - seedD) <= tol.merge;
+                        onPlane = cyskalyr::abs(cyskalyr::dot(seedN, compactLocal[nf.v[k]]) - seedD) <= tol.merge;
                     }
                     if (onPlane) {
                         groupOf[nb] = seed;
@@ -609,10 +609,10 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
 
             // Boundary directed edges (neighbour outside this group), walked into a single loop.
             boundary.clear();
-            Vec3d areaNormal{0.0, 0.0, 0.0};
+            cyskalyr::DVec3 areaNormal{0.0, 0.0, 0.0};
             for (uint32_t fi : group) {
                 const HullFace& f = aliveFaces[fi];
-                areaNormal += (compactLocal[f.v[1]] - compactLocal[f.v[0]]).cross(compactLocal[f.v[2]] - compactLocal[f.v[0]]);
+                areaNormal += cyskalyr::cross(compactLocal[f.v[1]] - compactLocal[f.v[0]], compactLocal[f.v[2]] - compactLocal[f.v[0]]);
                 for (size_t e = 0; e < 3; ++e) {
                     if (f.adj[e] == kNone || groupOf[f.adj[e]] != seed) {
                         boundary.emplace_back(f.v[e], f.v[(e + 1) % 3]);
@@ -638,17 +638,17 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
                 simple = simple && poly.size() == boundary.size();
             }
 
-            const Vec3d fitN = areaNormal.normalized(seedN);
-            if (simple && poly.size() >= 3 && fitN.dot(seedN) > 0.0) {
+            const cyskalyr::DVec3 fitN = cyskalyr::normalizeOr(areaNormal, seedN, 1e-12);
+            if (simple && poly.size() >= 3 && cyskalyr::dot(fitN, seedN) > 0.0) {
                 // Remove collinear intermediate vertices along polygon boundary
                 cleanPoly.clear();
                 for (size_t i = 0; i < poly.size(); ++i) {
-                    const Vec3& pPrev = compactVerts[poly[(i + poly.size() - 1) % poly.size()]];
-                    const Vec3& pCur = compactVerts[poly[i]];
-                    const Vec3& pNext = compactVerts[poly[(i + 1) % poly.size()]];
-                    const Vec3 e1 = (pCur - pPrev).normalized();
-                    const Vec3 e2 = (pNext - pCur).normalized();
-                    if (e1.dot(e2) < 0.9999f) {
+                    const cyskalyr::Vec3& pPrev = compactVerts[poly[(i + poly.size() - 1) % poly.size()]];
+                    const cyskalyr::Vec3& pCur = compactVerts[poly[i]];
+                    const cyskalyr::Vec3& pNext = compactVerts[poly[(i + 1) % poly.size()]];
+                    const cyskalyr::Vec3 e1 = cyskalyr::normalizeOr(pCur - pPrev, cyskalyr::Vec3::zero(), 1e-6f);
+                    const cyskalyr::Vec3 e2 = cyskalyr::normalizeOr(pNext - pCur, cyskalyr::Vec3::zero(), 1e-6f);
+                    if (cyskalyr::dot(e1, e2) < 0.9999f) {
                         cleanPoly.push_back(poly[i]);
                     }
                 }
@@ -658,12 +658,12 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
                 double fitD = -std::numeric_limits<double>::max();
                 for (uint32_t fi : group) {
                     for (size_t k = 0; k < 3; ++k) {
-                        fitD = (std::max)(fitD, fitN.dot(compactLocal[aliveFaces[fi].v[k]]));
+                        fitD = (std::max)(fitD, cyskalyr::dot(fitN, compactLocal[aliveFaces[fi].v[k]]));
                     }
                 }
                 ConvexFace cf{};
-                cf.normal = fitN.toFloat();
-                cf.distance = static_cast<float>(fitD + fitN.dot(origin));
+                cf.normal = cyskalyr::Vec3(fitN);
+                cf.distance = static_cast<float>(fitD + cyskalyr::dot(fitN, origin));
                 cf.firstIndex = static_cast<uint32_t>(outIndices.size());
                 cf.indexCount = static_cast<uint32_t>(cleanPoly.size());
                 for (uint32_t vi : cleanPoly) outIndices.push_back(vi);
@@ -696,7 +696,7 @@ HullResult cookConvexHullImpl(const std::vector<Vec3>& points, const ConvexCookP
 using CompoundResult = Result<std::shared_ptr<CompoundShape>>;
 
 CompoundResult decomposeConvexImpl(
-    const std::vector<Vec3>& vertices,
+    const std::vector<cyskalyr::Vec3>& vertices,
     const std::vector<uint32_t>& triangleIndices,
     const ConvexDecompositionParams& params) {
     if (vertices.size() < 4 || triangleIndices.size() < 12 || (triangleIndices.size() % 3) != 0) {
@@ -709,7 +709,7 @@ CompoundResult decomposeConvexImpl(
         if (idx >= vertices.size()) {
             return CompoundResult::Error(StatusCode::InvalidArgument, "Triangle index out of bounds in convex decomposition");
         }
-        if (!vertices[idx].isFinite()) {
+        if (!cyskalyr::isFinite(vertices[idx])) {
             return CompoundResult::Error(StatusCode::InvalidArgument, "Non-finite vertex in convex decomposition");
         }
     }
@@ -719,14 +719,14 @@ CompoundResult decomposeConvexImpl(
     struct TriCluster {
         std::vector<uint32_t> tris;
         float concavity = 0.0f;
-        Vec3 deepestPoint = Vec3::zero();
+        cyskalyr::Vec3 deepestPoint = cyskalyr::Vec3::zero();
         bool evaluated = false;
         bool hullCooked = false;
         std::shared_ptr<ConvexHullShape> hull; // cached between evaluation and final emission
     };
 
     const uint32_t triCount = static_cast<uint32_t>(triangleIndices.size() / 3);
-    std::vector<Vec3> centroids(triCount);
+    std::vector<cyskalyr::Vec3> centroids(triCount);
     for (uint32_t t = 0; t < triCount; ++t) {
         centroids[t] = (vertices[triangleIndices[t * 3]]
             + vertices[triangleIndices[t * 3 + 1]]
@@ -737,7 +737,7 @@ CompoundResult decomposeConvexImpl(
     cookParams.maxVertices = params.maxVerticesPerHull;
     const float planarHalfThickness = (cyskalyr::max)(params.planarClusterHalfThickness, 0.0f);
 
-    std::vector<Vec3> pts;
+    std::vector<cyskalyr::Vec3> pts;
     // Cooks (once) the hull of a cluster. Planar clusters (hull fails as coplanar) are extruded by
     // +-planarHalfThickness * diagonal along their area-weighted normal instead of being dropped.
     auto cookClusterHull = [&](TriCluster& c) {
@@ -746,35 +746,35 @@ CompoundResult decomposeConvexImpl(
         c.hull.reset();
         pts.clear();
         pts.reserve(c.tris.size() * 3);
-        Aabb3f box = Aabb3f::empty();
-        Vec3d areaNormal{0.0, 0.0, 0.0};
+        cyskalyr::Aabb box = cyskalyr::Aabb::empty();
+        cyskalyr::DVec3 areaNormal{0.0, 0.0, 0.0};
         for (uint32_t t : c.tris) {
-            const Vec3& p0 = vertices[triangleIndices[t * 3 + 0]];
-            const Vec3& p1 = vertices[triangleIndices[t * 3 + 1]];
-            const Vec3& p2 = vertices[triangleIndices[t * 3 + 2]];
+            const cyskalyr::Vec3& p0 = vertices[triangleIndices[t * 3 + 0]];
+            const cyskalyr::Vec3& p1 = vertices[triangleIndices[t * 3 + 1]];
+            const cyskalyr::Vec3& p2 = vertices[triangleIndices[t * 3 + 2]];
             pts.push_back(p0);
             pts.push_back(p1);
             pts.push_back(p2);
             box.expand(p0);
             box.expand(p1);
             box.expand(p2);
-            areaNormal += (Vec3d(p1) - Vec3d(p0)).cross(Vec3d(p2) - Vec3d(p0));
+            areaNormal += cyskalyr::cross(cyskalyr::DVec3(p1) - cyskalyr::DVec3(p0), cyskalyr::DVec3(p2) - cyskalyr::DVec3(p0));
         }
         auto hullRes = cookConvexHullImpl(pts, cookParams);
         if (hullRes.ok()) {
             c.hull = std::move(hullRes.value);
             return;
         }
-        const float diag = box.size().length();
-        const double areaLen = cyskalyr::sqrt(areaNormal.lengthSq());
+        const float diag = cyskalyr::length(box.size());
+        const double areaLen = cyskalyr::sqrt(cyskalyr::lengthSquared(areaNormal));
         if (planarHalfThickness <= 0.0f || !(diag > 0.0f) || !(areaLen > 0.0)) {
             return; // zero-area (collinear) cluster: nothing to collide with
         }
-        const Vec3 nrm = (areaNormal * (1.0 / areaLen)).toFloat();
-        const Vec3 offset = nrm * (diag * planarHalfThickness);
+        const cyskalyr::Vec3 nrm = cyskalyr::Vec3(areaNormal * (1.0 / areaLen));
+        const cyskalyr::Vec3 offset = nrm * (diag * planarHalfThickness);
         const size_t baseCount = pts.size();
         for (size_t i = 0; i < baseCount; ++i) {
-            const Vec3 p = pts[i];
+            const cyskalyr::Vec3 p = pts[i];
             pts[i] = p + offset;
             pts.push_back(p - offset);
         }
@@ -790,13 +790,13 @@ CompoundResult decomposeConvexImpl(
         c.concavity = 0.0f;
         if (c.tris.size() < 4) return;
 
-        Aabb3f box = Aabb3f::empty();
+        cyskalyr::Aabb box = cyskalyr::Aabb::empty();
         for (uint32_t t : c.tris) {
             box.expand(vertices[triangleIndices[t * 3 + 0]]);
             box.expand(vertices[triangleIndices[t * 3 + 1]]);
             box.expand(vertices[triangleIndices[t * 3 + 2]]);
         }
-        const float diag = (cyskalyr::max)(box.size().length(), 1e-2f); // cm
+        const float diag = (cyskalyr::max)(cyskalyr::length(box.size()), 1e-2f); // cm
         cookClusterHull(c);
         if (!c.hull) return;
 
@@ -804,11 +804,11 @@ CompoundResult decomposeConvexImpl(
         // Measure concavity: for every triangle vertex & centroid, compute its minimum inward depth
         // to the convex hull boundary (0 if on hull surface; > 0 if inside a concave pocket!).
         float maxDepth = 0.0f;
-        Vec3 bestPt = box.center();
-        auto checkPt = [&](const Vec3& p) {
+        cyskalyr::Vec3 bestPt = box.center();
+        auto checkPt = [&](const cyskalyr::Vec3& p) {
             float minDistToFace = std::numeric_limits<float>::max();
             for (const auto& f : hull.faces()) {
-                const float d = f.distance - f.normal.dot(p);
+                const float d = f.distance - cyskalyr::dot(f.normal, p);
                 if (d < minDistToFace) minDistToFace = d;
             }
             if (minDistToFace > maxDepth) {
@@ -859,11 +859,11 @@ CompoundResult decomposeConvexImpl(
         }
 
         auto& c = clusters[bestIdx];
-        Aabb3f box = Aabb3f::empty();
+        cyskalyr::Aabb box = cyskalyr::Aabb::empty();
         for (uint32_t t : c.tris) {
             box.expand(centroids[t]);
         }
-        const Vec3 sz = box.size();
+        const cyskalyr::Vec3 sz = box.size();
         // Ties between axes prefer right (Y), then up (Z), then forward (X).
         int axis = 1;
         if (sz.z > sz.y && sz.z >= sz.x) axis = 2;
@@ -924,7 +924,7 @@ CompoundResult decomposeConvexImpl(
 } // namespace
 
 Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
-    const std::vector<Vec3>& points,
+    const std::vector<cyskalyr::Vec3>& points,
     const ConvexCookParams& params) {
     try {
         return cookConvexHullImpl(points, params);
@@ -934,7 +934,7 @@ Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
 }
 
 Result<std::shared_ptr<CompoundShape>> decomposeConvex(
-    const std::vector<Vec3>& vertices,
+    const std::vector<cyskalyr::Vec3>& vertices,
     const std::vector<uint32_t>& triangleIndices,
     const ConvexDecompositionParams& params) {
     try {

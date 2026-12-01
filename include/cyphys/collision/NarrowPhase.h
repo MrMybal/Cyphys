@@ -2,7 +2,7 @@
 
 #include "cyphys/collision/Shape.h"
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Quat.h"
+#include "cyphys/math/Poses.h"
 
 #include <array>
 #include <cstdint>
@@ -11,10 +11,10 @@
 namespace cyphys {
 
 struct ContactPoint {
-    Vec3 localPointA = Vec3::zero();
-    Vec3 localPointB = Vec3::zero();
-    Vec3 worldPointA = Vec3::zero(); // island-local space
-    Vec3 worldPointB = Vec3::zero(); // island-local space
+    cyskalyr::Vec3 localPointA = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 localPointB = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 worldPointA = cyskalyr::Vec3::zero(); // island-local space
+    cyskalyr::Vec3 worldPointB = cyskalyr::Vec3::zero(); // island-local space
     float separation = 0.0f;         // negative = penetration, positive = speculative gap
     uint32_t featureId = 0;
     float normalImpulse = 0.0f;
@@ -36,7 +36,7 @@ struct ContactManifold {
     uint32_t indexA = kInvalidIndex;
     uint32_t indexB = kInvalidIndex;
     /// Contact normal pointing from body A toward body B.
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     std::array<ContactPoint, kMaxPoints> points{};
     uint8_t pointCount = 0;
     float friction = 0.5f;

@@ -17,7 +17,7 @@ inline void pushGrow(std::vector<uint32_t>& v, uint32_t value) {
 
 [[nodiscard]] inline bool isMovingKinematic(const BodyStorage& bodies, uint32_t idx) noexcept {
     return bodies.motionType[idx] == MotionType::Kinematic
-        && (bodies.linearVelocityAt(idx).lengthSq() > 0.0f || bodies.angularVelocityAt(idx).lengthSq() > 0.0f);
+        && (cyskalyr::lengthSquared(bodies.linearVelocityAt(idx)) > 0.0f || cyskalyr::lengthSquared(bodies.angularVelocityAt(idx)) > 0.0f);
 }
 
 } // namespace

@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "cyphys/math/FpStrictBegin.h"
+#include "cyphys/core/FpStrictBegin.h"
 
 namespace cyphys::math {
 
@@ -73,4 +73,4 @@ inline constexpr double kEpsilonD = 1e-12;
 
 } // namespace cyphys::math
 
-#include "cyphys/math/FpStrictEnd.h"
+#include "cyphys/core/FpStrictEnd.h"

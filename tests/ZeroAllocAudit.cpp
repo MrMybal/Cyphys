@@ -94,11 +94,11 @@ size_t runPrimitiveScene(size_t& bytes) {
 
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
-    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{3000.0f, 3000.0f, 100.0f});
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{3000.0f, 3000.0f, 100.0f});
     floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
-    auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+    auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     auto sphereShape = std::make_shared<cyphys::SphereShape>(40.0f);
     for (int i = 0; i < 12; ++i) {
         cyphys::BodyDesc bd;
@@ -141,19 +141,19 @@ size_t runComplexScene(size_t& bytes) {
     floorDesc.shape = cyphys::cook::cookTriangleMesh(floorInput).value;
     (void)world.createBody(floorDesc);
 
-    std::vector<cyphys::Vec3> hullPts;
+    std::vector<cyskalyr::Vec3> hullPts;
     for (int i = 0; i < 12; ++i) {
         const float a = 0.5236f * static_cast<float>(i);
-        hullPts.push_back({35.0f * cyphys::math::detSin(a), 35.0f * cyphys::math::detCos(a), (i % 2) ? 30.0f : -30.0f});
+        hullPts.push_back({35.0f * cyskalyr::sin(a), 35.0f * cyskalyr::cos(a), (i % 2) ? 30.0f : -30.0f});
     }
     auto hull = cyphys::cook::cookConvexHull(hullPts).value;
 
     std::vector<cyphys::SubShape> parts(2);
-    parts[0].shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{30.0f, 30.0f, 10.0f});
+    parts[0].shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 10.0f});
     parts[1].shape = std::make_shared<cyphys::SphereShape>(20.0f);
     parts[1].localTransform.position = {0.0f, 0.0f, 30.0f};
     auto compound = std::make_shared<cyphys::CompoundShape>(std::move(parts));
-    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{30.0f, 30.0f, 30.0f});
+    auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{30.0f, 30.0f, 30.0f});
 
     for (int i = 0; i < 27; ++i) {
         cyphys::BodyDesc bd;
@@ -162,8 +162,8 @@ size_t runComplexScene(size_t& bytes) {
         else if (i % 3 == 1) bd.shape = compound;
         else bd.shape = box;
         bd.transform.position = {50.0 * static_cast<double>(i % 2), static_cast<double>(i % 9 - 4) * 100.0, 60.0 + static_cast<double>(i / 9) * 80.0};
-        bd.transform.rotation = cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitZ(), 0.1f * static_cast<float>(i))
-                              * cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitY(), 0.2f * static_cast<float>(i));
+        bd.transform.rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.1f * static_cast<float>(i))
+                              * cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 0.2f * static_cast<float>(i));
         (void)world.createBody(bd);
     }
     return measureSteps(world, 240, 100, bytes); // long warm-up: the pile must settle so buffers reach their high-water mark

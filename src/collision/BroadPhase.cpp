@@ -1,5 +1,8 @@
 #include "cyphys/collision/BroadPhase.h"
 
+#include <cyskalyr/geom/Intersections.h>
+#include <cyskalyr/geom/Ray.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -31,10 +34,10 @@ void Dbvt::freeNode(int32_t nodeId) {
     freeList_ = nodeId;
 }
 
-int32_t Dbvt::insert(BodyId id, const Aabb3d& bounds) {
+int32_t Dbvt::insert(BodyId id, const cyskalyr::DAabb& bounds) {
     const int32_t leaf = allocateNode();
     Node& n = nodes_[static_cast<size_t>(leaf)];
-    n.bounds = cyskalyr::inflated(bounds.toSkalyr(), fatMargin_);
+    n.bounds = cyskalyr::inflated(bounds, fatMargin_);
     n.bodyId = id;
     n.height = 0;
     insertLeaf(leaf);
@@ -53,20 +56,20 @@ void Dbvt::remove(int32_t proxyId) {
     }
 }
 
-bool Dbvt::update(int32_t proxyId, const Aabb3d& newBounds, const Vec3d& displacement) {
+bool Dbvt::update(int32_t proxyId, const cyskalyr::DAabb& newBounds, const cyskalyr::DVec3& displacement) {
     Node& n = nodes_[static_cast<size_t>(proxyId)];
-    if (cyskalyr::contains(n.bounds, newBounds.toSkalyr())) {
+    if (cyskalyr::contains(n.bounds, newBounds)) {
         return false;
     }
     removeLeaf(proxyId);
 
-    Aabb3d fat = newBounds.expanded(fatMargin_);
-    const Vec3d pred = displacement * 2.0;
-    if (pred.x < 0.0) fat.min.x += pred.x; else fat.max.x += pred.x;
-    if (pred.y < 0.0) fat.min.y += pred.y; else fat.max.y += pred.y;
-    if (pred.z < 0.0) fat.min.z += pred.z; else fat.max.z += pred.z;
+    cyskalyr::DAabb fat = cyskalyr::inflated(newBounds, fatMargin_);
+    const cyskalyr::DVec3 pred = displacement * 2.0;
+    if (pred.x < 0.0) fat.lower.x += pred.x; else fat.upper.x += pred.x;
+    if (pred.y < 0.0) fat.lower.y += pred.y; else fat.upper.y += pred.y;
+    if (pred.z < 0.0) fat.lower.z += pred.z; else fat.upper.z += pred.z;
 
-    nodes_[static_cast<size_t>(proxyId)].bounds = fat.toSkalyr();
+    nodes_[static_cast<size_t>(proxyId)].bounds = fat;
     insertLeaf(proxyId);
     return true;
 }
@@ -271,11 +274,11 @@ int32_t Dbvt::balance(int32_t iA) {
 
 // The tree is AVL-balanced (height <= 1.44 log2(n)), so a 256-entry DFS stack cannot overflow in practice;
 // should it ever, the remaining subtree is walked recursively instead of being silently dropped.
-void Dbvt::queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) const {
+void Dbvt::queryAabb(const cyskalyr::DAabb& box, FunctionRef<void(BodyId)> callback) const {
     if (root_ == kNullNode) {
         return;
     }
-    const cyskalyr::DAabb query = box.toSkalyr();
+    const cyskalyr::DAabb query = box;
     auto recurse = [&](auto& self, int32_t idx) -> void {
         const Node& n = nodes_[static_cast<size_t>(idx)];
         if (!cyskalyr::overlaps(n.bounds, query)) return;
@@ -308,8 +311,8 @@ void Dbvt::queryAabb(const Aabb3d& box, FunctionRef<void(BodyId)> callback) cons
 }
 
 void Dbvt::queryRay(
-    const Vec3d& origin,
-    const Vec3d& dir,
+    const cyskalyr::DVec3& origin,
+    const cyskalyr::DVec3& dir,
     double maxT,
     FunctionRef<void(BodyId, double tMin)> callback) const {
     if (root_ == kNullNode) {
@@ -318,8 +321,8 @@ void Dbvt::queryRay(
     // The divisions once per ray; +infinity where the direction is zero. The direction is unit to f32
     // precision (normalised in f32), not to the f64 tolerance DRay's constructor checks: set the members.
     cyskalyr::DRay ray;
-    ray.origin = origin.toSkalyr();
-    ray.direction = dir.toSkalyr();
+    ray.origin = origin;
+    ray.direction = dir;
     const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(ray);
 
     auto recurse = [&](auto& self, int32_t idx) -> void {
@@ -355,7 +358,7 @@ void Dbvt::queryRay(
     }
 }
 
-void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds) {
+void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds) {
     remove(layer, id);
     const int32_t proxy = trees_[static_cast<size_t>(layer)].insert(id, bounds);
     ProxyEntry entry{};
@@ -381,7 +384,7 @@ void MultiLayerBroadPhase::setActive(BodyId id, bool active) noexcept {
     }
 }
 
-void MultiLayerBroadPhase::update(BroadPhaseLayer layer, BodyId id, const Aabb3d& bounds, const Vec3d& displacement) {
+void MultiLayerBroadPhase::update(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds, const cyskalyr::DVec3& displacement) {
     const auto it = proxyMap_.find(id.packed());
     if (it == proxyMap_.end()) {
         insert(layer, id, bounds);
@@ -432,7 +435,7 @@ void MultiLayerBroadPhase::clear() {
 
 void MultiLayerBroadPhase::queryAabb(
     BroadPhaseLayerMask layerMask,
-    const Aabb3d& box,
+    const cyskalyr::DAabb& box,
     FunctionRef<void(BodyId)> callback) const {
     for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
         if ((layerMask & static_cast<BroadPhaseLayerMask>(1u << i)) != 0) {
@@ -443,8 +446,8 @@ void MultiLayerBroadPhase::queryAabb(
 
 void MultiLayerBroadPhase::queryRay(
     BroadPhaseLayerMask layerMask,
-    const Vec3d& origin,
-    const Vec3d& dir,
+    const cyskalyr::DVec3& origin,
+    const cyskalyr::DVec3& dir,
     double maxT,
     FunctionRef<void(BodyId, double tMin)> callback) const {
     for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
@@ -470,7 +473,7 @@ void MultiLayerBroadPhase::computeOverlappingPairs(std::vector<BroadPhasePair>& 
         if (!it->second.active) {
             continue;
         }
-        const Aabb3d box = dynTree.fatBounds(it->second.proxyId);
+        const cyskalyr::DAabb box = dynTree.fatBounds(it->second.proxyId);
 
         // Dynamic vs Dynamic (avoid duplicates using strict ordering; a smaller-id partner that sleeps
         // does not query, so the awake side reports that pair)

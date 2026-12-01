@@ -1,6 +1,7 @@
 #include "cyphys/collision/Primitives.h"
 
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -8,22 +9,22 @@ MassProperties SphereShape::computeMassProperties(float density) const noexcept 
     const float r = radius_;
     const float vol = (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
-    return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::sphere(mass, r)};
+    return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::sphere(mass, r)};
 }
 
 bool SphereShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend,
     const LocalAlphaTestFn&) const {
-    const float a = dir.dot(dir);
+    const float a = cyskalyr::dot(dir, dir);
     if (a <= math::kSmallEpsilon) {
         return false;
     }
-    const float b = origin.dot(dir);
-    const float c = origin.dot(origin) - radius_ * radius_;
+    const float b = cyskalyr::dot(origin, dir);
+    const float c = cyskalyr::dot(origin, origin) - radius_ * radius_;
     const float disc = b * b - a * c;
     if (disc < 0.0f) {
         return false;
@@ -40,9 +41,9 @@ bool SphereShape::raycastLocal(
     if (t > maxT) {
         return false;
     }
-    const Vec3 p = origin + dir * t;
+    const cyskalyr::Vec3 p = origin + dir * t;
     outHit.t = t;
-    outHit.normal = p.normalized((-dir).normalized(Vec3::unitZ()));
+    outHit.normal = cyskalyr::normalizeOr(p, cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f), 1e-6f);
     outHit.subIndex = 0;
     outHit.materialSlotId = 0;
     return true;
@@ -51,12 +52,12 @@ bool SphereShape::raycastLocal(
 MassProperties BoxShape::computeMassProperties(float density) const noexcept {
     const float vol = 8.0f * halfExtents_.x * halfExtents_.y * halfExtents_.z;
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
-    return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::box(mass, halfExtents_)};
+    return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::box(mass, halfExtents_)};
 }
 
 bool BoxShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend,
@@ -104,11 +105,11 @@ bool BoxShape::raycastLocal(
     }
 
     outHit.t = tmin;
-    Vec3 n = Vec3::zero();
+    cyskalyr::Vec3 n = cyskalyr::Vec3::zero();
     if (hitAxis >= 0) {
         n[hitAxis] = hitSign;
     } else {
-        n = (-dir).normalized(Vec3::unitZ());
+        n = cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f);
     }
     outHit.normal = n;
     outHit.subIndex = 0;
@@ -121,12 +122,12 @@ MassProperties CapsuleShape::computeMassProperties(float density) const noexcept
     const float h = 2.0f * halfHeight_;
     const float vol = cyskalyr::kPi * r * r * h + (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
-    return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::capsuleZ(mass, r, halfHeight_)};
+    return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::capsuleZ(mass, r, halfHeight_)};
 }
 
 bool CapsuleShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend,
@@ -134,10 +135,10 @@ bool CapsuleShape::raycastLocal(
     // Check if origin starts inside capsule
     {
         const float clampedZ = cyskalyr::clamp(origin.z, -halfHeight_, halfHeight_);
-        const Vec3 delta = origin - Vec3{0.0f, 0.0f, clampedZ};
-        if (delta.lengthSq() <= radius_ * radius_) {
+        const cyskalyr::Vec3 delta = origin - cyskalyr::Vec3{0.0f, 0.0f, clampedZ};
+        if (cyskalyr::lengthSquared(delta) <= radius_ * radius_) {
             outHit.t = 0.0f;
-            outHit.normal = delta.normalized((-dir).normalized(Vec3::unitZ()));
+            outHit.normal = cyskalyr::normalizeOr(delta, cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f), 1e-6f);
             outHit.subIndex = 0;
             return true;
         }
@@ -145,7 +146,7 @@ bool CapsuleShape::raycastLocal(
 
     bool hit = false;
     float bestT = maxT;
-    Vec3 bestNormal = Vec3::unitZ();
+    cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     // 1. Infinite cylinder along Z, clamped to [-halfHeight_, +halfHeight_]
     const float a = dir.y * dir.y + dir.x * dir.x;
@@ -159,8 +160,8 @@ bool CapsuleShape::raycastLocal(
                 const float z = origin.z + dir.z * t;
                 if (z >= -halfHeight_ && z <= halfHeight_) {
                     bestT = t;
-                    const Vec3 p = origin + dir * t;
-                    bestNormal = Vec3{p.x, p.y, 0.0f}.normalized(Vec3::unitY());
+                    const cyskalyr::Vec3 p = origin + dir * t;
+                    bestNormal = cyskalyr::normalizeOr(cyskalyr::Vec3{p.x, p.y, 0.0f}, cyskalyr::Vec3::unitY(), 1e-6f);
                     hit = true;
                 }
             }
@@ -169,19 +170,19 @@ bool CapsuleShape::raycastLocal(
 
     // 2. Top & bottom spherical caps
     const float capZs[2] = {halfHeight_, -halfHeight_};
-    const float dDotD = dir.dot(dir);
+    const float dDotD = cyskalyr::dot(dir, dir);
     if (dDotD > math::kSmallEpsilon) {
         for (float cz : capZs) {
-            const Vec3 oc = origin - Vec3{0.0f, 0.0f, cz};
-            const float sb = oc.dot(dir);
-            const float sc = oc.dot(oc) - radius_ * radius_;
+            const cyskalyr::Vec3 oc = origin - cyskalyr::Vec3{0.0f, 0.0f, cz};
+            const float sb = cyskalyr::dot(oc, dir);
+            const float sc = cyskalyr::dot(oc, oc) - radius_ * radius_;
             const float disc = sb * sb - dDotD * sc;
             if (disc >= 0.0f) {
                 const float t = (-sb - cyskalyr::sqrt(disc)) / dDotD;
                 if (t >= 0.0f && t <= bestT) {
-                    const Vec3 p = origin + dir * t;
+                    const cyskalyr::Vec3 p = origin + dir * t;
                     bestT = t;
-                    bestNormal = (p - Vec3{0.0f, 0.0f, cz}).normalized(Vec3::unitZ());
+                    bestNormal = cyskalyr::normalizeOr(p - cyskalyr::Vec3{0.0f, 0.0f, cz}, cyskalyr::Vec3::unitZ(), 1e-6f);
                     hit = true;
                 }
             }
@@ -200,26 +201,26 @@ bool CapsuleShape::raycastLocal(
 MassProperties CylinderShape::computeMassProperties(float density) const noexcept {
     const float vol = cyskalyr::kPi * radius_ * radius_ * (2.0f * halfHeight_);
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
-    return MassProperties{mass, vol, Vec3::zero(), InertiaTensor::cylinderZ(mass, radius_, halfHeight_)};
+    return MassProperties{mass, vol, cyskalyr::Vec3::zero(), InertiaTensor::cylinderZ(mass, radius_, halfHeight_)};
 }
 
 bool CylinderShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend,
     const LocalAlphaTestFn&) const {
     if (cyskalyr::abs(origin.z) <= halfHeight_ && (origin.y * origin.y + origin.x * origin.x) <= radius_ * radius_) {
         outHit.t = 0.0f;
-        outHit.normal = (-dir).normalized(Vec3::unitZ());
+        outHit.normal = cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f);
         outHit.subIndex = 0;
         return true;
     }
 
     bool hit = false;
     float bestT = maxT;
-    Vec3 bestNormal = Vec3::unitZ();
+    cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     // Side cylinder
     const float a = dir.y * dir.y + dir.x * dir.x;
@@ -233,8 +234,8 @@ bool CylinderShape::raycastLocal(
                 const float z = origin.z + dir.z * t;
                 if (z >= -halfHeight_ && z <= halfHeight_) {
                     bestT = t;
-                    const Vec3 p = origin + dir * t;
-                    bestNormal = Vec3{p.x, p.y, 0.0f}.normalized(Vec3::unitY());
+                    const cyskalyr::Vec3 p = origin + dir * t;
+                    bestNormal = cyskalyr::normalizeOr(cyskalyr::Vec3{p.x, p.y, 0.0f}, cyskalyr::Vec3::unitY(), 1e-6f);
                     hit = true;
                 }
             }
@@ -252,7 +253,7 @@ bool CylinderShape::raycastLocal(
                 const float x = origin.x + dir.x * t;
                 if (y * y + x * x <= radius_ * radius_) {
                     bestT = t;
-                    bestNormal = Vec3{0.0f, 0.0f, capSigns[i]};
+                    bestNormal = cyskalyr::Vec3{0.0f, 0.0f, capSigns[i]};
                     hit = true;
                 }
             }

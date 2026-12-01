@@ -3,7 +3,7 @@
 #include "cyphys/collision/BroadPhase.h"
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 
 #include <cstdint>
 #include <functional>
@@ -38,8 +38,8 @@ struct QueryFilter {
 
 struct RaycastHit {
     BodyId bodyId = BodyId::invalid();
-    WorldPos position = WorldPos::zero();
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::DVec3 position = cyskalyr::DVec3::zero();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     float distance = 0.0f;
     /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
@@ -53,9 +53,9 @@ struct RaycastHit {
 struct ShapeCastHit {
     BodyId bodyId = BodyId::invalid();
     /// Contact point on the target surface at the time of impact.
-    WorldPos position = WorldPos::zero();
+    cyskalyr::DVec3 position = cyskalyr::DVec3::zero();
     /// Target surface normal at the time of impact, pointing toward the cast shape (opposes the motion).
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     /// Time of impact as a fraction of maxDistance (0 = initially overlapping / touching while approaching).
     float fraction = 1.0f;
     uint32_t subIndex = 0;
@@ -113,15 +113,15 @@ public:
     void clear();
 
     [[nodiscard]] bool raycast(
-        const WorldPos& origin,
-        const Vec3& direction,
+        const cyskalyr::DVec3& origin,
+        const cyskalyr::Vec3& direction,
         float maxDistance,
         const QueryFilter& queryFilter,
         RaycastHit& outHit) const;
 
     void raycastAll(
-        const WorldPos& origin,
-        const Vec3& direction,
+        const cyskalyr::DVec3& origin,
+        const cyskalyr::Vec3& direction,
         float maxDistance,
         const QueryFilter& queryFilter,
         std::vector<RaycastHit>& outHits) const;
@@ -133,7 +133,7 @@ public:
     [[nodiscard]] bool shapeCast(
         const Shape& castShape,
         const WorldTransform& startTransform,
-        const Vec3& direction,
+        const cyskalyr::Vec3& direction,
         float maxDistance,
         const QueryFilter& queryFilter,
         ShapeCastHit& outHit) const;
@@ -146,7 +146,7 @@ public:
 
     /// Broad-phase AABB candidate query under the shared (reader) lock, safe against a concurrent step().
     /// The callback runs under the lock and must not call back into SceneQueries.
-    void queryAabb(BroadPhaseLayerMask layerMask, const Aabb3d& box, FunctionRef<void(BodyId)> callback) const;
+    void queryAabb(BroadPhaseLayerMask layerMask, const cyskalyr::DAabb& box, FunctionRef<void(BodyId)> callback) const;
 
     /// Not synchronised: only use while no other thread mutates the scene (prefer queryAabb()).
     [[nodiscard]] const MultiLayerBroadPhase& broadPhase() const noexcept { return broadPhase_; }

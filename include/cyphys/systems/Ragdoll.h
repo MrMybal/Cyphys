@@ -2,7 +2,7 @@
 
 #include "cyphys/collision/Shape.h"
 #include "cyphys/constraints/Joints.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -52,7 +52,7 @@ public:
 
     /// Drives all articulated joints toward desired parent-relative bone orientations (active ragdoll):
     /// targetLocalRotations[i] = qParentBody^-1 * qChildBody. Anchor rotations are compensated internally.
-    void driveToPose(const std::vector<Quat>& targetLocalRotations);
+    void driveToPose(const std::vector<cyskalyr::Quat>& targetLocalRotations);
 
     /// Switches off joint motor drives for limp ragdoll collapse.
     void setMotorsEnabled(bool enabled);

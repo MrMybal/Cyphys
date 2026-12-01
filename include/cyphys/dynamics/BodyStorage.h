@@ -101,9 +101,9 @@ private:
 /// Render-ready snapshot of a body transform published lock-free at end of step() for Cyveyl.
 struct BodyTransformSnapshot {
     BodyId id = BodyId::invalid();
-    WorldPos position = WorldPos::zero();
-    Quat rotation = Quat::identity();
-    Vec3 linearVelocity = Vec3::zero();
+    cyskalyr::DVec3 position = cyskalyr::DVec3::zero();
+    cyskalyr::Quat rotation = cyskalyr::Quat::identity();
+    cyskalyr::Vec3 linearVelocity = cyskalyr::Vec3::zero();
     bool sleeping = false;
 };
 
@@ -132,43 +132,43 @@ public:
         return BodyId{idx, generations[idx]};
     }
 
-    [[nodiscard]] WorldPos positionAt(uint32_t idx) const noexcept {
+    [[nodiscard]] cyskalyr::DVec3 positionAt(uint32_t idx) const noexcept {
         return {posX[idx], posY[idx], posZ[idx]};
     }
 
-    void setPositionAt(uint32_t idx, const WorldPos& p) noexcept {
+    void setPositionAt(uint32_t idx, const cyskalyr::DVec3& p) noexcept {
         posX[idx] = p.x;
         posY[idx] = p.y;
         posZ[idx] = p.z;
     }
 
-    [[nodiscard]] Quat rotationAt(uint32_t idx) const noexcept {
+    [[nodiscard]] cyskalyr::Quat rotationAt(uint32_t idx) const noexcept {
         return {rotX[idx], rotY[idx], rotZ[idx], rotW[idx]};
     }
 
-    void setRotationAt(uint32_t idx, const Quat& q) noexcept {
-        const Quat n = q.normalized();
+    void setRotationAt(uint32_t idx, const cyskalyr::Quat& q) noexcept {
+        const cyskalyr::Quat n = cyskalyr::normalizeOr(q, cyskalyr::Quat::identity(), 1e-6f);
         rotX[idx] = n.x;
         rotY[idx] = n.y;
         rotZ[idx] = n.z;
         rotW[idx] = n.w;
     }
 
-    [[nodiscard]] Vec3 linearVelocityAt(uint32_t idx) const noexcept {
+    [[nodiscard]] cyskalyr::Vec3 linearVelocityAt(uint32_t idx) const noexcept {
         return {velX[idx], velY[idx], velZ[idx]};
     }
 
-    void setLinearVelocityAt(uint32_t idx, const Vec3& v) noexcept {
+    void setLinearVelocityAt(uint32_t idx, const cyskalyr::Vec3& v) noexcept {
         velX[idx] = v.x;
         velY[idx] = v.y;
         velZ[idx] = v.z;
     }
 
-    [[nodiscard]] Vec3 angularVelocityAt(uint32_t idx) const noexcept {
+    [[nodiscard]] cyskalyr::Vec3 angularVelocityAt(uint32_t idx) const noexcept {
         return {angVelX[idx], angVelY[idx], angVelZ[idx]};
     }
 
-    void setAngularVelocityAt(uint32_t idx, const Vec3& w) noexcept {
+    void setAngularVelocityAt(uint32_t idx, const cyskalyr::Vec3& w) noexcept {
         angVelX[idx] = w.x;
         angVelY[idx] = w.y;
         angVelZ[idx] = w.z;
@@ -217,11 +217,11 @@ public:
     AlignedBuffer<float> gravityFactor;
     AlignedBuffer<float> sleepTimer;
 
-    AlignedBuffer<Mat3> localInvInertia;
-    AlignedBuffer<Mat3> worldInvInertia;
+    AlignedBuffer<cyskalyr::Mat3> localInvInertia;
+    AlignedBuffer<cyskalyr::Mat3> worldInvInertia;
     /// Center of mass in the body's local frame. positionAt() is the body origin, linear velocity is
     /// the velocity of the center of mass, and rotations happen about the center of mass.
-    std::vector<Vec3> localCom;
+    std::vector<cyskalyr::Vec3> localCom;
 
     std::vector<MotionType> motionType;
     std::vector<uint8_t> sleeping;

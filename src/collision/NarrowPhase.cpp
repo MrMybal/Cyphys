@@ -12,13 +12,14 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
 void ContactManifold::addPoint(const ContactPoint& pt) noexcept {
     // Check if very close to an existing contact point; if so keep deeper one.
     for (uint8_t i = 0; i < pointCount; ++i) {
-        if ((points[i].worldPointA - pt.worldPointA).lengthSq() < 1e-1f) { // cm^2 (3.2 mm)
+        if (cyskalyr::lengthSquared(points[i].worldPointA - pt.worldPointA) < 1e-1f) { // cm^2 (3.2 mm)
             if (pt.separation < points[i].separation) {
                 points[i] = pt;
             }
@@ -41,10 +42,10 @@ void ContactManifold::addPoint(const ContactPoint& pt) noexcept {
     }
 
     auto quadArea = [&](int a, int b, int c, int d) noexcept -> float {
-        const Vec3 ab = cand[b].worldPointA - cand[a].worldPointA;
-        const Vec3 ac = cand[c].worldPointA - cand[a].worldPointA;
-        const Vec3 ad = cand[d].worldPointA - cand[a].worldPointA;
-        return ab.cross(ac).lengthSq() + ac.cross(ad).lengthSq();
+        const cyskalyr::Vec3 ab = cand[b].worldPointA - cand[a].worldPointA;
+        const cyskalyr::Vec3 ac = cand[c].worldPointA - cand[a].worldPointA;
+        const cyskalyr::Vec3 ad = cand[d].worldPointA - cand[a].worldPointA;
+        return cyskalyr::lengthSquared(cyskalyr::cross(ab, ac)) + cyskalyr::lengthSquared(cyskalyr::cross(ac, ad));
     };
 
     float bestArea = -1.0f;
@@ -106,7 +107,7 @@ GjkConvex GjkConvex::fromShapeFull(const Shape& s, const Transform& tf) noexcept
     return c;
 }
 
-GjkConvex GjkConvex::fromPoints(const Vec3* pts, uint32_t count) noexcept {
+GjkConvex GjkConvex::fromPoints(const cyskalyr::Vec3* pts, uint32_t count) noexcept {
     GjkConvex c{};
     c.kind = Kind::Points;
     c.points = pts;
@@ -114,15 +115,15 @@ GjkConvex GjkConvex::fromPoints(const Vec3* pts, uint32_t count) noexcept {
     return c;
 }
 
-Vec3 GjkConvex::support(const Vec3& dir) const noexcept {
+cyskalyr::Vec3 GjkConvex::support(const cyskalyr::Vec3& dir) const noexcept {
     switch (kind) {
     case Kind::Shape:
         return transform.transformPoint(shape->support(transform.inverseTransformDir(dir)));
     case Kind::Points: {
         uint32_t best = 0;
-        float bestDot = points[0].dot(dir);
+        float bestDot = cyskalyr::dot(points[0], dir);
         for (uint32_t i = 1; i < pointCount; ++i) {
-            const float d = points[i].dot(dir);
+            const float d = cyskalyr::dot(points[i], dir);
             if (d > bestDot) {
                 bestDot = d;
                 best = i;
@@ -132,19 +133,19 @@ Vec3 GjkConvex::support(const Vec3& dir) const noexcept {
     }
     case Kind::Core:
     default:
-        if (coreCount == 2 && core[1].dot(dir) > core[0].dot(dir)) {
+        if (coreCount == 2 && cyskalyr::dot(core[1], dir) > cyskalyr::dot(core[0], dir)) {
             return core[1];
         }
         return core[0];
     }
 }
 
-Vec3 GjkConvex::center() const noexcept {
+cyskalyr::Vec3 GjkConvex::center() const noexcept {
     switch (kind) {
     case Kind::Shape:
         return transform.transformPoint(shape->localBounds().center());
     case Kind::Points: {
-        Vec3 c = Vec3::zero();
+        cyskalyr::Vec3 c = cyskalyr::Vec3::zero();
         for (uint32_t i = 0; i < pointCount; ++i) {
             c += points[i];
         }
@@ -168,7 +169,7 @@ struct GjkWorkSimplex {
     int n = 0;
 };
 
-inline GjkSimplexVertex minkowskiSupport(const GjkConvex& a, const GjkConvex& b, const Vec3& d) noexcept {
+inline GjkSimplexVertex minkowskiSupport(const GjkConvex& a, const GjkConvex& b, const cyskalyr::Vec3& d) noexcept {
     GjkSimplexVertex r;
     r.pA = a.support(d);
     r.pB = b.support(-d);
@@ -176,8 +177,8 @@ inline GjkSimplexVertex minkowskiSupport(const GjkConvex& a, const GjkConvex& b,
     return r;
 }
 
-inline Vec3 simplexPoint(const GjkWorkSimplex& s) noexcept {
-    Vec3 p = Vec3::zero();
+inline cyskalyr::Vec3 simplexPoint(const GjkWorkSimplex& s) noexcept {
+    cyskalyr::Vec3 p = cyskalyr::Vec3::zero();
     for (int i = 0; i < s.n; ++i) {
         p += s.v[i].p * s.w[i];
     }
@@ -201,14 +202,14 @@ inline void keepEdge(GjkWorkSimplex& s, int i, int j, float t) noexcept {
 }
 
 void solveSegment(GjkWorkSimplex& s) noexcept {
-    const Vec3 a = s.v[0].p;
-    const Vec3 ab = s.v[1].p - a;
-    const float den = ab.dot(ab);
+    const cyskalyr::Vec3 a = s.v[0].p;
+    const cyskalyr::Vec3 ab = s.v[1].p - a;
+    const float den = cyskalyr::dot(ab, ab);
     if (den <= kLengthSqEpsilon) {
         keepVertex(s, 0);
         return;
     }
-    const float t = -a.dot(ab) / den;
+    const float t = -cyskalyr::dot(a, ab) / den;
     if (t <= 0.0f) {
         keepVertex(s, 0);
     } else if (t >= 1.0f) {
@@ -220,21 +221,21 @@ void solveSegment(GjkWorkSimplex& s) noexcept {
 
 void solveTriangle(GjkWorkSimplex& s) noexcept {
     // Ericson, Real-Time Collision Detection 5.1.5 (closest point on triangle to the origin).
-    const Vec3 a = s.v[0].p;
-    const Vec3 b = s.v[1].p;
-    const Vec3 c = s.v[2].p;
-    const Vec3 ab = b - a;
-    const Vec3 ac = c - a;
-    const Vec3 ap = -a;
-    const float d1 = ab.dot(ap);
-    const float d2 = ac.dot(ap);
+    const cyskalyr::Vec3 a = s.v[0].p;
+    const cyskalyr::Vec3 b = s.v[1].p;
+    const cyskalyr::Vec3 c = s.v[2].p;
+    const cyskalyr::Vec3 ab = b - a;
+    const cyskalyr::Vec3 ac = c - a;
+    const cyskalyr::Vec3 ap = -a;
+    const float d1 = cyskalyr::dot(ab, ap);
+    const float d2 = cyskalyr::dot(ac, ap);
     if (d1 <= 0.0f && d2 <= 0.0f) {
         keepVertex(s, 0);
         return;
     }
-    const Vec3 bp = -b;
-    const float d3 = ab.dot(bp);
-    const float d4 = ac.dot(bp);
+    const cyskalyr::Vec3 bp = -b;
+    const float d3 = cyskalyr::dot(ab, bp);
+    const float d4 = cyskalyr::dot(ac, bp);
     if (d3 >= 0.0f && d4 <= d3) {
         keepVertex(s, 1);
         return;
@@ -245,9 +246,9 @@ void solveTriangle(GjkWorkSimplex& s) noexcept {
         keepEdge(s, 0, 1, (den > 0.0f) ? d1 / den : 0.0f);
         return;
     }
-    const Vec3 cp = -c;
-    const float d5 = ab.dot(cp);
-    const float d6 = ac.dot(cp);
+    const cyskalyr::Vec3 cp = -c;
+    const float d5 = cyskalyr::dot(ab, cp);
+    const float d6 = cyskalyr::dot(ac, cp);
     if (d6 >= 0.0f && d5 <= d6) {
         keepVertex(s, 2);
         return;
@@ -276,7 +277,7 @@ void solveTriangle(GjkWorkSimplex& s) noexcept {
             t.v[1] = s.v[e[1]];
             t.n = 2;
             solveSegment(t);
-            const float d2e = simplexPoint(t).lengthSq();
+            const float d2e = cyskalyr::lengthSquared(simplexPoint(t));
             if (d2e < bestD2) {
                 bestD2 = d2e;
                 best = t;
@@ -301,14 +302,14 @@ bool solveTetrahedron(GjkWorkSimplex& s) noexcept {
     GjkWorkSimplex best{};
     float bestD2 = std::numeric_limits<float>::max();
     for (const auto& f : kFaces) {
-        const Vec3 a = s.v[f[0]].p;
-        const Vec3 b = s.v[f[1]].p;
-        const Vec3 c = s.v[f[2]].p;
-        const Vec3 d = s.v[f[3]].p;
-        const Vec3 n = (b - a).cross(c - a);
-        const float sO = -n.dot(a);
-        const float sD = n.dot(d - a);
-        const bool degenerate = (sD * sD) <= 1e-12f * n.lengthSq() * (d - a).lengthSq();
+        const cyskalyr::Vec3 a = s.v[f[0]].p;
+        const cyskalyr::Vec3 b = s.v[f[1]].p;
+        const cyskalyr::Vec3 c = s.v[f[2]].p;
+        const cyskalyr::Vec3 d = s.v[f[3]].p;
+        const cyskalyr::Vec3 n = cyskalyr::cross(b - a, c - a);
+        const float sO = -cyskalyr::dot(n, a);
+        const float sD = cyskalyr::dot(n, d - a);
+        const bool degenerate = (sD * sD) <= 1e-12f * cyskalyr::lengthSquared(n) * cyskalyr::lengthSquared(d - a);
         if (degenerate || sO * sD < 0.0f) {
             GjkWorkSimplex t{};
             t.v[0] = s.v[f[0]];
@@ -316,7 +317,7 @@ bool solveTetrahedron(GjkWorkSimplex& s) noexcept {
             t.v[2] = s.v[f[2]];
             t.n = 3;
             solveTriangle(t);
-            const float d2 = simplexPoint(t).lengthSq();
+            const float d2 = cyskalyr::lengthSquared(simplexPoint(t));
             if (!anyOutside || d2 < bestD2) {
                 bestD2 = d2;
                 best = t;
@@ -337,15 +338,15 @@ bool solveTetrahedron(GjkWorkSimplex& s) noexcept {
 GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance) noexcept {
     GjkResult r{};
     GjkWorkSimplex s{};
-    Vec3 d0 = b.center() - a.center();
-    if (d0.lengthSq() <= kLengthSqEpsilon) {
-        d0 = Vec3::unitY();
+    cyskalyr::Vec3 d0 = b.center() - a.center();
+    if (cyskalyr::lengthSquared(d0) <= kLengthSqEpsilon) {
+        d0 = cyskalyr::Vec3::unitY();
     }
     s.v[0] = minkowskiSupport(a, b, d0);
     s.w[0] = 1.0f;
     s.n = 1;
-    Vec3 v = s.v[0].p;
-    float vv = v.dot(v);
+    cyskalyr::Vec3 v = s.v[0].p;
+    float vv = cyskalyr::dot(v, v);
     bool intersect = false;
     const float maxDistSq = (maxDistance >= 0.0f) ? maxDistance * maxDistance : -1.0f;
 
@@ -356,7 +357,7 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
             break;
         }
         const GjkSimplexVertex w = minkowskiSupport(a, b, -v);
-        const float vw = v.dot(w.p);
+        const float vw = cyskalyr::dot(v, w.p);
         // Lower bound on the distance is vw / |v|: early out when it already exceeds maxDistance.
         if (maxDistSq >= 0.0f && vw > 0.0f && vw * vw > vv * maxDistSq) {
             r.beyondMaxDistance = true;
@@ -366,9 +367,9 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
             break; // converged: ||v||^2 - v.w <= eps ||v||^2
         }
         bool duplicate = false;
-        const float dupEps = 1e-12f * (cyskalyr::max)(1e4f, w.p.lengthSq()); // 1e4 cm^2 = 1 m^2
+        const float dupEps = 1e-12f * (cyskalyr::max)(1e4f, cyskalyr::lengthSquared(w.p)); // 1e4 cm^2 = 1 m^2
         for (int i = 0; i < s.n; ++i) {
-            if ((s.v[i].p - w.p).lengthSq() <= dupEps) {
+            if (cyskalyr::lengthSquared(s.v[i].p - w.p) <= dupEps) {
                 duplicate = true;
                 break;
             }
@@ -391,7 +392,7 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
             break;
         }
         v = simplexPoint(s);
-        vv = v.dot(v);
+        vv = cyskalyr::dot(v, v);
         if (!(vv < prevVV)) {
             // No progress (numerical floor): keep the previous, better simplex.
             s = prev;
@@ -408,8 +409,8 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
     if (intersect) {
         r.intersecting = true;
         r.coreDistance = 0.0f;
-        Vec3 pa = Vec3::zero();
-        Vec3 pb = Vec3::zero();
+        cyskalyr::Vec3 pa = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 pb = cyskalyr::Vec3::zero();
         float wsum = 0.0f;
         for (int i = 0; i < s.n; ++i) {
             pa += s.v[i].pA * s.w[i];
@@ -427,9 +428,9 @@ GjkResult gjkDistance(const GjkConvex& a, const GjkConvex& b, float maxDistance)
 
     const float dist = cyskalyr::sqrt(vv);
     r.coreDistance = dist;
-    r.normal = (dist > 0.0f) ? (-v) * (1.0f / dist) : Vec3::unitZ();
-    Vec3 pa = Vec3::zero();
-    Vec3 pb = Vec3::zero();
+    r.normal = (dist > 0.0f) ? (-v) * (1.0f / dist) : cyskalyr::Vec3::unitZ();
+    cyskalyr::Vec3 pa = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 pb = cyskalyr::Vec3::zero();
     for (int i = 0; i < s.n; ++i) {
         pa += s.v[i].pA * s.w[i];
         pb += s.v[i].pB * s.w[i];
@@ -450,7 +451,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         uint8_t b = 0;
         uint8_t c = 0;
         bool alive = false;
-        Vec3 n = Vec3::unitZ();
+        cyskalyr::Vec3 n = cyskalyr::Vec3::unitZ();
         float d = 0.0f;
     };
 
@@ -460,33 +461,33 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         verts[nv++] = gjk.simplex[i];
     }
     if (nv == 0) {
-        verts[nv++] = minkowskiSupport(a, b, Vec3::unitY());
+        verts[nv++] = minkowskiSupport(a, b, cyskalyr::Vec3::unitY());
     }
 
     // Size estimate for relative tolerances.
     float scale = 0.0f;
     for (int i = 0; i < nv; ++i) {
-        scale = (cyskalyr::max)(scale, verts[i].p.length());
+        scale = (cyskalyr::max)(scale, cyskalyr::length(verts[i].p));
     }
     {
-        const Vec3 ext = minkowskiSupport(a, b, Vec3::unitY()).p - minkowskiSupport(a, b, -Vec3::unitY()).p;
-        scale = (cyskalyr::max)(scale, ext.length());
+        const cyskalyr::Vec3 ext = minkowskiSupport(a, b, cyskalyr::Vec3::unitY()).p - minkowskiSupport(a, b, -cyskalyr::Vec3::unitY()).p;
+        scale = (cyskalyr::max)(scale, cyskalyr::length(ext));
     }
     scale = (cyskalyr::max)(scale, 1e-1f); // cm
     const float lenEps = 1e-5f * scale;
     const float lenEpsSq = lenEps * lenEps;
 
     // --- Blow the simplex up into an affinely independent tetrahedron (never a flat one).
-    static const Vec3 kAxes[6] = {
+    static const cyskalyr::Vec3 kAxes[6] = {
         {1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
         {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f},
     };
     for (int pass = 0; pass < 12; ++pass) {
         if (nv == 1) {
             bool added = false;
-            for (const Vec3& ax : kAxes) {
+            for (const cyskalyr::Vec3& ax : kAxes) {
                 const GjkSimplexVertex sv = minkowskiSupport(a, b, ax);
-                if ((sv.p - verts[0].p).lengthSq() > lenEpsSq) {
+                if (cyskalyr::lengthSquared(sv.p - verts[0].p) > lenEpsSq) {
                     verts[nv++] = sv;
                     added = true;
                     break;
@@ -494,24 +495,24 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
             }
             if (!added) return false;
         } else if (nv == 2) {
-            const Vec3 d = verts[1].p - verts[0].p;
-            const float dLenSq = d.lengthSq();
+            const cyskalyr::Vec3 d = verts[1].p - verts[0].p;
+            const float dLenSq = cyskalyr::lengthSquared(d);
             if (dLenSq <= lenEpsSq) {
                 nv = 1;
                 continue;
             }
-            const Vec3 dn = d * (1.0f / cyskalyr::sqrt(dLenSq));
-            const Vec3 ad{cyskalyr::abs(dn.x), cyskalyr::abs(dn.y), cyskalyr::abs(dn.z)};
-            const Vec3 axis = (ad.y <= ad.z && ad.y <= ad.x) ? Vec3::unitY() : ((ad.z <= ad.x) ? Vec3::unitZ() : Vec3::unitX());
-            const Vec3 e1 = dn.cross(axis).normalized(Vec3::unitZ());
-            const Vec3 e2 = dn.cross(e1).normalized(Vec3::unitX());
-            const Vec3 e12 = (e1 + e2).normalized(e1);
-            const Vec3 dirs[6] = {e1, -e1, e2, -e2, e12, -e12};
+            const cyskalyr::Vec3 dn = d * (1.0f / cyskalyr::sqrt(dLenSq));
+            const cyskalyr::Vec3 ad{cyskalyr::abs(dn.x), cyskalyr::abs(dn.y), cyskalyr::abs(dn.z)};
+            const cyskalyr::Vec3 axis = (ad.y <= ad.z && ad.y <= ad.x) ? cyskalyr::Vec3::unitY() : ((ad.z <= ad.x) ? cyskalyr::Vec3::unitZ() : cyskalyr::Vec3::unitX());
+            const cyskalyr::Vec3 e1 = cyskalyr::normalizeOr(cyskalyr::cross(dn, axis), cyskalyr::Vec3::unitZ(), 1e-6f);
+            const cyskalyr::Vec3 e2 = cyskalyr::normalizeOr(cyskalyr::cross(dn, e1), cyskalyr::Vec3::unitX(), 1e-6f);
+            const cyskalyr::Vec3 e12 = cyskalyr::normalizeOr(e1 + e2, e1, 1e-6f);
+            const cyskalyr::Vec3 dirs[6] = {e1, -e1, e2, -e2, e12, -e12};
             bool added = false;
-            for (const Vec3& dir : dirs) {
+            for (const cyskalyr::Vec3& dir : dirs) {
                 const GjkSimplexVertex sv = minkowskiSupport(a, b, dir);
-                const Vec3 rel = sv.p - verts[0].p;
-                const float lineDistSq = rel.cross(dn).lengthSq();
+                const cyskalyr::Vec3 rel = sv.p - verts[0].p;
+                const float lineDistSq = cyskalyr::lengthSquared(cyskalyr::cross(rel, dn));
                 if (lineDistSq > lenEpsSq) {
                     verts[nv++] = sv;
                     added = true;
@@ -520,18 +521,18 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
             }
             if (!added) return false;
         } else if (nv == 3) {
-            const Vec3 n = (verts[1].p - verts[0].p).cross(verts[2].p - verts[0].p);
-            const float nLen = n.length();
+            const cyskalyr::Vec3 n = cyskalyr::cross(verts[1].p - verts[0].p, verts[2].p - verts[0].p);
+            const float nLen = cyskalyr::length(n);
             if (nLen <= lenEps * scale) {
                 nv = 2; // collinear: rebuild from the segment
                 continue;
             }
-            const Vec3 nn = n * (1.0f / nLen);
+            const cyskalyr::Vec3 nn = n * (1.0f / nLen);
             bool added = false;
             for (int sgn = 0; sgn < 2 && !added; ++sgn) {
-                const Vec3 dir = (sgn == 0) ? nn : -nn;
+                const cyskalyr::Vec3 dir = (sgn == 0) ? nn : -nn;
                 const GjkSimplexVertex sv = minkowskiSupport(a, b, dir);
-                const float h = (sv.p - verts[0].p).dot(nn);
+                const float h = cyskalyr::dot(sv.p - verts[0].p, nn);
                 if (cyskalyr::abs(h) > lenEps) {
                     verts[nv++] = sv;
                     added = true;
@@ -539,9 +540,9 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
             }
             if (!added) return false;
         } else {
-            const Vec3 n = (verts[1].p - verts[0].p).cross(verts[2].p - verts[0].p);
-            const float nLen = n.length();
-            const float h = (nLen > 0.0f) ? cyskalyr::abs((verts[3].p - verts[0].p).dot(n)) / nLen : 0.0f;
+            const cyskalyr::Vec3 n = cyskalyr::cross(verts[1].p - verts[0].p, verts[2].p - verts[0].p);
+            const float nLen = cyskalyr::length(n);
+            const float h = (nLen > 0.0f) ? cyskalyr::abs(cyskalyr::dot(verts[3].p - verts[0].p, n)) / nLen : 0.0f;
             if (nLen <= lenEps * scale || h <= lenEps) {
                 nv = 3; // flat tetrahedron: drop the last vertex and search along the normal
                 continue;
@@ -553,13 +554,13 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         return false;
     }
 
-    const Vec3 centroid = (verts[0].p + verts[1].p + verts[2].p + verts[3].p) * 0.25f;
+    const cyskalyr::Vec3 centroid = (verts[0].p + verts[1].p + verts[2].p + verts[3].p) * 0.25f;
 
     Face faces[kMaxFaces];
     int nf = 0;
     auto buildFace = [&](int i, int j, int k, Face& f) noexcept -> bool {
-        const Vec3 n = (verts[j].p - verts[i].p).cross(verts[k].p - verts[i].p);
-        const float lenSq = n.lengthSq();
+        const cyskalyr::Vec3 n = cyskalyr::cross(verts[j].p - verts[i].p, verts[k].p - verts[i].p);
+        const float lenSq = cyskalyr::lengthSquared(n);
         if (lenSq <= 1e-16f) { // cm^4 ((1 um)^4)
             return false;
         }
@@ -567,7 +568,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         f.b = static_cast<uint8_t>(j);
         f.c = static_cast<uint8_t>(k);
         f.n = n * (1.0f / cyskalyr::sqrt(lenSq));
-        f.d = f.n.dot(verts[i].p);
+        f.d = cyskalyr::dot(f.n, verts[i].p);
         f.alive = true;
         return true;
     };
@@ -579,7 +580,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
             return false;
         }
         // Orient with the interior centroid, NOT the origin (the origin may lie on the boundary).
-        if (f.n.dot(verts[t[0]].p - centroid) < 0.0f) {
+        if (cyskalyr::dot(f.n, verts[t[0]].p - centroid) < 0.0f) {
             if (!buildFace(t[0], t[2], t[1], f)) {
                 return false;
             }
@@ -609,7 +610,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         }
         const Face bf = faces[best];
         const GjkSimplexVertex w = minkowskiSupport(a, b, bf.n);
-        const float sd = w.p.dot(bf.n);
+        const float sd = cyskalyr::dot(w.p, bf.n);
         if (sd - bf.d <= convergeTol) {
             break;
         }
@@ -618,7 +619,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         }
         bool duplicate = false;
         for (int i = 0; i < nv; ++i) {
-            if ((verts[i].p - w.p).lengthSq() <= lenEpsSq * 1e-2f) {
+            if (cyskalyr::lengthSquared(verts[i].p - w.p) <= lenEpsSq * 1e-2f) {
                 duplicate = true;
                 break;
             }
@@ -639,7 +640,7 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
                 ++deadCount;
                 continue;
             }
-            const bool vis = (f == best) || faces[f].n.dot(w.p - verts[faces[f].a].p) > visibleEps;
+            const bool vis = (f == best) || cyskalyr::dot(faces[f].n, w.p - verts[faces[f].a].p) > visibleEps;
             if (!vis) continue;
             visible[f] = true;
             ++visibleCount;
@@ -709,18 +710,18 @@ bool epaPenetration(const GjkConvex& a, const GjkConvex& b, const GjkResult& gjk
         return false;
     }
     const Face& bf = faces[best];
-    const Vec3 va = verts[bf.a].p;
-    const Vec3 vb = verts[bf.b].p;
-    const Vec3 vc = verts[bf.c].p;
-    const Vec3 proj = bf.n * bf.d;
-    const Vec3 v0 = vb - va;
-    const Vec3 v1 = vc - va;
-    const Vec3 v2 = proj - va;
-    const float d00 = v0.dot(v0);
-    const float d01 = v0.dot(v1);
-    const float d11 = v1.dot(v1);
-    const float d20 = v2.dot(v0);
-    const float d21 = v2.dot(v1);
+    const cyskalyr::Vec3 va = verts[bf.a].p;
+    const cyskalyr::Vec3 vb = verts[bf.b].p;
+    const cyskalyr::Vec3 vc = verts[bf.c].p;
+    const cyskalyr::Vec3 proj = bf.n * bf.d;
+    const cyskalyr::Vec3 v0 = vb - va;
+    const cyskalyr::Vec3 v1 = vc - va;
+    const cyskalyr::Vec3 v2 = proj - va;
+    const float d00 = cyskalyr::dot(v0, v0);
+    const float d01 = cyskalyr::dot(v0, v1);
+    const float d11 = cyskalyr::dot(v1, v1);
+    const float d20 = cyskalyr::dot(v2, v0);
+    const float d21 = cyskalyr::dot(v2, v1);
     const float denom = d00 * d11 - d01 * d01;
     float bw = 1.0f / 3.0f;
     float bu = 1.0f / 3.0f;
@@ -783,11 +784,11 @@ bool convexSignedDistance(
     }
     EpaResult e{};
     if (!epaPenetration(fa, fb, gFull, e)) {
-        Vec3 n = (fb.center() - fa.center()).normalized(Vec3::unitZ());
+        cyskalyr::Vec3 n = cyskalyr::normalizeOr(fb.center() - fa.center(), cyskalyr::Vec3::unitZ(), 1e-6f);
         out.normal = n;
         out.pointA = fa.support(n);
         out.pointB = fb.support(-n);
-        out.separation = (cyskalyr::min)(0.0f, (out.pointB - out.pointA).dot(n));
+        out.separation = (cyskalyr::min)(0.0f, cyskalyr::dot(out.pointB - out.pointA, n));
         return true;
     }
     out.separation = -e.depth;
@@ -871,7 +872,7 @@ inline void finalizeLocalPoints(ContactManifold& m, const Transform& tfA, const 
     }
 }
 
-inline void pushPoint(ContactManifold& m, const Vec3& wA, const Vec3& wB, float sep, uint32_t fid) noexcept {
+inline void pushPoint(ContactManifold& m, const cyskalyr::Vec3& wA, const cyskalyr::Vec3& wB, float sep, uint32_t fid) noexcept {
     ContactPoint cp{};
     cp.worldPointA = wA;
     cp.worldPointB = wB;
@@ -881,18 +882,18 @@ inline void pushPoint(ContactManifold& m, const Vec3& wA, const Vec3& wB, float 
 }
 
 void closestPointsOnSegments(
-    const Vec3& p1,
-    const Vec3& q1,
-    const Vec3& p2,
-    const Vec3& q2,
-    Vec3& outC1,
-    Vec3& outC2) noexcept {
-    const Vec3 d1 = q1 - p1;
-    const Vec3 d2 = q2 - p2;
-    const Vec3 r = p1 - p2;
-    const float a = d1.dot(d1);
-    const float e = d2.dot(d2);
-    const float f = d2.dot(r);
+    const cyskalyr::Vec3& p1,
+    const cyskalyr::Vec3& q1,
+    const cyskalyr::Vec3& p2,
+    const cyskalyr::Vec3& q2,
+    cyskalyr::Vec3& outC1,
+    cyskalyr::Vec3& outC2) noexcept {
+    const cyskalyr::Vec3 d1 = q1 - p1;
+    const cyskalyr::Vec3 d2 = q2 - p2;
+    const cyskalyr::Vec3 r = p1 - p2;
+    const float a = cyskalyr::dot(d1, d1);
+    const float e = cyskalyr::dot(d2, d2);
+    const float f = cyskalyr::dot(d2, r);
 
     float s = 0.0f;
     float t = 0.0f;
@@ -904,11 +905,11 @@ void closestPointsOnSegments(
     if (a <= kLengthSqEpsilon) {
         t = cyskalyr::clamp(f / e, 0.0f, 1.0f);
     } else {
-        const float c = d1.dot(r);
+        const float c = cyskalyr::dot(d1, r);
         if (e <= kLengthSqEpsilon) {
             s = cyskalyr::clamp(-c / a, 0.0f, 1.0f);
         } else {
-            const float b = d1.dot(d2);
+            const float b = cyskalyr::dot(d1, d2);
             const float denom = a * e - b * b;
             if (denom > 1e-4f) { // cm^4
                 s = cyskalyr::clamp((b * f - c * e) / denom, 0.0f, 1.0f);
@@ -931,22 +932,22 @@ void closestPointsOnSegments(
 
 // Closest point on triangle (a, b, c) to p, plus feature classification:
 // featureMask: 0 = interior face, 1 = edge0(a,b), 2 = edge1(b,c), 4 = edge2(c,a), 3/5/6 = vertex
-Vec3 closestPointOnTriangle(
-    const Vec3& p,
-    const Vec3& a,
-    const Vec3& b,
-    const Vec3& c,
+cyskalyr::Vec3 closestPointOnTriangle(
+    const cyskalyr::Vec3& p,
+    const cyskalyr::Vec3& a,
+    const cyskalyr::Vec3& b,
+    const cyskalyr::Vec3& c,
     uint8_t& outFeatureMask) noexcept {
-    const Vec3 ab = b - a;
-    const Vec3 ac = c - a;
-    const Vec3 ap = p - a;
-    const float d1 = ab.dot(ap);
-    const float d2 = ac.dot(ap);
+    const cyskalyr::Vec3 ab = b - a;
+    const cyskalyr::Vec3 ac = c - a;
+    const cyskalyr::Vec3 ap = p - a;
+    const float d1 = cyskalyr::dot(ab, ap);
+    const float d2 = cyskalyr::dot(ac, ap);
     if (d1 <= 0.0f && d2 <= 0.0f) { outFeatureMask = 0x5u; return a; }
 
-    const Vec3 bp = p - b;
-    const float d3 = ab.dot(bp);
-    const float d4 = ac.dot(bp);
+    const cyskalyr::Vec3 bp = p - b;
+    const float d3 = cyskalyr::dot(ab, bp);
+    const float d4 = cyskalyr::dot(ac, bp);
     if (d3 >= 0.0f && d4 <= d3) { outFeatureMask = 0x3u; return b; }
 
     const float vc = d1 * d4 - d3 * d2;
@@ -956,9 +957,9 @@ Vec3 closestPointOnTriangle(
         return a + ab * v;
     }
 
-    const Vec3 cp = p - c;
-    const float d5 = ab.dot(cp);
-    const float d6 = ac.dot(cp);
+    const cyskalyr::Vec3 cp = p - c;
+    const float d5 = cyskalyr::dot(ab, cp);
+    const float d6 = cyskalyr::dot(ac, cp);
     if (d6 >= 0.0f && d5 <= d6) { outFeatureMask = 0x6u; return c; }
 
     const float vb = d5 * d2 - d1 * d6;
@@ -997,15 +998,15 @@ bool collideSphereSphere(
     const Transform& tfB,
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 d = tfB.position - tfA.position;
-    const float distSq = d.lengthSq();
+    const cyskalyr::Vec3 d = tfB.position - tfA.position;
+    const float distSq = cyskalyr::lengthSquared(d);
     const float rSum = a.radius() + b.radius();
     const float maxD = rSum + specDist;
     if (distSq > maxD * maxD) {
         return false;
     }
     const float dist = cyskalyr::sqrt(distSq);
-    const Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : Vec3::unitZ();
+    const cyskalyr::Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : cyskalyr::Vec3::unitZ();
     out.normal = n;
     pushPoint(out, tfA.position + n * a.radius(), tfB.position - n * b.radius(), dist - rSum,
               makeFeature(kFeatSphereSphere, 0, 0));
@@ -1019,19 +1020,19 @@ bool collideSphereBox(
     const Transform& tfB,
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 sLocal = tfB.inverseTransformPoint(tfS.position);
-    const Vec3 he = box.halfExtents();
-    const Vec3 clamped = clampVec(sLocal, -he, he);
-    const Vec3 diff = sLocal - clamped;
-    const float distSq = diff.lengthSq();
+    const cyskalyr::Vec3 sLocal = tfB.inverseTransformPoint(tfS.position);
+    const cyskalyr::Vec3 he = box.halfExtents();
+    const cyskalyr::Vec3 clamped = cyskalyr::clamp(sLocal, -he, he);
+    const cyskalyr::Vec3 diff = sLocal - clamped;
+    const float distSq = cyskalyr::lengthSquared(diff);
     const float maxD = sphere.radius() + specDist;
     if (distSq > maxD * maxD) {
         return false;
     }
 
-    Vec3 localNormal;
+    cyskalyr::Vec3 localNormal;
     float separation;
-    Vec3 localBoxPt = clamped;
+    cyskalyr::Vec3 localBoxPt = clamped;
 
     if (distSq > kLengthSqEpsilon) {
         const float dist = cyskalyr::sqrt(distSq);
@@ -1045,14 +1046,14 @@ bool collideSphereBox(
         const float penZ = he.z - cyskalyr::abs(sLocal.z);
         if (penZ < minPen) { minPen = penZ; axis = 2; }
 
-        localNormal = Vec3::zero();
+        localNormal = cyskalyr::Vec3::zero();
         const float sign = (sLocal[axis] >= 0.0f) ? 1.0f : -1.0f;
         localNormal[axis] = -sign;
         localBoxPt[axis] = sign * he[axis];
         separation = -(minPen + sphere.radius());
     }
 
-    const Vec3 worldNormal = tfB.transformDir(localNormal).normalized(Vec3::unitZ());
+    const cyskalyr::Vec3 worldNormal = cyskalyr::normalizeOr(tfB.transformDir(localNormal), cyskalyr::Vec3::unitZ(), 1e-6f);
     out.normal = worldNormal;
     pushPoint(out, tfS.position + worldNormal * sphere.radius(), tfB.transformPoint(localBoxPt), separation,
               makeFeature(kFeatSphereBox, 0, 0));
@@ -1066,18 +1067,18 @@ bool collideSphereCapsule(
     const Transform& tfC,
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 sLocal = tfC.inverseTransformPoint(tfS.position);
+    const cyskalyr::Vec3 sLocal = tfC.inverseTransformPoint(tfS.position);
     const float clampedZ = cyskalyr::clamp(sLocal.z, -cap.halfHeight(), cap.halfHeight());
-    const Vec3 capPtWorld = tfC.transformPoint({0.0f, 0.0f, clampedZ});
-    const Vec3 d = capPtWorld - tfS.position;
-    const float distSq = d.lengthSq();
+    const cyskalyr::Vec3 capPtWorld = tfC.transformPoint({0.0f, 0.0f, clampedZ});
+    const cyskalyr::Vec3 d = capPtWorld - tfS.position;
+    const float distSq = cyskalyr::lengthSquared(d);
     const float rSum = sphere.radius() + cap.radius();
     const float maxD = rSum + specDist;
     if (distSq > maxD * maxD) {
         return false;
     }
     const float dist = cyskalyr::sqrt(distSq);
-    const Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : Vec3::unitZ();
+    const cyskalyr::Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : cyskalyr::Vec3::unitZ();
     out.normal = n;
     pushPoint(out, tfS.position + n * sphere.radius(), capPtWorld - n * cap.radius(), dist - rSum,
               makeFeature(kFeatSphereCapsule, 0, 0));
@@ -1091,22 +1092,22 @@ bool collideCapsuleCapsule(
     const Transform& tfB,
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 a0 = tfA.transformPoint({0.0f, 0.0f, -a.halfHeight()});
-    const Vec3 a1 = tfA.transformPoint({0.0f, 0.0f, a.halfHeight()});
-    const Vec3 b0 = tfB.transformPoint({0.0f, 0.0f, -b.halfHeight()});
-    const Vec3 b1 = tfB.transformPoint({0.0f, 0.0f, b.halfHeight()});
+    const cyskalyr::Vec3 a0 = tfA.transformPoint({0.0f, 0.0f, -a.halfHeight()});
+    const cyskalyr::Vec3 a1 = tfA.transformPoint({0.0f, 0.0f, a.halfHeight()});
+    const cyskalyr::Vec3 b0 = tfB.transformPoint({0.0f, 0.0f, -b.halfHeight()});
+    const cyskalyr::Vec3 b1 = tfB.transformPoint({0.0f, 0.0f, b.halfHeight()});
 
-    Vec3 cA, cB;
+    cyskalyr::Vec3 cA, cB;
     closestPointsOnSegments(a0, a1, b0, b1, cA, cB);
-    const Vec3 d = cB - cA;
-    const float distSq = d.lengthSq();
+    const cyskalyr::Vec3 d = cB - cA;
+    const float distSq = cyskalyr::lengthSquared(d);
     const float rSum = a.radius() + b.radius();
     const float maxD = rSum + specDist;
     if (distSq > maxD * maxD) {
         return false;
     }
     const float dist = cyskalyr::sqrt(distSq);
-    const Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : Vec3::unitZ();
+    const cyskalyr::Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : cyskalyr::Vec3::unitZ();
     out.normal = n;
     pushPoint(out, cA + n * a.radius(), cB - n * b.radius(), dist - rSum, makeFeature(kFeatCapsuleCapsule, 0, 0));
     return true;
@@ -1122,7 +1123,7 @@ constexpr int kMaxFaceVerts = 64;
 constexpr int kMaxClipVerts = 2 * kMaxFaceVerts + 8;
 
 struct ClipVert {
-    Vec3 p;
+    cyskalyr::Vec3 p;
     uint32_t id; // 16-bit local clip id (see clipVertexId / clipExitId / clipEnterId)
 };
 
@@ -1130,7 +1131,7 @@ struct ClipVert {
 int clipPolygonAgainstPlane(
     const ClipVert* inVerts,
     int inCount,
-    const Vec3& planeNormal,
+    const cyskalyr::Vec3& planeNormal,
     float planeOffset,
     uint32_t planeIndex,
     ClipVert* outVerts) noexcept {
@@ -1138,11 +1139,11 @@ int clipPolygonAgainstPlane(
     if (inCount <= 0) return 0;
 
     ClipVert prev = inVerts[inCount - 1];
-    float prevDist = planeNormal.dot(prev.p) - planeOffset;
+    float prevDist = cyskalyr::dot(planeNormal, prev.p) - planeOffset;
 
     for (int i = 0; i < inCount; ++i) {
         const ClipVert cur = inVerts[i];
-        const float curDist = planeNormal.dot(cur.p) - planeOffset;
+        const float curDist = cyskalyr::dot(planeNormal, cur.p) - planeOffset;
         const bool prevIn = prevDist <= 0.0f;
         const bool curIn = curDist <= 0.0f;
 
@@ -1170,13 +1171,13 @@ int clipPolygonAgainstPlane(
 int clipAgainstReference(
     const ClipVert* ref,
     int refCount,
-    const Vec3& refN,
+    const cyskalyr::Vec3& refN,
     const ClipVert* inc,
     int incCount,
     ClipVert* bufA,
     ClipVert* bufB,
     const ClipVert** outPoly) noexcept {
-    Vec3 centroid = Vec3::zero();
+    cyskalyr::Vec3 centroid = cyskalyr::Vec3::zero();
     for (int i = 0; i < refCount; ++i) {
         centroid += ref[i].p;
     }
@@ -1189,17 +1190,17 @@ int clipAgainstReference(
     ClipVert* nxt = bufB;
     int count = incCount;
     for (int e = 0; e < refCount && count > 0; ++e) {
-        const Vec3& p0 = ref[e].p;
-        const Vec3& p1 = ref[(e + 1) % refCount].p;
-        Vec3 edgeN = (p1 - p0).cross(refN);
-        const float lenSq = edgeN.lengthSq();
+        const cyskalyr::Vec3& p0 = ref[e].p;
+        const cyskalyr::Vec3& p1 = ref[(e + 1) % refCount].p;
+        cyskalyr::Vec3 edgeN = cyskalyr::cross(p1 - p0, refN);
+        const float lenSq = cyskalyr::lengthSquared(edgeN);
         if (lenSq <= kLengthSqEpsilon) continue;
         edgeN = edgeN * (1.0f / cyskalyr::sqrt(lenSq));
         // Winding-independent: the side plane normal must point away from the polygon interior.
-        if (edgeN.dot(centroid - p0) > 0.0f) {
+        if (cyskalyr::dot(edgeN, centroid - p0) > 0.0f) {
             edgeN = -edgeN;
         }
-        count = clipPolygonAgainstPlane(cur, count, edgeN, edgeN.dot(p0), static_cast<uint32_t>(e), nxt);
+        count = clipPolygonAgainstPlane(cur, count, edgeN, cyskalyr::dot(edgeN, p0), static_cast<uint32_t>(e), nxt);
         std::swap(cur, nxt);
     }
     *outPoly = cur;
@@ -1208,30 +1209,30 @@ int clipAgainstReference(
 
 // Box face (in an arbitrary frame) whose outward normal is most aligned with dir.
 int boxFacePolygon(
-    const Vec3& he,
+    const cyskalyr::Vec3& he,
     const Transform& tf,
-    const Vec3& dir,
+    const cyskalyr::Vec3& dir,
     ClipVert outPoly[4],
-    Vec3& outFaceNormal,
+    cyskalyr::Vec3& outFaceNormal,
     float& outFaceOffset,
     uint32_t& outFaceId) noexcept {
-    const Mat3 rot = tf.rotation.toMat3();
+    const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(tf.rotation);
     int bestAx = 0;
     float bestDot = -2.0f;
     float bestSign = 1.0f;
     for (int i = 0; i < 3; ++i) {
-        const float d = rot.column(i).dot(dir);
+        const float d = cyskalyr::dot(rot[i], dir);
         if (d > bestDot) { bestDot = d; bestAx = i; bestSign = 1.0f; }
         if (-d > bestDot) { bestDot = -d; bestAx = i; bestSign = -1.0f; }
     }
-    outFaceNormal = rot.column(bestAx) * bestSign;
-    outFaceOffset = tf.position.dot(outFaceNormal) + he[bestAx];
+    outFaceNormal = rot[bestAx] * bestSign;
+    outFaceOffset = cyskalyr::dot(tf.position, outFaceNormal) + he[bestAx];
     outFaceId = static_cast<uint32_t>(bestAx * 2 + (bestSign > 0.0f ? 0 : 1));
     const int uAx = (bestAx + 1) % 3;
     const int vAx = (bestAx + 2) % 3;
-    const Vec3 c = tf.position + outFaceNormal * he[bestAx];
-    const Vec3 u = rot.column(uAx) * he[uAx];
-    const Vec3 v = rot.column(vAx) * he[vAx];
+    const cyskalyr::Vec3 c = tf.position + outFaceNormal * he[bestAx];
+    const cyskalyr::Vec3 u = rot[uAx] * he[uAx];
+    const cyskalyr::Vec3 v = rot[vAx] * he[vAx];
     outPoly[0] = {c - u - v, clipVertexId(0)};
     outPoly[1] = {c + u - v, clipVertexId(1)};
     outPoly[2] = {c + u + v, clipVertexId(2)};
@@ -1249,25 +1250,25 @@ bool collideBoxBox(
     const Transform& tfB,
     float specDist,
     ContactManifold& out) noexcept {
-    const Mat3 rotA = tfA.rotation.toMat3();
-    const Mat3 rotB = tfB.rotation.toMat3();
-    const Vec3 extA = boxA.halfExtents();
-    const Vec3 extB = boxB.halfExtents();
-    const Vec3 d = tfB.position - tfA.position;
+    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
+    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
+    const cyskalyr::Vec3 extA = boxA.halfExtents();
+    const cyskalyr::Vec3 extB = boxB.halfExtents();
+    const cyskalyr::Vec3 d = tfB.position - tfA.position;
 
-    auto projectExtent = [](const Mat3& rot, const Vec3& ext, const Vec3& axis) noexcept -> float {
-        return cyskalyr::abs(rot.c0.dot(axis)) * ext.x
-             + cyskalyr::abs(rot.c1.dot(axis)) * ext.y
-             + cyskalyr::abs(rot.c2.dot(axis)) * ext.z;
+    auto projectExtent = [](const cyskalyr::Mat3& rot, const cyskalyr::Vec3& ext, const cyskalyr::Vec3& axis) noexcept -> float {
+        return cyskalyr::abs(cyskalyr::dot(rot.c0, axis)) * ext.x
+             + cyskalyr::abs(cyskalyr::dot(rot.c1, axis)) * ext.y
+             + cyskalyr::abs(cyskalyr::dot(rot.c2, axis)) * ext.z;
     };
 
     float maxSep = -std::numeric_limits<float>::max();
     int bestAxis = -1; // 0..2: face A, 3..5: face B, 6..14: edge-edge
-    Vec3 bestNormal = Vec3::unitZ();
+    cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     for (int i = 0; i < 3; ++i) {
-        Vec3 axis = rotA.column(i);
-        const float centerDist = d.dot(axis);
+        cyskalyr::Vec3 axis = rotA[i];
+        const float centerDist = cyskalyr::dot(d, axis);
         if (centerDist < 0.0f) axis = -axis;
         const float sep = cyskalyr::abs(centerDist) - (extA[i] + projectExtent(rotB, extB, axis));
         if (sep > specDist) return false;
@@ -1279,8 +1280,8 @@ bool collideBoxBox(
     }
 
     for (int i = 0; i < 3; ++i) {
-        Vec3 axis = rotB.column(i);
-        const float centerDist = d.dot(axis);
+        cyskalyr::Vec3 axis = rotB[i];
+        const float centerDist = cyskalyr::dot(d, axis);
         if (centerDist < 0.0f) axis = -axis;
         const float sep = cyskalyr::abs(centerDist) - (projectExtent(rotA, extA, axis) + extB[i]);
         if (sep > specDist) return false;
@@ -1294,12 +1295,12 @@ bool collideBoxBox(
     const float bestFaceSep = maxSep;
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) {
-            Vec3 axis = rotA.column(i).cross(rotB.column(j));
-            const float lenSq = axis.lengthSq();
+            cyskalyr::Vec3 axis = cyskalyr::cross(rotA[i], rotB[j]);
+            const float lenSq = cyskalyr::lengthSquared(axis);
             if (lenSq <= 1e-6f) continue;
             axis = axis * (1.0f / cyskalyr::sqrt(lenSq));
-            if (d.dot(axis) < 0.0f) axis = -axis;
-            const float sep = cyskalyr::abs(d.dot(axis))
+            if (cyskalyr::dot(d, axis) < 0.0f) axis = -axis;
+            const float sep = cyskalyr::abs(cyskalyr::dot(d, axis))
                 - (projectExtent(rotA, extA, axis) + projectExtent(rotB, extB, axis));
             if (sep > specDist) return false;
             if (sep > maxSep && sep > bestFaceSep + 0.5f) { // cm
@@ -1316,22 +1317,22 @@ bool collideBoxBox(
         const int edgeA = (bestAxis - 6) / 3;
         const int edgeB = (bestAxis - 6) % 3;
 
-        Vec3 ptA = tfA.position;
+        cyskalyr::Vec3 ptA = tfA.position;
         for (int k = 0; k < 3; ++k) {
             if (k == edgeA) continue;
-            const Vec3 ax = rotA.column(k);
-            ptA += ax * ((ax.dot(bestNormal) >= 0.0f) ? extA[k] : -extA[k]);
+            const cyskalyr::Vec3 ax = rotA[k];
+            ptA += ax * ((cyskalyr::dot(ax, bestNormal) >= 0.0f) ? extA[k] : -extA[k]);
         }
-        Vec3 ptB = tfB.position;
+        cyskalyr::Vec3 ptB = tfB.position;
         for (int k = 0; k < 3; ++k) {
             if (k == edgeB) continue;
-            const Vec3 ax = rotB.column(k);
-            ptB += ax * ((ax.dot(bestNormal) <= 0.0f) ? extB[k] : -extB[k]);
+            const cyskalyr::Vec3 ax = rotB[k];
+            ptB += ax * ((cyskalyr::dot(ax, bestNormal) <= 0.0f) ? extB[k] : -extB[k]);
         }
 
-        const Vec3 dirA = rotA.column(edgeA) * extA[edgeA];
-        const Vec3 dirB = rotB.column(edgeB) * extB[edgeB];
-        Vec3 cA, cB;
+        const cyskalyr::Vec3 dirA = rotA[edgeA] * extA[edgeA];
+        const cyskalyr::Vec3 dirB = rotB[edgeB] * extB[edgeB];
+        cyskalyr::Vec3 cA, cB;
         closestPointsOnSegments(ptA - dirA, ptA + dirA, ptB - dirB, ptB + dirB, cA, cB);
         pushPoint(out, cA, cB, maxSep, makeFeature(kFeatEdge, 0, static_cast<uint32_t>(bestAxis)));
         return true;
@@ -1340,27 +1341,27 @@ bool collideBoxBox(
     const bool refIsA = (bestAxis < 3);
     const Transform& tfRef = refIsA ? tfA : tfB;
     const Transform& tfInc = refIsA ? tfB : tfA;
-    const Mat3& rotRef = refIsA ? rotA : rotB;
-    const Mat3& rotInc = refIsA ? rotB : rotA;
-    const Vec3& extRef = refIsA ? extA : extB;
-    const Vec3& extInc = refIsA ? extB : extA;
+    const cyskalyr::Mat3& rotRef = refIsA ? rotA : rotB;
+    const cyskalyr::Mat3& rotInc = refIsA ? rotB : rotA;
+    const cyskalyr::Vec3& extRef = refIsA ? extA : extB;
+    const cyskalyr::Vec3& extInc = refIsA ? extB : extA;
     const int refAxisIdx = refIsA ? bestAxis : (bestAxis - 3);
-    const Vec3 refNormal = refIsA ? bestNormal : -bestNormal;
+    const cyskalyr::Vec3 refNormal = refIsA ? bestNormal : -bestNormal;
 
     int incAxis = 0;
     float minDot = std::numeric_limits<float>::max();
     float incSign = 1.0f;
     for (int i = 0; i < 3; ++i) {
-        const float dPos = rotInc.column(i).dot(refNormal);
+        const float dPos = cyskalyr::dot(rotInc[i], refNormal);
         if (dPos < minDot) { minDot = dPos; incAxis = i; incSign = 1.0f; }
         if (-dPos < minDot) { minDot = -dPos; incAxis = i; incSign = -1.0f; }
     }
 
     const int incU = (incAxis + 1) % 3;
     const int incV = (incAxis + 2) % 3;
-    const Vec3 incCenter = tfInc.position + rotInc.column(incAxis) * (incSign * extInc[incAxis]);
-    const Vec3 uVec = rotInc.column(incU) * extInc[incU];
-    const Vec3 vVec = rotInc.column(incV) * extInc[incV];
+    const cyskalyr::Vec3 incCenter = tfInc.position + rotInc[incAxis] * (incSign * extInc[incAxis]);
+    const cyskalyr::Vec3 uVec = rotInc[incU] * extInc[incU];
+    const cyskalyr::Vec3 vVec = rotInc[incV] * extInc[incV];
 
     // 4 incident vertices + 4 clip planes => at most 8 vertices.
     ClipVert polyA[16];
@@ -1373,10 +1374,10 @@ bool collideBoxBox(
 
     const int refU = (refAxisIdx + 1) % 3;
     const int refV = (refAxisIdx + 2) % 3;
-    const Vec3 refUAxis = rotRef.column(refU);
-    const Vec3 refVAxis = rotRef.column(refV);
-    const float refCenterU = tfRef.position.dot(refUAxis);
-    const float refCenterV = tfRef.position.dot(refVAxis);
+    const cyskalyr::Vec3 refUAxis = rotRef[refU];
+    const cyskalyr::Vec3 refVAxis = rotRef[refV];
+    const float refCenterU = cyskalyr::dot(tfRef.position, refUAxis);
+    const float refCenterV = cyskalyr::dot(tfRef.position, refVAxis);
 
     count = clipPolygonAgainstPlane(polyA, count, refUAxis, refCenterU + extRef[refU], 0u, polyB);
     count = clipPolygonAgainstPlane(polyB, count, -refUAxis, -refCenterU + extRef[refU], 1u, polyA);
@@ -1385,11 +1386,11 @@ bool collideBoxBox(
 
     const uint32_t faces = (static_cast<uint32_t>(bestAxis) << 6)
         | static_cast<uint32_t>(incAxis * 2 + (incSign > 0.0f ? 0 : 1));
-    const float refPlaneOffset = tfRef.position.dot(refNormal) + extRef[refAxisIdx];
+    const float refPlaneOffset = cyskalyr::dot(tfRef.position, refNormal) + extRef[refAxisIdx];
     for (int i = 0; i < count; ++i) {
-        const float sep = refNormal.dot(polyA[i].p) - refPlaneOffset;
+        const float sep = cyskalyr::dot(refNormal, polyA[i].p) - refPlaneOffset;
         if (sep <= specDist) {
-            const Vec3 projOnRef = polyA[i].p - refNormal * sep;
+            const cyskalyr::Vec3 projOnRef = polyA[i].p - refNormal * sep;
             if (refIsA) {
                 pushPoint(out, projOnRef, polyA[i].p, sep, makeFeature(kFeatBoxFace, faces, polyA[i].id));
             } else {
@@ -1409,7 +1410,7 @@ bool collideBoxBox(
 struct ConvexView {
     const Shape* shape = nullptr;
     Transform tf = Transform::identity();
-    const Vec3* tri = nullptr;
+    const cyskalyr::Vec3* tri = nullptr;
 
     [[nodiscard]] bool isTriangle() const noexcept { return tri != nullptr; }
     [[nodiscard]] bool isPolytope() const noexcept {
@@ -1428,23 +1429,23 @@ struct ConvexView {
 // Face of a polytope view whose outward normal is most aligned with dir. Returns vertex count (0 if none).
 int extractFace(
     const ConvexView& v,
-    const Vec3& dir,
+    const cyskalyr::Vec3& dir,
     ClipVert* outPoly,
-    Vec3& outN,
+    cyskalyr::Vec3& outN,
     float& outOff,
     uint32_t& outFaceId) noexcept {
     if (v.tri) {
-        Vec3 n = (v.tri[1] - v.tri[0]).cross(v.tri[2] - v.tri[0]);
-        const float lenSq = n.lengthSq();
+        cyskalyr::Vec3 n = cyskalyr::cross(v.tri[1] - v.tri[0], v.tri[2] - v.tri[0]);
+        const float lenSq = cyskalyr::lengthSquared(n);
         if (lenSq <= 1e-4f) return 0; // cm^4
         n = n * (1.0f / cyskalyr::sqrt(lenSq));
         outFaceId = 0;
-        if (n.dot(dir) < 0.0f) {
+        if (cyskalyr::dot(n, dir) < 0.0f) {
             n = -n;
             outFaceId = 1;
         }
         outN = n;
-        outOff = n.dot(v.tri[0]);
+        outOff = cyskalyr::dot(n, v.tri[0]);
         for (int k = 0; k < 3; ++k) {
             outPoly[k] = {v.tri[k], clipVertexId(static_cast<uint32_t>(k))};
         }
@@ -1458,16 +1459,16 @@ int extractFace(
     if (t == ShapeType::ConvexHull) {
         const auto& hull = static_cast<const ConvexHullShape&>(*v.shape);
         if (hull.faces().empty()) return 0;
-        const Vec3 localTarget = v.tf.inverseTransformDir(dir);
+        const cyskalyr::Vec3 localTarget = v.tf.inverseTransformDir(dir);
         size_t bestIdx = 0;
         float bestDot = -std::numeric_limits<float>::max();
         for (size_t i = 0; i < hull.faces().size(); ++i) {
-            const float d = hull.faces()[i].normal.dot(localTarget);
+            const float d = cyskalyr::dot(hull.faces()[i].normal, localTarget);
             if (d > bestDot) { bestDot = d; bestIdx = i; }
         }
         const auto& face = hull.faces()[bestIdx];
         if (face.indexCount < 3) return 0;
-        outN = v.tf.transformDir(face.normal).normalized(dir);
+        outN = cyskalyr::normalizeOr(v.tf.transformDir(face.normal), dir, 1e-6f);
         const uint32_t total = face.indexCount;
         const uint32_t cnt = (std::min)(total, static_cast<uint32_t>(kMaxFaceVerts));
         for (uint32_t k = 0; k < cnt; ++k) {
@@ -1478,7 +1479,7 @@ int extractFace(
             const uint32_t vi = hull.faceIndices()[face.firstIndex + src];
             outPoly[k] = {v.tf.transformPoint(hull.vertices()[vi]), clipVertexId(k)};
         }
-        outOff = outN.dot(outPoly[0].p);
+        outOff = cyskalyr::dot(outN, outPoly[0].p);
         outFaceId = static_cast<uint32_t>(bestIdx);
         return static_cast<int>(cnt);
     }
@@ -1489,13 +1490,13 @@ int extractFace(
 bool buildPolytopeManifold(
     const ConvexView& A,
     const ConvexView& B,
-    const Vec3& n,
+    const cyskalyr::Vec3& n,
     float specDist,
     bool preferB,
     ContactManifold& out) noexcept {
     ClipVert faceA[kMaxFaceVerts];
     ClipVert faceB[kMaxFaceVerts];
-    Vec3 nA{}, nB{};
+    cyskalyr::Vec3 nA{}, nB{};
     float offA = 0.0f, offB = 0.0f;
     uint32_t idA = 0, idB = 0;
     const int cntA = extractFace(A, n, faceA, nA, offA, idA);
@@ -1503,8 +1504,8 @@ bool buildPolytopeManifold(
     if (cntA < 3 || cntB < 3) {
         return false;
     }
-    const float alignA = nA.dot(n);
-    const float alignB = -nB.dot(n);
+    const float alignA = cyskalyr::dot(nA, n);
+    const float alignB = -cyskalyr::dot(nB, n);
     constexpr float kMinAlign = 0.7f;   // below ~45 degrees this is an edge contact
     constexpr float kRefBias = 0.02f;   // deterministic preference to avoid ref-face flip-flop
     const bool refIsA = preferB ? (alignA > alignB + kRefBias) : (alignA + kRefBias >= alignB);
@@ -1515,7 +1516,7 @@ bool buildPolytopeManifold(
 
     const ClipVert* ref = refIsA ? faceA : faceB;
     const int refCnt = refIsA ? cntA : cntB;
-    const Vec3 refN = refIsA ? nA : nB;
+    const cyskalyr::Vec3 refN = refIsA ? nA : nB;
     const float refOff = refIsA ? offA : offB;
     const ClipVert* inc = refIsA ? faceB : faceA;
     const int incCnt = refIsA ? cntB : cntA;
@@ -1533,9 +1534,9 @@ bool buildPolytopeManifold(
     ContactManifold m{};
     m.normal = refIsA ? refN : -refN;
     for (int i = 0; i < resCnt; ++i) {
-        const float sep = refN.dot(res[i].p) - refOff;
+        const float sep = cyskalyr::dot(refN, res[i].p) - refOff;
         if (sep > specDist) continue;
-        const Vec3 onRef = res[i].p - refN * sep;
+        const cyskalyr::Vec3 onRef = res[i].p - refN * sep;
         if (refIsA) {
             pushPoint(m, onRef, res[i].p, sep, makeFeature(kind, faces, res[i].id));
         } else {
@@ -1554,31 +1555,31 @@ bool buildCapsuleFaceManifold(
     const ConvexView& capV,
     const ConvexView& polyV,
     bool capsuleIsA,
-    const Vec3& nAtoB,
+    const cyskalyr::Vec3& nAtoB,
     float specDist,
     ContactManifold& out) noexcept {
     const auto& cap = static_cast<const CapsuleShape&>(*capV.shape);
-    const Vec3 c0 = capV.tf.transformPoint({0.0f, 0.0f, -cap.halfHeight()});
-    const Vec3 c1 = capV.tf.transformPoint({0.0f, 0.0f, cap.halfHeight()});
-    const Vec3 seg = c1 - c0;
-    const float segLenSq = seg.lengthSq();
+    const cyskalyr::Vec3 c0 = capV.tf.transformPoint({0.0f, 0.0f, -cap.halfHeight()});
+    const cyskalyr::Vec3 c1 = capV.tf.transformPoint({0.0f, 0.0f, cap.halfHeight()});
+    const cyskalyr::Vec3 seg = c1 - c0;
+    const float segLenSq = cyskalyr::lengthSquared(seg);
     if (segLenSq <= 1e-4f) { // cm^2
         return false;
     }
-    const Vec3 towardCapsule = capsuleIsA ? -nAtoB : nAtoB;
+    const cyskalyr::Vec3 towardCapsule = capsuleIsA ? -nAtoB : nAtoB;
     ClipVert face[kMaxFaceVerts];
-    Vec3 faceN{};
+    cyskalyr::Vec3 faceN{};
     float faceOff = 0.0f;
     uint32_t faceId = 0;
     const int cnt = extractFace(polyV, towardCapsule, face, faceN, faceOff, faceId);
-    if (cnt < 3 || faceN.dot(towardCapsule) < 0.95f) {
+    if (cnt < 3 || cyskalyr::dot(faceN, towardCapsule) < 0.95f) {
         return false;
     }
-    if (cyskalyr::abs(seg.dot(faceN)) > 0.3f * cyskalyr::sqrt(segLenSq)) {
+    if (cyskalyr::abs(cyskalyr::dot(seg, faceN)) > 0.3f * cyskalyr::sqrt(segLenSq)) {
         return false; // not lying on the face: the single closest point is the right manifold
     }
 
-    Vec3 centroid = Vec3::zero();
+    cyskalyr::Vec3 centroid = cyskalyr::Vec3::zero();
     for (int i = 0; i < cnt; ++i) centroid += face[i].p;
     centroid = centroid * (1.0f / static_cast<float>(cnt));
 
@@ -1587,16 +1588,16 @@ bool buildCapsuleFaceManifold(
     uint32_t id0 = clipVertexId(0);
     uint32_t id1 = clipVertexId(1);
     for (int e = 0; e < cnt; ++e) {
-        const Vec3& p0 = face[e].p;
-        const Vec3& p1 = face[(e + 1) % cnt].p;
-        Vec3 en = (p1 - p0).cross(faceN);
-        const float lenSq = en.lengthSq();
+        const cyskalyr::Vec3& p0 = face[e].p;
+        const cyskalyr::Vec3& p1 = face[(e + 1) % cnt].p;
+        cyskalyr::Vec3 en = cyskalyr::cross(p1 - p0, faceN);
+        const float lenSq = cyskalyr::lengthSquared(en);
         if (lenSq <= kLengthSqEpsilon) continue;
         en = en * (1.0f / cyskalyr::sqrt(lenSq));
-        if (en.dot(centroid - p0) > 0.0f) en = -en;
-        const float off = en.dot(p0);
-        const float f0 = en.dot(c0) - off;
-        const float f1 = en.dot(c1) - off;
+        if (cyskalyr::dot(en, centroid - p0) > 0.0f) en = -en;
+        const float off = cyskalyr::dot(en, p0);
+        const float f0 = cyskalyr::dot(en, c0) - off;
+        const float f1 = cyskalyr::dot(en, c1) - off;
         if (f0 > 0.0f && f1 > 0.0f) {
             return false;
         }
@@ -1618,12 +1619,12 @@ bool buildCapsuleFaceManifold(
     const float ts[2] = {t0, t1};
     const uint32_t ids[2] = {id0, id1};
     for (int k = 0; k < 2; ++k) {
-        const Vec3 core = c0 + seg * ts[k];
-        const float planeDist = faceN.dot(core) - faceOff;
+        const cyskalyr::Vec3 core = c0 + seg * ts[k];
+        const float planeDist = cyskalyr::dot(faceN, core) - faceOff;
         const float sep = planeDist - cap.radius();
         if (sep > specDist) continue;
-        const Vec3 onCapsule = core - faceN * cap.radius();
-        const Vec3 onPoly = core - faceN * planeDist;
+        const cyskalyr::Vec3 onCapsule = core - faceN * cap.radius();
+        const cyskalyr::Vec3 onPoly = core - faceN * planeDist;
         if (capsuleIsA) {
             pushPoint(m, onCapsule, onPoly, sep, makeFeature(kFeatCapsuleFace, faces, ids[k]));
         } else {
@@ -1650,7 +1651,7 @@ bool collideConvexGeneral(
     if (dr.separation > specDist) {
         return false;
     }
-    const Vec3 n = dr.normal;
+    const cyskalyr::Vec3 n = dr.normal;
 
     if (A.isPolytope() && B.isPolytope()) {
         if (buildPolytopeManifold(A, B, n, specDist, preferB, out)) {
@@ -1674,20 +1675,21 @@ bool collideConvexGeneral(
     if (A.isCylinder() || B.isCylinder()) {
         const GjkConvex fa = A.full();
         const GjkConvex fb = B.full();
-        Vec3 t1, t2;
-        computeOrthonormalBasis(n, t1, t2);
+        const cyskalyr::OrthonormalBasis basis = cyskalyr::stableOrthonormalBasis(n);
+        const cyskalyr::Vec3 t1 = basis.tangent;
+        const cyskalyr::Vec3 t2 = basis.bitangent;
         const float eps = 0.04f;
-        const Vec3 pertDirs[4] = {
-            (n + t1 * eps).normalized(),
-            (n - t1 * eps).normalized(),
-            (n + t2 * eps).normalized(),
-            (n - t2 * eps).normalized(),
+        const cyskalyr::Vec3 pertDirs[4] = {
+            cyskalyr::normalizeOr(n + t1 * eps, cyskalyr::Vec3::zero(), 1e-6f),
+            cyskalyr::normalizeOr(n - t1 * eps, cyskalyr::Vec3::zero(), 1e-6f),
+            cyskalyr::normalizeOr(n + t2 * eps, cyskalyr::Vec3::zero(), 1e-6f),
+            cyskalyr::normalizeOr(n - t2 * eps, cyskalyr::Vec3::zero(), 1e-6f),
         };
         const float depth = (cyskalyr::max)(0.0f, -dr.separation);
         for (int k = 0; k < 4; ++k) {
-            const Vec3 pA = fa.support(pertDirs[k]);
-            const Vec3 pB = fb.support(-pertDirs[k]);
-            const float sep = (pB - pA).dot(n);
+            const cyskalyr::Vec3 pA = fa.support(pertDirs[k]);
+            const cyskalyr::Vec3 pB = fb.support(-pertDirs[k]);
+            const float sep = cyskalyr::dot(pB - pA, n);
             if (sep <= specDist && sep >= -depth - 5.0f) { // cm
                 pushPoint(out, pA, pA + n * sep, sep, makeFeature(kFeatSampled, 0, static_cast<uint32_t>(k)));
             }
@@ -1759,32 +1761,32 @@ bool collideConvexPair(
 bool collideBoxTriangle(
     const BoxShape& box,
     const Transform& tfBox,
-    const Vec3 w[3],
+    const cyskalyr::Vec3 w[3],
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 e = box.halfExtents();
-    const Vec3 t[3] = {
+    const cyskalyr::Vec3 e = box.halfExtents();
+    const cyskalyr::Vec3 t[3] = {
         tfBox.inverseTransformPoint(w[0]),
         tfBox.inverseTransformPoint(w[1]),
         tfBox.inverseTransformPoint(w[2]),
     };
-    Vec3 triN = (t[1] - t[0]).cross(t[2] - t[0]);
-    const float triNLenSq = triN.lengthSq();
+    cyskalyr::Vec3 triN = cyskalyr::cross(t[1] - t[0], t[2] - t[0]);
+    const float triNLenSq = cyskalyr::lengthSquared(triN);
     if (triNLenSq <= 1e-4f) { // cm^4
         return false;
     }
     triN = triN * (1.0f / cyskalyr::sqrt(triNLenSq));
-    auto radiusOn = [&](const Vec3& ax) noexcept {
+    auto radiusOn = [&](const cyskalyr::Vec3& ax) noexcept {
         return e.x * cyskalyr::abs(ax.x) + e.y * cyskalyr::abs(ax.y) + e.z * cyskalyr::abs(ax.z);
     };
 
     // Axis 0: triangle normal, oriented from the box toward the triangle.
     int bestType = 0;
     int bestIdx = 0;
-    Vec3 bestAxis{};
+    cyskalyr::Vec3 bestAxis{};
     float best = 0.0f;
     {
-        const float d = triN.dot(t[0]);
+        const float d = cyskalyr::dot(triN, t[0]);
         bestAxis = (d >= 0.0f) ? triN : -triN;
         best = cyskalyr::abs(d) - radiusOn(triN);
         if (best > specDist) return false;
@@ -1801,25 +1803,25 @@ bool collideBoxTriangle(
             best = sep;
             bestType = 1;
             bestIdx = i;
-            bestAxis = Vec3::zero();
+            bestAxis = cyskalyr::Vec3::zero();
             bestAxis[i] = (sepPos >= sepNeg) ? 1.0f : -1.0f;
         }
     }
     // Axes 4..12: edge cross products.
     const float bestFaceSep = best;
     for (int i = 0; i < 3; ++i) {
-        Vec3 bAx = Vec3::zero();
+        cyskalyr::Vec3 bAx = cyskalyr::Vec3::zero();
         bAx[i] = 1.0f;
         for (int k = 0; k < 3; ++k) {
-            const Vec3 edge = t[(k + 1) % 3] - t[k];
-            Vec3 ax = bAx.cross(edge);
-            const float lenSq = ax.lengthSq();
-            if (lenSq <= 1e-6f * edge.lengthSq()) continue;
+            const cyskalyr::Vec3 edge = t[(k + 1) % 3] - t[k];
+            cyskalyr::Vec3 ax = cyskalyr::cross(bAx, edge);
+            const float lenSq = cyskalyr::lengthSquared(ax);
+            if (lenSq <= 1e-6f * cyskalyr::lengthSquared(edge)) continue;
             ax = ax * (1.0f / cyskalyr::sqrt(lenSq));
             const float r = radiusOn(ax);
-            const float p0 = ax.dot(t[0]);
-            const float p1 = ax.dot(t[1]);
-            const float p2 = ax.dot(t[2]);
+            const float p0 = cyskalyr::dot(ax, t[0]);
+            const float p1 = cyskalyr::dot(ax, t[1]);
+            const float p2 = cyskalyr::dot(ax, t[2]);
             const float mn = (cyskalyr::min)(p0, (cyskalyr::min)(p1, p2));
             const float mx = (cyskalyr::max)(p0, (cyskalyr::max)(p1, p2));
             const float sepPos = mn - r;
@@ -1836,22 +1838,22 @@ bool collideBoxTriangle(
     }
 
     ContactManifold m{};
-    m.normal = tfBox.transformDir(bestAxis).normalized(Vec3::unitZ());
-    const uint32_t triSide = (triN.dot(bestAxis) <= 0.0f) ? 0u : 1u;
+    m.normal = cyskalyr::normalizeOr(tfBox.transformDir(bestAxis), cyskalyr::Vec3::unitZ(), 1e-6f);
+    const uint32_t triSide = (cyskalyr::dot(triN, bestAxis) <= 0.0f) ? 0u : 1u;
 
     if (bestType == 2) {
         const int i = bestIdx / 3;
         const int k = bestIdx % 3;
-        Vec3 corner = Vec3::zero();
+        cyskalyr::Vec3 corner = cyskalyr::Vec3::zero();
         for (int a = 0; a < 3; ++a) {
             if (a == i) continue;
             corner[a] = (bestAxis[a] >= 0.0f) ? e[a] : -e[a];
         }
-        Vec3 half = Vec3::zero();
+        cyskalyr::Vec3 half = cyskalyr::Vec3::zero();
         half[i] = e[i];
-        Vec3 cA, cB;
+        cyskalyr::Vec3 cA, cB;
         closestPointsOnSegments(corner - half, corner + half, t[k], t[(k + 1) % 3], cA, cB);
-        const float sep = (cB - cA).dot(bestAxis);
+        const float sep = cyskalyr::dot(cB - cA, bestAxis);
         pushPoint(m, tfBox.transformPoint(cA), tfBox.transformPoint(cB), sep,
                   makeFeature(kFeatEdge, 0, static_cast<uint32_t>(bestIdx)));
         out = m;
@@ -1865,18 +1867,18 @@ bool collideBoxTriangle(
 
     if (bestType == 0) {
         // Reference = triangle face (outward toward the box = -bestAxis); incident = box face toward triangle.
-        const Vec3 refN = -bestAxis;
+        const cyskalyr::Vec3 refN = -bestAxis;
         ClipVert boxFace[4];
-        Vec3 faceN{};
+        cyskalyr::Vec3 faceN{};
         float faceOff = 0.0f;
         uint32_t faceId = 0;
         (void)boxFacePolygon(e, Transform::identity(), bestAxis, boxFace, faceN, faceOff, faceId);
         const ClipVert triPoly[3] = {{t[0], clipVertexId(0)}, {t[1], clipVertexId(1)}, {t[2], clipVertexId(2)}};
         resCnt = clipAgainstReference(triPoly, 3, refN, boxFace, 4, bufA, bufB, &res);
-        const float refOff = refN.dot(t[0]);
+        const float refOff = cyskalyr::dot(refN, t[0]);
         const uint32_t faces = (triSide << 6) | faceId;
         for (int r = 0; r < resCnt; ++r) {
-            const float sep = refN.dot(res[r].p) - refOff;
+            const float sep = cyskalyr::dot(refN, res[r].p) - refOff;
             if (sep > specDist) continue;
             pushPoint(m, tfBox.transformPoint(res[r].p), tfBox.transformPoint(res[r].p - refN * sep), sep,
                       makeFeature(kFeatPolyRefB, faces, res[r].id));
@@ -1884,7 +1886,7 @@ bool collideBoxTriangle(
     } else {
         // Reference = box face (outward = bestAxis); incident = the triangle.
         ClipVert boxFace[4];
-        Vec3 faceN{};
+        cyskalyr::Vec3 faceN{};
         float faceOff = 0.0f;
         uint32_t faceId = 0;
         (void)boxFacePolygon(e, Transform::identity(), bestAxis, boxFace, faceN, faceOff, faceId);
@@ -1892,7 +1894,7 @@ bool collideBoxTriangle(
         resCnt = clipAgainstReference(boxFace, 4, faceN, triPoly, 3, bufA, bufB, &res);
         const uint32_t faces = (faceId << 6) | triSide;
         for (int r = 0; r < resCnt; ++r) {
-            const float sep = faceN.dot(res[r].p) - faceOff;
+            const float sep = cyskalyr::dot(faceN, res[r].p) - faceOff;
             if (sep > specDist) continue;
             pushPoint(m, tfBox.transformPoint(res[r].p - faceN * sep), tfBox.transformPoint(res[r].p), sep,
                       makeFeature(kFeatPolyRefA, faces, res[r].id));
@@ -1910,42 +1912,42 @@ bool collideBoxTriangle(
 int collideCapsuleTriangle(
     const CapsuleShape& cap,
     const Transform& tfC,
-    const Vec3 w[3],
+    const cyskalyr::Vec3 w[3],
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3 p0 = tfC.transformPoint({0.0f, 0.0f, -cap.halfHeight()});
-    const Vec3 p1 = tfC.transformPoint({0.0f, 0.0f, cap.halfHeight()});
+    const cyskalyr::Vec3 p0 = tfC.transformPoint({0.0f, 0.0f, -cap.halfHeight()});
+    const cyskalyr::Vec3 p1 = tfC.transformPoint({0.0f, 0.0f, cap.halfHeight()});
     const float r = cap.radius();
-    Vec3 triN = (w[1] - w[0]).cross(w[2] - w[0]);
-    const float lenSq = triN.lengthSq();
+    cyskalyr::Vec3 triN = cyskalyr::cross(w[1] - w[0], w[2] - w[0]);
+    const float lenSq = cyskalyr::lengthSquared(triN);
     if (lenSq <= 1e-4f) { // cm^4
         return 0;
     }
     triN = triN * (1.0f / cyskalyr::sqrt(lenSq));
 
-    const float dA = (p0 - w[0]).dot(triN);
-    const float dB = (p1 - w[0]).dot(triN);
+    const float dA = cyskalyr::dot(p0 - w[0], triN);
+    const float dB = cyskalyr::dot(p1 - w[0], triN);
     if (dA * dB < 0.0f) {
-        const Vec3 x = p0 + (p1 - p0) * (dA / (dA - dB));
+        const cyskalyr::Vec3 x = p0 + (p1 - p0) * (dA / (dA - dB));
         uint8_t fm = 0;
-        const Vec3 q = closestPointOnTriangle(x, w[0], w[1], w[2], fm);
-        if (fm == 0u || (q - x).lengthSq() <= kLengthSqEpsilon) {
+        const cyskalyr::Vec3 q = closestPointOnTriangle(x, w[0], w[1], w[2], fm);
+        if (fm == 0u || cyskalyr::lengthSquared(q - x) <= kLengthSqEpsilon) {
             return -1;
         }
     }
 
     float bestSq = std::numeric_limits<float>::max();
-    Vec3 cs{}, ct{};
-    for (const Vec3& p : {p0, p1}) {
+    cyskalyr::Vec3 cs{}, ct{};
+    for (const cyskalyr::Vec3& p : {p0, p1}) {
         uint8_t fm = 0;
-        const Vec3 q = closestPointOnTriangle(p, w[0], w[1], w[2], fm);
-        const float d2 = (q - p).lengthSq();
+        const cyskalyr::Vec3 q = closestPointOnTriangle(p, w[0], w[1], w[2], fm);
+        const float d2 = cyskalyr::lengthSquared(q - p);
         if (d2 < bestSq) { bestSq = d2; cs = p; ct = q; }
     }
     for (int k = 0; k < 3; ++k) {
-        Vec3 c1, c2;
+        cyskalyr::Vec3 c1, c2;
         closestPointsOnSegments(p0, p1, w[k], w[(k + 1) % 3], c1, c2);
-        const float d2 = (c2 - c1).lengthSq();
+        const float d2 = cyskalyr::lengthSquared(c2 - c1);
         if (d2 < bestSq) { bestSq = d2; cs = c1; ct = c2; }
     }
     const float maxD = r + specDist;
@@ -1956,28 +1958,28 @@ int collideCapsuleTriangle(
     if (dist <= 1e-3f) { // cm
         return -1;
     }
-    const Vec3 n = (ct - cs) * (1.0f / dist); // A (capsule) -> B (triangle)
+    const cyskalyr::Vec3 n = (ct - cs) * (1.0f / dist); // A (capsule) -> B (triangle)
 
     ContactManifold m{};
-    const Vec3 seg = p1 - p0;
-    const float segLenSq = seg.lengthSq();
-    const Vec3 refN = (triN.dot(cs - w[0]) >= 0.0f) ? triN : -triN; // triangle side facing the capsule
-    if (segLenSq > 1e-4f && cyskalyr::abs(seg.dot(refN)) < 0.3f * cyskalyr::sqrt(segLenSq) && (-n).dot(refN) > 0.95f) {
-        const Vec3 centroid = (w[0] + w[1] + w[2]) * (1.0f / 3.0f);
+    const cyskalyr::Vec3 seg = p1 - p0;
+    const float segLenSq = cyskalyr::lengthSquared(seg);
+    const cyskalyr::Vec3 refN = (cyskalyr::dot(triN, cs - w[0]) >= 0.0f) ? triN : -triN; // triangle side facing the capsule
+    if (segLenSq > 1e-4f && cyskalyr::abs(cyskalyr::dot(seg, refN)) < 0.3f * cyskalyr::sqrt(segLenSq) && cyskalyr::dot(-n, refN) > 0.95f) {
+        const cyskalyr::Vec3 centroid = (w[0] + w[1] + w[2]) * (1.0f / 3.0f);
         float t0 = 0.0f;
         float t1 = 1.0f;
         uint32_t id0 = clipVertexId(0);
         uint32_t id1 = clipVertexId(1);
         bool empty = false;
         for (int k = 0; k < 3 && !empty; ++k) {
-            Vec3 en = (w[(k + 1) % 3] - w[k]).cross(refN);
-            const float enLenSq = en.lengthSq();
+            cyskalyr::Vec3 en = cyskalyr::cross(w[(k + 1) % 3] - w[k], refN);
+            const float enLenSq = cyskalyr::lengthSquared(en);
             if (enLenSq <= kLengthSqEpsilon) continue;
             en = en * (1.0f / cyskalyr::sqrt(enLenSq));
-            if (en.dot(centroid - w[k]) > 0.0f) en = -en;
-            const float off = en.dot(w[k]);
-            const float f0 = en.dot(p0) - off;
-            const float f1 = en.dot(p1) - off;
+            if (cyskalyr::dot(en, centroid - w[k]) > 0.0f) en = -en;
+            const float off = cyskalyr::dot(en, w[k]);
+            const float f0 = cyskalyr::dot(en, p0) - off;
+            const float f1 = cyskalyr::dot(en, p1) - off;
             if (f0 > 0.0f && f1 > 0.0f) {
                 empty = true;
             } else if (f0 > 0.0f) {
@@ -1991,11 +1993,11 @@ int collideCapsuleTriangle(
         if (!empty && t0 <= t1) {
             const float ts[2] = {t0, t1};
             const uint32_t ids[2] = {id0, id1};
-            const uint32_t faces = (refN.dot(triN) > 0.0f) ? 0u : 1u;
+            const uint32_t faces = (cyskalyr::dot(refN, triN) > 0.0f) ? 0u : 1u;
             m.normal = -refN;
             for (int k = 0; k < 2; ++k) {
-                const Vec3 core = p0 + seg * ts[k];
-                const float planeDist = refN.dot(core - w[0]);
+                const cyskalyr::Vec3 core = p0 + seg * ts[k];
+                const float planeDist = cyskalyr::dot(refN, core - w[0]);
                 const float sep = planeDist - r;
                 if (sep > specDist) continue;
                 pushPoint(m, core - refN * r, core - refN * planeDist, sep, makeFeature(kFeatCapsuleFace, faces, ids[k]));
@@ -2013,15 +2015,15 @@ int collideCapsuleTriangle(
 bool collideConvexTriangle(
     const Shape& convex,
     const Transform& tfC,
-    const Vec3 w[3],
+    const cyskalyr::Vec3 w[3],
     uint8_t activeEdges,
     float specDist,
     ContactManifold& out) noexcept {
-    const Vec3& w0 = w[0];
-    const Vec3& w1 = w[1];
-    const Vec3& w2 = w[2];
-    const Vec3 triNormal = (w1 - w0).cross(w2 - w0).normalized();
-    if (triNormal.lengthSq() <= math::kSmallEpsilon) {
+    const cyskalyr::Vec3& w0 = w[0];
+    const cyskalyr::Vec3& w1 = w[1];
+    const cyskalyr::Vec3& w2 = w[2];
+    const cyskalyr::Vec3 triNormal = cyskalyr::normalizeOr(cyskalyr::cross(w1 - w0, w2 - w0), cyskalyr::Vec3::zero(), 1e-6f);
+    if (cyskalyr::lengthSquared(triNormal) <= math::kSmallEpsilon) {
         return false;
     }
 
@@ -2029,29 +2031,29 @@ bool collideConvexTriangle(
     if (convex.type() == ShapeType::Sphere) {
         const auto& sph = static_cast<const SphereShape&>(convex);
         uint8_t featureMask = 0;
-        const Vec3 closest = closestPointOnTriangle(tfC.position, w0, w1, w2, featureMask);
-        const Vec3 delta = tfC.position - closest;
-        const float distSq = delta.lengthSq();
+        const cyskalyr::Vec3 closest = closestPointOnTriangle(tfC.position, w0, w1, w2, featureMask);
+        const cyskalyr::Vec3 delta = tfC.position - closest;
+        const float distSq = cyskalyr::lengthSquared(delta);
         const float maxD = sph.radius() + specDist;
         if (distSq > maxD * maxD) {
             return false;
         }
         const float dist = cyskalyr::sqrt(distSq);
-        Vec3 pushNormalFromTri = (dist > kLengthEpsilon) ? (delta * (1.0f / dist)) : triNormal;
+        cyskalyr::Vec3 pushNormalFromTri = (dist > kLengthEpsilon) ? (delta * (1.0f / dist)) : triNormal;
         float sep = dist - sph.radius();
-        Vec3 pointB = closest;
+        cyskalyr::Vec3 pointB = closest;
 
         // Anti-ghost: touching an inactive internal edge (or a vertex whose edges are all inactive) on the
         // front side snaps the normal to the face normal. Whenever the normal is snapped the separation is
         // the signed plane distance minus the radius (never the feature distance, which underestimates it).
         const bool isGhostFeature = (featureMask != 0) && ((featureMask & activeEdges) == 0);
-        const float signedPlaneDist = (tfC.position - w0).dot(triNormal);
+        const float signedPlaneDist = cyskalyr::dot(tfC.position - w0, triNormal);
         if (isGhostFeature && signedPlaneDist >= -sph.radius() * 0.5f) {
             pushNormalFromTri = triNormal;
             sep = signedPlaneDist - sph.radius();
             pointB = tfC.position - triNormal * signedPlaneDist;
             if (sep > specDist) return false;
-        } else if (pushNormalFromTri.dot(triNormal) < 0.0f && signedPlaneDist > -5.0f) { // cm
+        } else if (cyskalyr::dot(pushNormalFromTri, triNormal) < 0.0f && signedPlaneDist > -5.0f) { // cm
             pushNormalFromTri = triNormal;
             sep = signedPlaneDist - sph.radius();
             pointB = tfC.position - triNormal * signedPlaneDist;
@@ -2088,36 +2090,36 @@ bool collideConvexTriangle(
 
     // Anti-ghost: if the normal deviates from the face normal, the convex centre is on the front side and the
     // contact lies near an inactive edge, snap the normal to the face and recompute plane separations.
-    const float centerPlaneDist = (tfC.position - w0).dot(triNormal);
+    const float centerPlaneDist = cyskalyr::dot(tfC.position - w0, triNormal);
     if (centerPlaneDist > 0.0f && activeEdges != 0x7u) {
-        const float align = (-m.normal).dot(triNormal);
+        const float align = cyskalyr::dot(-m.normal, triNormal);
         if (align < 0.995f) {
             uint8_t fMask = 0;
             (void)closestPointOnTriangle(m.points[0].worldPointB, w0, w1, w2, fMask);
-            const Vec3 pB = m.points[0].worldPointB;
-            const Vec3 edgesStart[3] = {w0, w1, w2};
-            const Vec3 edgesEnd[3] = {w1, w2, w0};
+            const cyskalyr::Vec3 pB = m.points[0].worldPointB;
+            const cyskalyr::Vec3 edgesStart[3] = {w0, w1, w2};
+            const cyskalyr::Vec3 edgesEnd[3] = {w1, w2, w0};
             bool nearInactive = (fMask != 0 && (fMask & activeEdges) == 0);
             for (int e = 0; e < 3 && !nearInactive; ++e) {
                 if ((activeEdges & (1u << e)) != 0) continue;
-                const Vec3 ab = edgesEnd[e] - edgesStart[e];
-                const float abSq = ab.lengthSq();
+                const cyskalyr::Vec3 ab = edgesEnd[e] - edgesStart[e];
+                const float abSq = cyskalyr::lengthSquared(ab);
                 if (abSq <= kLengthSqEpsilon) continue;
-                const float t = cyskalyr::clamp((pB - edgesStart[e]).dot(ab) / abSq, 0.0f, 1.0f);
-                const Vec3 q = edgesStart[e] + ab * t;
-                if ((pB - q).lengthSq() < 2.0f * 2.0f) { // cm
+                const float t = cyskalyr::clamp(cyskalyr::dot(pB - edgesStart[e], ab) / abSq, 0.0f, 1.0f);
+                const cyskalyr::Vec3 q = edgesStart[e] + ab * t;
+                if (cyskalyr::lengthSquared(pB - q) < 2.0f * 2.0f) { // cm
                     nearInactive = true;
                 }
             }
             if (nearInactive) {
-                const Vec3 deepestA = tfC.transformPoint(convex.support(tfC.inverseTransformDir(-triNormal)));
-                const float planeSep = (deepestA - w0).dot(triNormal);
+                const cyskalyr::Vec3 deepestA = tfC.transformPoint(convex.support(tfC.inverseTransformDir(-triNormal)));
+                const float planeSep = cyskalyr::dot(deepestA - w0, triNormal);
                 if (planeSep > specDist) {
                     return false;
                 }
                 m.normal = -triNormal;
                 for (uint8_t i = 0; i < m.pointCount; ++i) {
-                    m.points[i].separation = (m.points[i].worldPointA - w0).dot(triNormal);
+                    m.points[i].separation = cyskalyr::dot(m.points[i].worldPointA - w0, triNormal);
                     m.points[i].worldPointB = m.points[i].worldPointA - triNormal * m.points[i].separation;
                 }
             }
@@ -2138,7 +2140,7 @@ void mergeOrAppend(std::vector<ContactManifold>& out, size_t start, const Contac
     constexpr float kMergeCos = 0.999f;
     for (size_t i = start; i < out.size(); ++i) {
         ContactManifold& e = out[i];
-        if (e.normal.dot(m.normal) >= kMergeCos) {
+        if (cyskalyr::dot(e.normal, m.normal) >= kMergeCos) {
             for (uint8_t p = 0; p < m.pointCount; ++p) {
                 e.addPoint(m.points[p]);
             }
@@ -2161,11 +2163,11 @@ void collideRecursive(
     //    index is mixed into the feature ids so sibling children never share a warm-start slot.
     if (shapeA.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(shapeA);
-        const Aabb3f otherInA = shapeB.localBounds().transformed(tfA.inverse() * tfB).expanded(specDist);
+        const cyskalyr::Aabb otherInA = cyskalyr::inflated(cyphys::transformed(tfA.inverse() * tfB, shapeB.localBounds()), specDist);
         const auto& children = comp.children();
         for (size_t i = 0; i < children.size(); ++i) {
             const auto& sub = children[i];
-            if (!sub.shape || !comp.childBounds(i).overlaps(otherInA)) continue;
+            if (!sub.shape || !cyskalyr::overlaps(comp.childBounds(i), otherInA)) continue;
             const size_t start = outManifolds.size();
             collideRecursive(*sub.shape, tfA * sub.localTransform, shapeB, tfB, specDist,
                              mixContext(ctx, static_cast<uint32_t>(i) + 1u), outManifolds);
@@ -2180,11 +2182,11 @@ void collideRecursive(
     }
     if (shapeB.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(shapeB);
-        const Aabb3f otherInB = shapeA.localBounds().transformed(tfB.inverse() * tfA).expanded(specDist);
+        const cyskalyr::Aabb otherInB = cyskalyr::inflated(cyphys::transformed(tfB.inverse() * tfA, shapeA.localBounds()), specDist);
         const auto& children = comp.children();
         for (size_t i = 0; i < children.size(); ++i) {
             const auto& sub = children[i];
-            if (!sub.shape || !comp.childBounds(i).overlaps(otherInB)) continue;
+            if (!sub.shape || !cyskalyr::overlaps(comp.childBounds(i), otherInB)) continue;
             const size_t start = outManifolds.size();
             collideRecursive(shapeA, tfA, *sub.shape, tfB * sub.localTransform, specDist,
                              mixContext(ctx, (static_cast<uint32_t>(i) + 1u) | 0x80000000u), outManifolds);
@@ -2213,13 +2215,13 @@ void collideRecursive(
     if (shapeA.isConvex() && shapeB.type() == ShapeType::TriangleMesh) {
         const auto& mesh = static_cast<const TriangleMeshShape&>(shapeB);
         const Transform aInMesh = tfB.inverse() * tfA;
-        const Aabb3f qBox = shapeA.localBounds().transformed(aInMesh).expanded(specDist);
+        const cyskalyr::Aabb qBox = cyskalyr::inflated(cyphys::transformed(aInMesh, shapeA.localBounds()), specDist);
         const auto& verts = mesh.vertices();
         const auto& tris = mesh.triangles();
         const size_t meshStart = outManifolds.size();
         mesh.queryAabbLocal(qBox, [&](uint32_t ti) {
             const MeshTriangle& tri = tris[ti];
-            const Vec3 w[3] = {
+            const cyskalyr::Vec3 w[3] = {
                 tfB.transformPoint(verts[tri.i0]),
                 tfB.transformPoint(verts[tri.i1]),
                 tfB.transformPoint(verts[tri.i2]),
@@ -2246,10 +2248,10 @@ void collideRecursive(
     if (shapeA.isConvex() && shapeB.type() == ShapeType::HeightField) {
         const auto& hf = static_cast<const HeightFieldShape&>(shapeB);
         const Transform aInHf = tfB.inverse() * tfA;
-        const Aabb3f qBox = shapeA.localBounds().transformed(aInHf).expanded(specDist);
+        const cyskalyr::Aabb qBox = cyskalyr::inflated(cyphys::transformed(aInHf, shapeA.localBounds()), specDist);
         const size_t hfStart = outManifolds.size();
         hf.queryTrianglesLocal(qBox, [&](const HeightFieldTriangle& ht) {
-            const Vec3 w[3] = {
+            const cyskalyr::Vec3 w[3] = {
                 tfB.transformPoint(ht.v[0]),
                 tfB.transformPoint(ht.v[1]),
                 tfB.transformPoint(ht.v[2]),

@@ -103,7 +103,7 @@ cyphys::PhysicsWorldConfig serialConfig(cyphys::SerialJobSystem& jobs) {
     return cfg;
 }
 
-cyphys::BodyId addBox(cyphys::PhysicsWorld& world, const cyphys::Vec3& half, const cyphys::WorldPos& at, bool dynamic,
+cyphys::BodyId addBox(cyphys::PhysicsWorld& world, const cyskalyr::Vec3& half, const cyskalyr::DVec3& at, bool dynamic,
                       float mass, float friction) {
     cyphys::BodyDesc d;
     d.motionType = dynamic ? cyphys::MotionType::Dynamic : cyphys::MotionType::Static;
@@ -129,7 +129,7 @@ void testStack() {
         world.step(kDt);
         if (f % 20 != 0) continue;
         for (size_t k = 0; k < cubes.size(); ++k) {
-            const cyphys::WorldPos p = world.getBodyTransform(cubes[k]).position;
+            const cyskalyr::DVec3 p = world.getBodyTransform(cubes[k]).position;
             dev.add(p.x, kStackReference[sample][3 * k + 0]);
             dev.add(p.y, kStackReference[sample][3 * k + 1]);
             dev.add(p.z, kStackReference[sample][3 * k + 2]);
@@ -152,7 +152,7 @@ void testPendulum() {
     const auto anchor = world.createBody(a);
     const auto bob = addBox(world, {10.0f, 10.0f, 10.0f}, {100.0, 0.0, 500.0}, true, 1.0f, 0.5f);
     // The hinge axis is the joint frame's local X: this rotation takes X to +Y (right), Y to +Z, Z to +X.
-    const cyphys::Quat xToRight{0.5f, 0.5f, 0.5f, 0.5f};
+    const cyskalyr::Quat xToRight{0.5f, 0.5f, 0.5f, 0.5f};
     cyphys::JointDesc d;
     d.type = cyphys::JointType::Hinge;
     d.bodyA = anchor;
@@ -165,7 +165,7 @@ void testPendulum() {
     for (int f = 1; f <= 120; ++f) {
         world.step(kDt);
         if (f % 10 != 0) continue;
-        const cyphys::WorldPos p = world.getBodyTransform(bob).position;
+        const cyskalyr::DVec3 p = world.getBodyTransform(bob).position;
         dev.add(p.x, kPendulumReference[sample][0]);
         dev.add(p.y, kPendulumReference[sample][1]);
         dev.add(p.z, kPendulumReference[sample][2]);
@@ -184,10 +184,10 @@ void testCharacter() {
     Deviation dev;
     int sample = 0;
     for (int f = 1; f <= 150; ++f) {
-        character.update(f <= 90 ? cyphys::Vec3{300.0f, 0.0f, 0.0f} : cyphys::Vec3{0.0f, 200.0f, 0.0f}, kDt);
+        character.update(f <= 90 ? cyskalyr::Vec3{300.0f, 0.0f, 0.0f} : cyskalyr::Vec3{0.0f, 200.0f, 0.0f}, kDt);
         world.step(kDt);
         if (f % 15 != 0) continue;
-        const cyphys::WorldPos p = character.position();
+        const cyskalyr::DVec3 p = character.position();
         dev.add(p.x, kCharacterReference[sample][0]);
         dev.add(p.y, kCharacterReference[sample][1]);
         dev.add(p.z, kCharacterReference[sample][2]);
@@ -204,14 +204,14 @@ void testVehicle() {
     cyphys::PhysicsWorld world(serialConfig(jobs));
     (void)addBox(world, {20000.0f, 20000.0f, 100.0f}, {0.0, 0.0, -100.0}, false, 0.0f, 0.9f);
     cyphys::BodyDesc c;
-    c.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 90.0f, 35.0f});
+    c.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 90.0f, 35.0f});
     c.transform.position = {0.0, 0.0, 90.0};
     c.massOverride = 1200.0f;
     c.allowSleep = false;
     const auto chassis = world.createBody(c);
     cyphys::VehicleDesc v;
     v.chassisBody = chassis;
-    const cyphys::Vec3 attach[4] = {
+    const cyskalyr::Vec3 attach[4] = {
         {130.0f, -85.0f, -20.0f}, {130.0f, 85.0f, -20.0f}, {-130.0f, -85.0f, -20.0f}, {-130.0f, 85.0f, -20.0f}};
     const int pairs[4] = {1, 0, 3, 2};
     for (int i = 0; i < 4; ++i) {
@@ -230,7 +230,7 @@ void testVehicle() {
         world.step(kDt);
         if (f % 20 != 0) continue;
         const cyphys::WorldTransform tf = world.getBodyTransform(chassis);
-        const cyphys::Vec3 forward = tf.rotation.rotate(cyphys::Vec3::unitX());
+        const cyskalyr::Vec3 forward = cyskalyr::rotate(tf.rotation, cyskalyr::Vec3::unitX());
         const double* r = kVehicleReference[sample];
         pos.add(tf.position.x, r[0]);
         pos.add(tf.position.y, r[1]);

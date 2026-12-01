@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cyphys/core/Units.h"
 #include "cyphys/collision/BroadPhase.h"
 #include "cyphys/collision/NarrowPhase.h"
 #include "cyphys/collision/SceneQueries.h"
@@ -23,7 +24,7 @@ namespace cyphys {
 
 struct PhysicsWorldConfig {
     /// cm/s^2, along -Z (up is +Z).
-    Vec3 gravity{0.0f, 0.0f, -kStandardGravity};
+    cyskalyr::Vec3 gravity{0.0f, 0.0f, -kStandardGravity};
     SolverSettings solver{};
     /// Optional externally-owned job system. If nullptr, an internal WorkStealingJobSystem is created.
     IJobSystem* jobSystem = nullptr;
@@ -49,15 +50,15 @@ public:
     [[nodiscard]] WorldTransform getBodyTransform(BodyId id) const noexcept;
     void setBodyTransform(BodyId id, const WorldTransform& tf);
 
-    [[nodiscard]] Vec3 getBodyLinearVelocity(BodyId id) const noexcept;
-    [[nodiscard]] Vec3 getBodyAngularVelocity(BodyId id) const noexcept;
-    void setBodyLinearVelocity(BodyId id, const Vec3& v);
-    void setBodyAngularVelocity(BodyId id, const Vec3& w);
+    [[nodiscard]] cyskalyr::Vec3 getBodyLinearVelocity(BodyId id) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 getBodyAngularVelocity(BodyId id) const noexcept;
+    void setBodyLinearVelocity(BodyId id, const cyskalyr::Vec3& v);
+    void setBodyAngularVelocity(BodyId id, const cyskalyr::Vec3& w);
 
-    void applyForce(BodyId id, const Vec3& force);
-    void applyTorque(BodyId id, const Vec3& torque);
-    void applyImpulse(BodyId id, const Vec3& impulse);
-    void applyImpulseAtPoint(BodyId id, const Vec3& impulse, const WorldPos& worldPoint);
+    void applyForce(BodyId id, const cyskalyr::Vec3& force);
+    void applyTorque(BodyId id, const cyskalyr::Vec3& torque);
+    void applyImpulse(BodyId id, const cyskalyr::Vec3& impulse);
+    void applyImpulseAtPoint(BodyId id, const cyskalyr::Vec3& impulse, const cyskalyr::DVec3& worldPoint);
 
     [[nodiscard]] bool isBodySleeping(BodyId id) const noexcept;
     void wakeBody(BodyId id);
@@ -68,8 +69,8 @@ public:
     /// Refreshes broad-phase and scene-query bounds after in-place deformable shape mutation (e.g. BVH refit).
     void notifyShapeBoundsChanged(BodyId id);
 
-    void setGravity(const Vec3& g) noexcept { gravity_ = g; }
-    [[nodiscard]] const Vec3& gravity() const noexcept { return gravity_; }
+    void setGravity(const cyskalyr::Vec3& g) noexcept { gravity_ = g; }
+    [[nodiscard]] const cyskalyr::Vec3& gravity() const noexcept { return gravity_; }
 
     void setContactListener(IContactListener* listener) noexcept { contactListener_ = listener; }
 
@@ -105,13 +106,13 @@ public:
 
 private:
     /// Caller must hold queries_.lockForWrite().
-    void syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisplacement = Vec3d::zero(),
+    void syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& predictedDisplacement = cyskalyr::DVec3::zero(),
                               bool shapesUnchanged = false);
-    [[nodiscard]] Aabb3f bodyLocalBounds(uint32_t idx) const noexcept;
+    [[nodiscard]] cyskalyr::Aabb bodyLocalBounds(uint32_t idx) const noexcept;
     [[nodiscard]] bool isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept;
     void dispatchContactEvents();
 
-    Vec3 gravity_{0.0f, 0.0f, -kStandardGravity};
+    cyskalyr::Vec3 gravity_{0.0f, 0.0f, -kStandardGravity};
     SolverSettings solverSettings_{};
     CpuBackend simdBackend_ = CpuBackend::automatic;
 

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -142,66 +143,66 @@ void PhysicsWorld::setBodyTransform(BodyId id, const WorldTransform& tf) {
     syncBodyToBroadPhase(id.index);
 }
 
-Vec3 PhysicsWorld::getBodyLinearVelocity(BodyId id) const noexcept {
-    if (!bodies_.isValid(id)) return Vec3::zero();
+cyskalyr::Vec3 PhysicsWorld::getBodyLinearVelocity(BodyId id) const noexcept {
+    if (!bodies_.isValid(id)) return cyskalyr::Vec3::zero();
     return bodies_.linearVelocityAt(id.index);
 }
 
-Vec3 PhysicsWorld::getBodyAngularVelocity(BodyId id) const noexcept {
-    if (!bodies_.isValid(id)) return Vec3::zero();
+cyskalyr::Vec3 PhysicsWorld::getBodyAngularVelocity(BodyId id) const noexcept {
+    if (!bodies_.isValid(id)) return cyskalyr::Vec3::zero();
     return bodies_.angularVelocityAt(id.index);
 }
 
-void PhysicsWorld::setBodyLinearVelocity(BodyId id, const Vec3& v) {
+void PhysicsWorld::setBodyLinearVelocity(BodyId id, const cyskalyr::Vec3& v) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Static) return;
     bodies_.setLinearVelocityAt(id.index, v);
-    if (v.lengthSq() > 0.0f) {
+    if (cyskalyr::lengthSquared(v) > 0.0f) {
         bodies_.sleeping[id.index] = 0;
         bodies_.sleepTimer[id.index] = 0.0f;
     }
 }
 
-void PhysicsWorld::setBodyAngularVelocity(BodyId id, const Vec3& w) {
+void PhysicsWorld::setBodyAngularVelocity(BodyId id, const cyskalyr::Vec3& w) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Static) return;
     bodies_.setAngularVelocityAt(id.index, w);
-    if (w.lengthSq() > 0.0f) {
+    if (cyskalyr::lengthSquared(w) > 0.0f) {
         bodies_.sleeping[id.index] = 0;
         bodies_.sleepTimer[id.index] = 0.0f;
     }
 }
 
-void PhysicsWorld::applyForce(BodyId id, const Vec3& force) {
+void PhysicsWorld::applyForce(BodyId id, const cyskalyr::Vec3& force) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     bodies_.forceX[id.index] += force.x;
     bodies_.forceY[id.index] += force.y;
     bodies_.forceZ[id.index] += force.z;
-    if (force.lengthSq() > 0.0f) wakeBody(id);
+    if (cyskalyr::lengthSquared(force) > 0.0f) wakeBody(id);
 }
 
-void PhysicsWorld::applyTorque(BodyId id, const Vec3& torque) {
+void PhysicsWorld::applyTorque(BodyId id, const cyskalyr::Vec3& torque) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     bodies_.torqueX[id.index] += torque.x;
     bodies_.torqueY[id.index] += torque.y;
     bodies_.torqueZ[id.index] += torque.z;
-    if (torque.lengthSq() > 0.0f) wakeBody(id);
+    if (cyskalyr::lengthSquared(torque) > 0.0f) wakeBody(id);
 }
 
-void PhysicsWorld::applyImpulse(BodyId id, const Vec3& impulse) {
+void PhysicsWorld::applyImpulse(BodyId id, const cyskalyr::Vec3& impulse) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     const float im = bodies_.invMass[id.index];
     bodies_.velX[id.index] += impulse.x * im;
     bodies_.velY[id.index] += impulse.y * im;
     bodies_.velZ[id.index] += impulse.z * im;
-    if (impulse.lengthSq() > 0.0f) wakeBody(id);
+    if (cyskalyr::lengthSquared(impulse) > 0.0f) wakeBody(id);
 }
 
-void PhysicsWorld::applyImpulseAtPoint(BodyId id, const Vec3& impulse, const WorldPos& worldPoint) {
+void PhysicsWorld::applyImpulseAtPoint(BodyId id, const cyskalyr::Vec3& impulse, const cyskalyr::DVec3& worldPoint) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     applyImpulse(id, impulse);
     const uint32_t idx = id.index;
-    const WorldPos com = bodies_.positionAt(idx) + Vec3d(bodies_.rotationAt(idx).rotate(bodies_.localCom[idx]));
-    const Vec3 r = (worldPoint - com).toFloat();
-    const Vec3 dw = bodies_.worldInvInertia[id.index] * r.cross(impulse);
+    const cyskalyr::DVec3 com = bodies_.positionAt(idx) + cyskalyr::DVec3(cyskalyr::rotate(bodies_.rotationAt(idx), bodies_.localCom[idx]));
+    const cyskalyr::Vec3 r = cyskalyr::Vec3(worldPoint - com);
+    const cyskalyr::Vec3 dw = bodies_.worldInvInertia[id.index] * cyskalyr::cross(r, impulse);
     bodies_.angVelX[id.index] += dw.x;
     bodies_.angVelY[id.index] += dw.y;
     bodies_.angVelZ[id.index] += dw.z;
@@ -240,8 +241,8 @@ void PhysicsWorld::setBodyMotionType(BodyId id, MotionType newType, float massOv
         bodies_.forceX[idx] = bodies_.forceY[idx] = bodies_.forceZ[idx] = 0.0f;
         bodies_.torqueX[idx] = bodies_.torqueY[idx] = bodies_.torqueZ[idx] = 0.0f;
         if (newType == MotionType::Static) {
-            bodies_.setLinearVelocityAt(idx, Vec3::zero());
-            bodies_.setAngularVelocityAt(idx, Vec3::zero());
+            bodies_.setLinearVelocityAt(idx, cyskalyr::Vec3::zero());
+            bodies_.setAngularVelocityAt(idx, cyskalyr::Vec3::zero());
             bodies_.sleeping[idx] = 1;
         } else {
             bodies_.sleeping[idx] = 0;
@@ -266,21 +267,21 @@ void PhysicsWorld::setConstraintHooks(
     hasConstraintHooks_ = true;
 }
 
-Aabb3f PhysicsWorld::bodyLocalBounds(uint32_t idx) const noexcept {
+cyskalyr::Aabb PhysicsWorld::bodyLocalBounds(uint32_t idx) const noexcept {
     if (bodies_.shapes[idx]) {
         return bodies_.shapes[idx]->localBounds();
     }
     if (bodies_.complexShapes[idx]) {
         return bodies_.complexShapes[idx]->localBounds();
     }
-    return Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f}); // cm
+    return cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f}); // cm
 }
 
-void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const Vec3d& predictedDisplacement, bool shapesUnchanged) {
+void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& predictedDisplacement, bool shapesUnchanged) {
     if (!bodies_.alive[idx]) return;
     const BodyId id = bodies_.idAt(idx);
     const WorldTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
-    const Aabb3d worldBox = tf.transformAabb(bodyLocalBounds(idx)).expanded(static_cast<double>(solverSettings_.speculativeDistance));
+    const cyskalyr::DAabb worldBox = cyskalyr::inflated(tf.transformAabb(bodyLocalBounds(idx)), static_cast<double>(solverSettings_.speculativeDistance));
     const BroadPhaseLayer layer = motionToLayer(bodies_.motionType[idx]);
     broadPhase_.update(layer, id, worldBox, predictedDisplacement);
 
@@ -326,17 +327,17 @@ void PhysicsWorld::step(float dt) {
     for (uint32_t i = 0; i < n; ++i) {
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
-            const Vec3 v = bodies_.linearVelocityAt(i);
-            const Vec3 w = bodies_.angularVelocityAt(i);
+            const cyskalyr::Vec3 v = bodies_.linearVelocityAt(i);
+            const cyskalyr::Vec3 w = bodies_.angularVelocityAt(i);
             bodies_.posX[i] += static_cast<double>(v.x * dt);
             bodies_.posY[i] += static_cast<double>(v.y * dt);
             bodies_.posZ[i] += static_cast<double>(v.z * dt);
-            if (w.lengthSq() > 0.0f) {
-                bodies_.setRotationAt(i, bodies_.rotationAt(i).integrate(w, dt));
+            if (cyskalyr::lengthSquared(w) > 0.0f) {
+                bodies_.setRotationAt(i, cyskalyr::integrateRotation(bodies_.rotationAt(i), w, dt));
             }
-            syncBodyToBroadPhase(i, Vec3d::zero(), true);
+            syncBodyToBroadPhase(i, cyskalyr::DVec3::zero(), true);
         } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i] && bodies_.ccdEnabled[i]) {
-            syncBodyToBroadPhase(i, Vec3d(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
+            syncBodyToBroadPhase(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
     }
     }
@@ -398,9 +399,9 @@ void PhysicsWorld::step(float dt) {
                 const Shape* sB = bodies_.shapes[iB] ? bodies_.shapes[iB].get() : bodies_.complexShapes[iB].get();
                 if (!sA || !sB) continue;
 
-                // Compute collision in pair-local LWC frame centered at body A's WorldPos!
+                // Compute collision in pair-local LWC frame centered at body A's cyskalyr::DVec3!
                 const IslandFrame pairFrame{bodies_.positionAt(iA)};
-                const Transform tfA{Vec3::zero(), bodies_.rotationAt(iA)};
+                const Transform tfA{cyskalyr::Vec3::zero(), bodies_.rotationAt(iA)};
                 const Transform tfB{pairFrame.toLocal(bodies_.positionAt(iB)), bodies_.rotationAt(iB)};
 
                 const size_t startIdx = out.size();
@@ -468,7 +469,7 @@ void PhysicsWorld::step(float dt) {
             if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Dynamic || bodies_.sleeping[i]) {
                 continue;
             }
-            syncBodyToBroadPhase(i, Vec3d(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
+            syncBodyToBroadPhase(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
     }
 
@@ -529,7 +530,7 @@ void PhysicsWorld::dispatchContactEvents() {
             ev.normal = deepestManifold->normal;
             ev.isTrigger = m0.isTrigger;
             const ContactPoint& dp = deepestManifold->points[deepestPoint];
-            ev.worldPoint = bodies_.positionAt(m0.indexA) + Vec3d(bodies_.rotationAt(m0.indexA).rotate(dp.localPointA));
+            ev.worldPoint = bodies_.positionAt(m0.indexA) + cyskalyr::DVec3(cyskalyr::rotate(bodies_.rotationAt(m0.indexA), dp.localPointA));
             ev.normalImpulse = totalImp;
             ev.approachSpeed = -minRelVel; // pre-solve normal approach speed (>= 0)
 

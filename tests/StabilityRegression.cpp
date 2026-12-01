@@ -32,12 +32,12 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{5000.0f, 5000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{5000.0f, 5000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         floorDesc.material.friction = 0.7f;
         (void)world.createBody(floorDesc);
 
-        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
         std::vector<cyphys::BodyId> stack;
         for (int i = 0; i < 20; ++i) {
             cyphys::BodyDesc bd;
@@ -60,7 +60,7 @@ int main() {
         CHECK(std::fabs(topPos.x) < 25.0);
         CHECK(std::fabs(topPos.y) < 25.0);
         CHECK(topPos.z > 1900.0 && topPos.z < 1970.0);
-        CHECK(topVel.length() < 10.0f);
+        CHECK(cyskalyr::length(topVel) < 10.0f);
 
         // Verify lock-free snapshot matches world body count
         const auto snap = world.readSnapshot();
@@ -85,11 +85,11 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{2000.0f, 2000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
-        auto boxShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
 
         cyphys::BodyDesc lightDesc;
         lightDesc.motionType = cyphys::MotionType::Dynamic;
@@ -111,7 +111,7 @@ int main() {
 
         const auto lightPos = world.getBodyTransform(lightBox).position;
         const auto heavyPos = world.getBodyTransform(heavyBox).position;
-        CHECK(lightPos.isFinite() && heavyPos.isFinite());
+        CHECK(cyskalyr::isFinite(lightPos) && cyskalyr::isFinite(heavyPos));
         CHECK(lightPos.z > 35.0 && lightPos.z < 65.0);
         CHECK(heavyPos.z > 130.0 && heavyPos.z < 165.0);
     }

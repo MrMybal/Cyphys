@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cyphys/collision/Shape.h"
-#include "cyphys/math/Quat.h"
+#include "cyphys/math/Poses.h"
 
 #include <cstdint>
 
@@ -21,9 +21,9 @@ struct GjkConvex {
     Kind kind = Kind::Shape;
     const Shape* shape = nullptr;
     Transform transform = Transform::identity();
-    const Vec3* points = nullptr;
+    const cyskalyr::Vec3* points = nullptr;
     uint32_t pointCount = 0;
-    Vec3 core[2] = {};
+    cyskalyr::Vec3 core[2] = {};
     uint32_t coreCount = 0;
     float radius = 0.0f;
 
@@ -32,18 +32,18 @@ struct GjkConvex {
     /// Full-support proxy (radius folded into the support function), used by EPA.
     [[nodiscard]] static GjkConvex fromShapeFull(const Shape& s, const Transform& tf) noexcept;
     /// Explicit point set (e.g. a triangle) in the common frame. `pts` must outlive the proxy.
-    [[nodiscard]] static GjkConvex fromPoints(const Vec3* pts, uint32_t count) noexcept;
+    [[nodiscard]] static GjkConvex fromPoints(const cyskalyr::Vec3* pts, uint32_t count) noexcept;
 
     /// Support point of the core along dir (common frame). Ties resolve to the lowest vertex index.
-    [[nodiscard]] Vec3 support(const Vec3& dir) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 support(const cyskalyr::Vec3& dir) const noexcept;
     /// A point inside the core (used to seed the search direction).
-    [[nodiscard]] Vec3 center() const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 center() const noexcept;
 };
 
 struct GjkSimplexVertex {
-    Vec3 p = Vec3::zero(); // pA - pB
-    Vec3 pA = Vec3::zero();
-    Vec3 pB = Vec3::zero();
+    cyskalyr::Vec3 p = cyskalyr::Vec3::zero(); // pA - pB
+    cyskalyr::Vec3 pA = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 pB = cyskalyr::Vec3::zero();
 };
 
 struct GjkResult {
@@ -54,10 +54,10 @@ struct GjkResult {
     /// Distance between the cores (radii NOT subtracted).
     float coreDistance = 0.0f;
     /// Unit normal pointing from A toward B (valid when !intersecting).
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     /// Closest points (witnesses) on the cores of A and B.
-    Vec3 coreA = Vec3::zero();
-    Vec3 coreB = Vec3::zero();
+    cyskalyr::Vec3 coreA = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 coreB = cyskalyr::Vec3::zero();
     uint32_t iterations = 0;
     GjkSimplexVertex simplex[4] = {};
     int simplexCount = 0;
@@ -71,11 +71,11 @@ struct GjkResult {
 
 struct EpaResult {
     /// Unit normal pointing from A toward B (direction B must move to separate).
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     /// Penetration depth (>= 0).
     float depth = 0.0f;
-    Vec3 pointA = Vec3::zero();
-    Vec3 pointB = Vec3::zero();
+    cyskalyr::Vec3 pointA = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 pointB = cyskalyr::Vec3::zero();
 };
 
 /// Expanding Polytope Algorithm on the FULL supports of a and b (fromShapeFull / fromPoints proxies), seeded
@@ -92,10 +92,10 @@ struct ConvexDistanceResult {
     /// Signed surface distance: > 0 gap, < 0 penetration depth.
     float separation = 0.0f;
     /// Unit normal pointing from A toward B.
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     /// Surface points of A and B.
-    Vec3 pointA = Vec3::zero();
-    Vec3 pointB = Vec3::zero();
+    cyskalyr::Vec3 pointA = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 pointB = cyskalyr::Vec3::zero();
 };
 
 /// Signed distance between two convex proxies built with fromShapeCore / fromPoints. Uses GJK on cores and

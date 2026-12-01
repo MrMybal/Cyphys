@@ -10,7 +10,7 @@ namespace cyphys {
 
 /// One heightfield triangle in shape-local space.
 struct HeightFieldTriangle {
-    Vec3 v[3];
+    cyskalyr::Vec3 v[3]{};
     uint32_t triId = 0;
     /// Anti-ghost mask (bit 0: edge v0-v1, bit 1: v1-v2, bit 2: v2-v0). An internal edge is active only on a
     /// convex ridge (dihedral angle test, like the mesh cooker); terrain border edges are always active.
@@ -44,13 +44,13 @@ public:
 
     [[nodiscard]] ShapeType type() const noexcept override { return ShapeType::HeightField; }
     [[nodiscard]] bool isConvex() const noexcept override { return false; }
-    [[nodiscard]] Aabb3f localBounds() const noexcept override { return bounds_; }
+    [[nodiscard]] cyskalyr::Aabb localBounds() const noexcept override { return bounds_; }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;
 
     [[nodiscard]] bool raycastLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         CpuBackend simdBackend = CpuBackend::automatic,
@@ -59,24 +59,24 @@ public:
     /// Enumerates triangles overlapping queryBox (cell x/y range, row-major): callback(v0, v1, v2, triId).
     /// Each triangle faces up: cross(v1 - v0, v2 - v0) points to +Z.
     void queryAabbLocal(
-        const Aabb3f& queryBox,
-        FunctionRef<void(const Vec3&, const Vec3&, const Vec3&, uint32_t)> callback) const;
+        const cyskalyr::Aabb& queryBox,
+        FunctionRef<void(const cyskalyr::Vec3&, const cyskalyr::Vec3&, const cyskalyr::Vec3&, uint32_t)> callback) const;
 
     /// Same enumeration, with the per-triangle anti-ghost active-edge mask.
-    void queryTrianglesLocal(const Aabb3f& queryBox, FunctionRef<void(const HeightFieldTriangle&)> callback) const;
+    void queryTrianglesLocal(const cyskalyr::Aabb& queryBox, FunctionRef<void(const HeightFieldTriangle&)> callback) const;
 
     /// Builds triangle `which` (0 or 1) of cell (ix, iy), including its active-edge mask.
     [[nodiscard]] HeightFieldTriangle cellTriangle(uint32_t ix, uint32_t iy, uint32_t which) const noexcept;
 
     /// Exact brute-force reference raycast over every triangle (for regression testing).
     [[nodiscard]] bool raycastBruteForceLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit) const;
 
 private:
-    [[nodiscard]] Vec3 gridPoint(int64_t ix, int64_t iy) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 gridPoint(int64_t ix, int64_t iy) const noexcept;
     [[nodiscard]] uint8_t computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t which) const noexcept;
 
     uint32_t width_ = 0;
@@ -84,7 +84,7 @@ private:
     float cellSizeX_ = 100.0f;
     float cellSizeY_ = 100.0f;
     std::vector<float> samples_;
-    Aabb3f bounds_ = Aabb3f::empty();
+    cyskalyr::Aabb bounds_ = cyskalyr::Aabb::empty();
 };
 
 } // namespace cyphys

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -15,13 +16,13 @@ namespace {
 
 constexpr uint32_t kNoChild = 0xFFFFFFFFu;
 
-Aabb3d computeEntryWorldBounds(const QueryBodyEntry& entry) noexcept {
-    Aabb3f combined = Aabb3f::empty();
+cyskalyr::DAabb computeEntryWorldBounds(const QueryBodyEntry& entry) noexcept {
+    cyskalyr::Aabb combined = cyskalyr::Aabb::empty();
     if (entry.simpleShape) combined.expand(entry.simpleShape->localBounds());
     if (entry.complexShape) combined.expand(entry.complexShape->localBounds());
     if (entry.visibilityShape) combined.expand(entry.visibilityShape->localBounds());
-    if (!combined.isValid()) {
-        combined = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
+    if (combined.isEmpty()) {
+        combined = cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
     return entry.transform.transformAabb(combined);
 }
@@ -106,10 +107,10 @@ bool shapeOverlapLocal(
 
     if (targetShape.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(targetShape);
-        const Aabb3f qInComp = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
+        const cyskalyr::Aabb qInComp = cyphys::transformed(tfT.inverse() * tfQ, queryShape.localBounds());
         for (size_t i = 0; i < comp.children().size(); ++i) {
             const auto& c = comp.children()[i];
-            if (!c.shape || !comp.childBounds(i).overlaps(qInComp)) continue;
+            if (!c.shape || !cyskalyr::overlaps(comp.childBounds(i), qInComp)) continue;
             uint32_t sub = 0;
             uint32_t nestedChild = kNoChild;
             if (shapeOverlapLocal(queryShape, tfQ, *c.shape, tfT * c.localTransform, sub, nestedChild)) {
@@ -122,18 +123,18 @@ bool shapeOverlapLocal(
     }
 
     if (!queryShape.isConvex()) {
-        return queryShape.localBounds().transformed(tfQ).overlaps(targetShape.localBounds().transformed(tfT));
+        return cyskalyr::overlaps(cyphys::transformed(tfQ, queryShape.localBounds()), cyphys::transformed(tfT, targetShape.localBounds()));
     }
     const GjkConvex q = GjkConvex::fromShapeCore(queryShape, tfQ);
 
     if (targetShape.type() == ShapeType::TriangleMesh) {
         const auto& mesh = static_cast<const TriangleMeshShape&>(targetShape);
-        const Aabb3f qBox = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
+        const cyskalyr::Aabb qBox = cyphys::transformed(tfT.inverse() * tfQ, queryShape.localBounds());
         bool hit = false;
         mesh.queryAabbLocal(qBox, [&](uint32_t triIdx) {
             if (hit) return;
             const auto& tri = mesh.triangles()[triIdx];
-            const Vec3 w[3] = {
+            const cyskalyr::Vec3 w[3] = {
                 tfT.transformPoint(mesh.vertices()[tri.i0]),
                 tfT.transformPoint(mesh.vertices()[tri.i1]),
                 tfT.transformPoint(mesh.vertices()[tri.i2]),
@@ -148,11 +149,11 @@ bool shapeOverlapLocal(
 
     if (targetShape.type() == ShapeType::HeightField) {
         const auto& hf = static_cast<const HeightFieldShape&>(targetShape);
-        const Aabb3f qBox = queryShape.localBounds().transformed(tfT.inverse() * tfQ);
+        const cyskalyr::Aabb qBox = cyphys::transformed(tfT.inverse() * tfQ, queryShape.localBounds());
         bool hit = false;
         hf.queryTrianglesLocal(qBox, [&](const HeightFieldTriangle& ht) {
             if (hit) return;
-            const Vec3 w[3] = {tfT.transformPoint(ht.v[0]), tfT.transformPoint(ht.v[1]), tfT.transformPoint(ht.v[2])};
+            const cyskalyr::Vec3 w[3] = {tfT.transformPoint(ht.v[0]), tfT.transformPoint(ht.v[1]), tfT.transformPoint(ht.v[2])};
             if (convexOverlap(q, GjkConvex::fromPoints(w, 3))) {
                 hit = true;
                 outSubIndex = ht.triId;
@@ -161,7 +162,7 @@ bool shapeOverlapLocal(
         return hit;
     }
 
-    return queryShape.localBounds().transformed(tfQ).overlaps(targetShape.localBounds().transformed(tfT));
+    return cyskalyr::overlaps(cyphys::transformed(tfQ, queryShape.localBounds()), cyphys::transformed(tfT, targetShape.localBounds()));
 }
 
 // ----------------------------------------------------------------------------
@@ -175,18 +176,18 @@ constexpr int kToiMaxIterations = 64;
 struct SweepState {
     const Shape* castShape = nullptr; // convex
     Transform start = Transform::identity();
-    Vec3 disp = Vec3::zero();
+    cyskalyr::Vec3 disp = cyskalyr::Vec3::zero();
     float dispLen = 0.0f;
     bool hit = false;
     float bestT = 1.0f;
-    Vec3 point = Vec3::zero();
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 point = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     uint32_t subIndex = 0;
     uint32_t childIndex = kNoChild;
 };
 
 // Returns true and the TOI (<= maxT) of the convex cast shape against one convex target proxy.
-bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, float& outT, Vec3& outPoint, Vec3& outNormal) {
+bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, float& outT, cyskalyr::Vec3& outPoint, cyskalyr::Vec3& outNormal) {
     float t = 0.0f;
     for (int iter = 0; iter <= kToiMaxIterations; ++iter) {
         const Transform tf{s.start.position + s.disp * t, s.start.rotation};
@@ -201,8 +202,8 @@ bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, flo
         if (g.intersecting) {
             // Initially overlapping (or numerically touching after advancement): penetration normal via EPA.
             ConvexDistanceResult dr{};
-            Vec3 n = s.disp * (1.0f / s.dispLen);
-            Vec3 pB = tf.position;
+            cyskalyr::Vec3 n = s.disp * (1.0f / s.dispLen);
+            cyskalyr::Vec3 pB = tf.position;
             if (convexSignedDistance(a, target, -1.0f, dr)) {
                 n = dr.normal;
                 pB = dr.pointB;
@@ -213,7 +214,7 @@ bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, flo
             return true;
         }
         const float dist = g.coreDistance - radii;
-        const float closing = s.disp.dot(g.normal);
+        const float closing = cyskalyr::dot(s.disp, g.normal);
         if (dist <= kToiTolerance || lastIteration) {
             if (t <= 0.0f && dist > 0.0f && closing <= 0.0f) {
                 return false; // touching but separating / sliding: nothing blocks this sweep
@@ -234,7 +235,7 @@ bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, flo
     return false;
 }
 
-void offerHit(SweepState& s, float t, const Vec3& p, const Vec3& n, uint32_t sub, uint32_t child) {
+void offerHit(SweepState& s, float t, const cyskalyr::Vec3& p, const cyskalyr::Vec3& n, uint32_t sub, uint32_t child) {
     if (!s.hit || t < s.bestT || (t == s.bestT && (child < s.childIndex || (child == s.childIndex && sub < s.subIndex)))) {
         s.hit = true;
         s.bestT = t;
@@ -245,19 +246,19 @@ void offerHit(SweepState& s, float t, const Vec3& p, const Vec3& n, uint32_t sub
     }
 }
 
-Aabb3f sweptLocalBounds(const SweepState& s, const Transform& targetTf) {
+cyskalyr::Aabb sweptLocalBounds(const SweepState& s, const Transform& targetTf) {
     const Transform inv = targetTf.inverse();
-    const Aabb3f local = s.castShape->localBounds();
-    Aabb3f box = local.transformed(inv * s.start);
+    const cyskalyr::Aabb local = s.castShape->localBounds();
+    cyskalyr::Aabb box = cyphys::transformed(inv * s.start, local);
     const Transform end{s.start.position + s.disp * s.bestT, s.start.rotation};
-    box.expand(local.transformed(inv * end));
-    return box.expanded(kToiTolerance);
+    box.expand(cyphys::transformed(inv * end, local));
+    return cyskalyr::inflated(box, kToiTolerance);
 }
 
 void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf, uint32_t childIndex) {
     if (target.isConvex()) {
         float t = 0.0f;
-        Vec3 p{}, n{};
+        cyskalyr::Vec3 p{}, n{};
         if (advanceConvex(s, GjkConvex::fromShapeCore(target, targetTf), s.bestT, t, p, n)) {
             offerHit(s, t, p, n, 0u, childIndex);
         }
@@ -268,7 +269,7 @@ void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf,
         for (size_t i = 0; i < comp.children().size(); ++i) {
             const auto& c = comp.children()[i];
             if (!c.shape) continue;
-            if (!comp.childBounds(i).overlaps(sweptLocalBounds(s, targetTf))) continue;
+            if (!cyskalyr::overlaps(comp.childBounds(i), sweptLocalBounds(s, targetTf))) continue;
             sweepAgainst(s, *c.shape, targetTf * c.localTransform,
                          (childIndex == kNoChild) ? static_cast<uint32_t>(i) : childIndex);
         }
@@ -278,13 +279,13 @@ void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf,
         const auto& mesh = static_cast<const TriangleMeshShape&>(target);
         mesh.queryAabbLocal(sweptLocalBounds(s, targetTf), [&](uint32_t triIdx) {
             const auto& tri = mesh.triangles()[triIdx];
-            const Vec3 w[3] = {
+            const cyskalyr::Vec3 w[3] = {
                 targetTf.transformPoint(mesh.vertices()[tri.i0]),
                 targetTf.transformPoint(mesh.vertices()[tri.i1]),
                 targetTf.transformPoint(mesh.vertices()[tri.i2]),
             };
             float t = 0.0f;
-            Vec3 p{}, n{};
+            cyskalyr::Vec3 p{}, n{};
             if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
                 offerHit(s, t, p, n, triIdx, childIndex);
             }
@@ -294,13 +295,13 @@ void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf,
     if (target.type() == ShapeType::HeightField) {
         const auto& hf = static_cast<const HeightFieldShape&>(target);
         hf.queryTrianglesLocal(sweptLocalBounds(s, targetTf), [&](const HeightFieldTriangle& ht) {
-            const Vec3 w[3] = {
+            const cyskalyr::Vec3 w[3] = {
                 targetTf.transformPoint(ht.v[0]),
                 targetTf.transformPoint(ht.v[1]),
                 targetTf.transformPoint(ht.v[2]),
             };
             float t = 0.0f;
-            Vec3 p{}, n{};
+            cyskalyr::Vec3 p{}, n{};
             if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
                 offerHit(s, t, p, n, ht.triId, childIndex);
             }
@@ -313,16 +314,16 @@ void sweepAgainst(SweepState& s, const Shape& target, const Transform& targetTf,
 bool sweepShapeLocal(
     const Shape& castShape,
     const Transform& startTf,
-    const Vec3& disp,
+    const cyskalyr::Vec3& disp,
     const Shape& targetShape,
     const Transform& targetTf,
     float maxFraction,
     float& outFraction,
-    Vec3& outPoint,
-    Vec3& outNormal,
+    cyskalyr::Vec3& outPoint,
+    cyskalyr::Vec3& outNormal,
     uint32_t& outSubIndex,
     uint32_t& outChildIndex) {
-    const float dispLen = disp.length();
+    const float dispLen = cyskalyr::length(disp);
     if (dispLen <= 1e-10f) { // cm
         return false;
     }
@@ -352,7 +353,7 @@ bool sweepShapeLocal(
     }
     outFraction = s.bestT;
     outPoint = s.point;
-    outNormal = s.normal.normalized(-disp * (1.0f / dispLen));
+    outNormal = cyskalyr::normalizeOr(s.normal, -disp * (1.0f / dispLen), 1e-6f);
     outSubIndex = s.subIndex;
     outChildIndex = s.childIndex;
     return true;
@@ -391,7 +392,7 @@ bool SceneQueries::updateBodyTransform(BodyId id, const WorldTransform& transfor
 
 void SceneQueries::queryAabb(
     BroadPhaseLayerMask layerMask,
-    const Aabb3d& box,
+    const cyskalyr::DAabb& box,
     FunctionRef<void(BodyId)> callback) const {
     std::shared_lock<std::shared_mutex> lock(mutex_);
     broadPhase_.queryAabb(layerMask, box, callback);
@@ -434,13 +435,13 @@ const Shape* SceneQueries::selectShape(const QueryBodyEntry& entry, QueryComplex
 }
 
 bool SceneQueries::raycast(
-    const WorldPos& origin,
-    const Vec3& direction,
+    const cyskalyr::DVec3& origin,
+    const cyskalyr::Vec3& direction,
     float maxDistance,
     const QueryFilter& queryFilter,
     RaycastHit& outHit) const {
-    const Vec3 dirNorm = direction.normalized();
-    if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
+    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return false;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
@@ -450,7 +451,7 @@ bool SceneQueries::raycast(
     broadPhase_.queryRay(
         queryFilter.layerMask,
         origin,
-        Vec3d(dirNorm),
+        cyskalyr::DVec3(dirNorm),
         static_cast<double>(maxDistance),
         [&](BodyId id, double tMin) {
             if (!isQueryIgnored(queryFilter, id)) {
@@ -493,8 +494,8 @@ bool SceneQueries::raycast(
             continue;
         }
 
-        const Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
-        const Vec3 localD = entry.transform.rotation.rotateInv(dirNorm);
+        const cyskalyr::Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
+        const cyskalyr::Vec3 localD = cyskalyr::inverseRotate(entry.transform.rotation, dirNorm);
         currentId = id;
 
         LocalRayHit localHit{};
@@ -503,8 +504,8 @@ bool SceneQueries::raycast(
                 bestT = localHit.t;
                 best.bodyId = id;
                 best.distance = localHit.t;
-                best.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
-                best.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitZ());
+                best.position = origin + cyskalyr::DVec3(dirNorm) * static_cast<double>(localHit.t);
+                best.normal = cyskalyr::normalizeOr(cyskalyr::rotate(entry.transform.rotation, localHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
                 best.subIndex = localHit.subIndex;
                 best.childIndex = localHit.childIndex;
                 best.materialSlotId = localHit.materialSlotId;
@@ -522,14 +523,14 @@ bool SceneQueries::raycast(
 }
 
 void SceneQueries::raycastAll(
-    const WorldPos& origin,
-    const Vec3& direction,
+    const cyskalyr::DVec3& origin,
+    const cyskalyr::Vec3& direction,
     float maxDistance,
     const QueryFilter& queryFilter,
     std::vector<RaycastHit>& outHits) const {
     outHits.clear();
-    const Vec3 dirNorm = direction.normalized();
-    if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
+    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
@@ -539,7 +540,7 @@ void SceneQueries::raycastAll(
     broadPhase_.queryRay(
         queryFilter.layerMask,
         origin,
-        Vec3d(dirNorm),
+        cyskalyr::DVec3(dirNorm),
         static_cast<double>(maxDistance),
         [&](BodyId id, double) {
             if (!isQueryIgnored(queryFilter, id)) {
@@ -568,16 +569,16 @@ void SceneQueries::raycastAll(
         const Shape* shape = selectShape(entry, queryFilter.complexity);
         if (!shape || (!queryFilter.includeTriggers && isTriggerTarget(entry, shape))) continue;
 
-        const Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
-        const Vec3 localD = entry.transform.rotation.rotateInv(dirNorm);
+        const cyskalyr::Vec3 localO = entry.transform.inverseTransformPointFloat(origin);
+        const cyskalyr::Vec3 localD = cyskalyr::inverseRotate(entry.transform.rotation, dirNorm);
         currentId = id;
         LocalRayHit localHit{};
         if (shape->raycastLocal(localO, localD, maxDistance, localHit, queryFilter.simdBackend, localAlpha)) {
             RaycastHit h{};
             h.bodyId = id;
             h.distance = localHit.t;
-            h.position = origin + Vec3d(dirNorm) * static_cast<double>(localHit.t);
-            h.normal = entry.transform.rotation.rotate(localHit.normal).normalized(Vec3::unitZ());
+            h.position = origin + cyskalyr::DVec3(dirNorm) * static_cast<double>(localHit.t);
+            h.normal = cyskalyr::normalizeOr(cyskalyr::rotate(entry.transform.rotation, localHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
             h.subIndex = localHit.subIndex;
             h.childIndex = localHit.childIndex;
             h.materialSlotId = localHit.materialSlotId;
@@ -596,21 +597,21 @@ void SceneQueries::raycastAll(
 bool SceneQueries::shapeCast(
     const Shape& castShape,
     const WorldTransform& startTransform,
-    const Vec3& direction,
+    const cyskalyr::Vec3& direction,
     float maxDistance,
     const QueryFilter& queryFilter,
     ShapeCastHit& outHit) const {
-    const Vec3 dirNorm = direction.normalized();
-    if (dirNorm.lengthSq() <= math::kSmallEpsilon || maxDistance <= 0.0f) {
+    const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
+    if (cyskalyr::lengthSquared(dirNorm) <= math::kSmallEpsilon || maxDistance <= 0.0f) {
         return false;
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
 
-    const Vec3 disp = dirNorm * maxDistance;
-    const WorldTransform endTransform{startTransform.position + Vec3d(disp), startTransform.rotation};
-    Aabb3d sweepBox = startTransform.transformAabb(castShape.localBounds());
+    const cyskalyr::Vec3 disp = dirNorm * maxDistance;
+    const WorldTransform endTransform{startTransform.position + cyskalyr::DVec3(disp), startTransform.rotation};
+    cyskalyr::DAabb sweepBox = startTransform.transformAabb(castShape.localBounds());
     sweepBox.expand(endTransform.transformAabb(castShape.localBounds()));
-    sweepBox = sweepBox.expanded(static_cast<double>(kToiTolerance));
+    sweepBox = cyskalyr::inflated(sweepBox, static_cast<double>(kToiTolerance));
 
     ScratchLease<BodyId> lease(tlsBodyCandidates);
     auto& candidates = lease.get();
@@ -642,8 +643,8 @@ bool SceneQueries::shapeCast(
 
         const Transform localTarget = frame.toLocal(entry.transform);
         float frac = 1.0f;
-        Vec3 pt = Vec3::zero();
-        Vec3 norm = Vec3::unitZ();
+        cyskalyr::Vec3 pt = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 norm = cyskalyr::Vec3::unitZ();
         uint32_t sub = 0;
         uint32_t child = kNoChild;
         if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub, child)) {
@@ -673,7 +674,7 @@ void SceneQueries::overlap(
     std::vector<OverlapHit>& outHits) const {
     outHits.clear();
     std::shared_lock<std::shared_mutex> lock(mutex_);
-    const Aabb3d queryBox = transform.transformAabb(queryShape.localBounds());
+    const cyskalyr::DAabb queryBox = transform.transformAabb(queryShape.localBounds());
 
     ScratchLease<BodyId> lease(tlsBodyCandidates);
     auto& candidates = lease.get();

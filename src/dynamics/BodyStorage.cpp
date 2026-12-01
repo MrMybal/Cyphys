@@ -73,9 +73,9 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
         angularDamping.push_back(0.0f);
         gravityFactor.push_back(1.0f);
         sleepTimer.push_back(0.0f);
-        localInvInertia.push_back(Mat3::zero());
-        worldInvInertia.push_back(Mat3::zero());
-        localCom.push_back(Vec3::zero());
+        localInvInertia.push_back(cyskalyr::Mat3::zero());
+        worldInvInertia.push_back(cyskalyr::Mat3::zero());
+        localCom.push_back(cyskalyr::Vec3::zero());
 
         motionType.push_back(MotionType::Dynamic);
         sleeping.push_back(0);
@@ -94,8 +94,8 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
 
     setPositionAt(idx, desc.transform.position);
     setRotationAt(idx, desc.transform.rotation);
-    setLinearVelocityAt(idx, desc.motionType == MotionType::Static ? Vec3::zero() : desc.linearVelocity);
-    setAngularVelocityAt(idx, desc.motionType == MotionType::Static ? Vec3::zero() : desc.angularVelocity);
+    setLinearVelocityAt(idx, desc.motionType == MotionType::Static ? cyskalyr::Vec3::zero() : desc.linearVelocity);
+    setAngularVelocityAt(idx, desc.motionType == MotionType::Static ? cyskalyr::Vec3::zero() : desc.angularVelocity);
     forceX[idx] = forceY[idx] = forceZ[idx] = 0.0f;
     torqueX[idx] = torqueY[idx] = torqueZ[idx] = 0.0f;
 
@@ -125,10 +125,10 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
 }
 
 void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexcept {
-    localCom[idx] = Vec3::zero();
+    localCom[idx] = cyskalyr::Vec3::zero();
     if (motionType[idx] != MotionType::Dynamic) {
         invMass[idx] = 0.0f;
-        localInvInertia[idx] = Mat3::zero();
+        localInvInertia[idx] = cyskalyr::Mat3::zero();
         return;
     }
     MassProperties mp{};
@@ -137,22 +137,22 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
         mp = shape->computeMassProperties((cyskalyr::max)(materials[idx].density, 1e-10f)); // kg/cm^3 (1e-4 kg/m^3)
     }
     float mass = mp.mass;
-    Mat3 inertiaMat = mp.inertia.matrix;
+    cyskalyr::Mat3 inertiaMat = mp.inertia.matrix;
     const bool shapeMassValid = cyskalyr::isFinite(mp.mass) && mp.mass > 0.0f;
     if (massOverride > 0.0f) {
         if (shapeMassValid) {
             inertiaMat = inertiaMat * (massOverride / mp.mass);
         } else {
             // No usable shape mass: inertia of a 1 m (100 cm) radius sphere scaled by the override mass, kg.cm^2.
-            inertiaMat = Mat3::diagonal(Vec3{4000.0f * massOverride, 4000.0f * massOverride, 4000.0f * massOverride});
+            inertiaMat = cyskalyr::Mat3::fromScale(cyskalyr::Vec3{4000.0f * massOverride, 4000.0f * massOverride, 4000.0f * massOverride});
         }
         mass = massOverride;
     } else if (!shapeMassValid) {
         mass = 1.0f;
-        inertiaMat = Mat3::diagonal(Vec3{4000.0f, 4000.0f, 4000.0f}); // kg.cm^2
+        inertiaMat = cyskalyr::Mat3::fromScale(cyskalyr::Vec3{4000.0f, 4000.0f, 4000.0f}); // kg.cm^2
     }
     invMass[idx] = 1.0f / mass;
-    localInvInertia[idx] = inertiaMat.inverse();
+    localInvInertia[idx] = InertiaTensor::invert(inertiaMat);
     if (cyskalyr::isFinite(mp.centerOfMass.x) && cyskalyr::isFinite(mp.centerOfMass.y) && cyskalyr::isFinite(mp.centerOfMass.z)) {
         localCom[idx] = mp.centerOfMass;
     }
@@ -181,10 +181,10 @@ bool BodyStorage::isValid(BodyId id) const noexcept {
 
 void BodyStorage::updateWorldInertia(uint32_t idx) noexcept {
     if (motionType[idx] != MotionType::Dynamic) {
-        worldInvInertia[idx] = Mat3::zero();
+        worldInvInertia[idx] = cyskalyr::Mat3::zero();
         return;
     }
-    const Mat3 rot = rotationAt(idx).toMat3();
+    const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(rotationAt(idx));
     worldInvInertia[idx] = InertiaTensor::rotateInvInertia(rot, localInvInertia[idx]);
 }
 

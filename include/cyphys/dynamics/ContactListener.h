@@ -1,15 +1,15 @@
 #pragma once
 
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 
 namespace cyphys {
 
 struct ContactEvent {
     BodyId bodyA = BodyId::invalid();
     BodyId bodyB = BodyId::invalid();
-    WorldPos worldPoint = WorldPos::zero();
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::DVec3 worldPoint = cyskalyr::DVec3::zero();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     float normalImpulse = 0.0f;
     float approachSpeed = 0.0f;
     bool isTrigger = false;

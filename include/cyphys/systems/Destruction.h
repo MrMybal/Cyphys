@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cyphys/constraints/Joints.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -32,17 +32,17 @@ public:
     /// Builds a 3D grid of breakable box chunks bonded to their 6-connected neighbors
     /// (any previously built grid is destroyed first).
     void buildBoxGrid(
-        const WorldPos& origin,
+        const cyskalyr::DVec3& origin,
         uint32_t nx,
         uint32_t ny,
         uint32_t nz,
-        const Vec3& chunkHalfExtents,
+        const cyskalyr::Vec3& chunkHalfExtents,
         float chunkMass,
         float bondBreakForce,
         float bondBreakTorque);
 
     /// Applies a radial explosion impulse around epicenter, waking chunks and fracturing overstressed bonds.
-    void applyExplosion(const WorldPos& epicenter, float impulseStrength, float radius);
+    void applyExplosion(const cyskalyr::DVec3& epicenter, float impulseStrength, float radius);
 
     /// Counts how many intact (non-broken) bonds remain.
     [[nodiscard]] size_t intactBondCount() const noexcept;

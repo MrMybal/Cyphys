@@ -146,15 +146,15 @@ int main() {
     auto propBody = world.createBody(propDesc);
     CHECK(propBody.valid());
 
-    const cyphys::WorldPos rayOrigin{kPropX, kPropY, 1000.0};
-    const cyphys::Vec3 rayDown{0.0f, 0.0f, -1.0f};
+    const cyskalyr::DVec3 rayOrigin{kPropX, kPropY, 1000.0};
+    const cyskalyr::Vec3 rayDown{0.0f, 0.0f, -1.0f};
 
     // 4a. Complex query must ignore RenderOnly quad at Z=400 and hit AlphaFoliage (BlocksCollision) at Z=200 (dist=800)!
     cyphys::QueryFilter qComplex{};
     qComplex.complexity = cyphys::QueryComplexity::Complex;
     cyphys::RaycastHit complexHit{};
     CHECK(world.queries().raycast(rayOrigin, rayDown, 2000.0f, qComplex, complexHit));
-    CHECK(cyphys::math::abs(complexHit.distance - 800.0f) < 5.0f);
+    CHECK(cyskalyr::abs(complexHit.distance - 800.0f) < 5.0f);
 
     // 4b. Visibility query with AlphaTest rejecting center UV (0.5, 0.5) on Material 1 (AlphaTested):
     //     RenderOnly has BlocksVisibility=true, so a ray from above would hit Z=400 first.
@@ -174,13 +174,13 @@ int main() {
 
     cyphys::RaycastHit visCenterHit{};
     CHECK(world.queries().raycast({kPropX, kPropY, 350.0}, rayDown, 1000.0f, qVis, visCenterHit));
-    CHECK(cyphys::math::abs(visCenterHit.distance - 350.0f) < 5.0f); // Passed through alpha hole at Z=200, hit solid Z=0!
+    CHECK(cyskalyr::abs(visCenterHit.distance - 350.0f) < 5.0f); // Passed through alpha hole at Z=200, hit solid Z=0!
     CHECK(visCenterHit.materialSlotId == 0);
     CHECK(alphaCallbackCalls > 0);
 
     cyphys::RaycastHit visCornerHit{};
     CHECK(world.queries().raycast({kPropX + 150.0, kPropY + 150.0, 350.0}, rayDown, 1000.0f, qVis, visCornerHit));
-    CHECK(cyphys::math::abs(visCornerHit.distance - 150.0f) < 5.0f); // Hit solid leaf corner at Z=200!
+    CHECK(cyskalyr::abs(visCornerHit.distance - 150.0f) < 5.0f); // Hit solid leaf corner at Z=200!
     CHECK(visCornerHit.materialSlotId == 1);
 
     // 5. Dynamic sphere collides cleanly against Complex mesh cooked from CyprismeAsset!
@@ -193,7 +193,7 @@ int main() {
         world.step(1.0f / 60.0f);
     }
     const auto ballPos = world.getBodyTransform(ball).position;
-    CHECK(ballPos.isFinite());
+    CHECK(cyskalyr::isFinite(ballPos));
     CHECK(ballPos.z > 220.0 && ballPos.z < 260.0); // Stopped on top of Z=200 mesh!
 
     // 6. Skeletal CyprismeAsset -> auto-generated SkeletalPhysicsAsset (Capsules & PerBoneConvexHulls) + Deformable BVH Refit!
@@ -274,7 +274,7 @@ int main() {
         cyphys::cook::MeshInput pageMeshIn;
         pageMeshIn.vertices.resize(page.vertexCount);
         for (uint32_t v = 0; v < page.vertexCount; ++v) {
-            pageMeshIn.vertices[v] = cyphys::Vec3::fromSkalyr(skelCyAsset.decodePosition(page, v));
+            pageMeshIn.vertices[v] = skelCyAsset.decodePosition(page, v);
         }
         for (const auto& m : page.meshlets) {
             for (uint32_t t = 0; t < m.triangleCount; ++t) {
@@ -294,7 +294,7 @@ int main() {
             makeTranslation(0.0f, 0.0f, 400.0f),
         };
         std::vector<cyskalyr::Vec3> scratchDef;
-        std::vector<cyphys::Vec3> scratchCy;
+        std::vector<cyskalyr::Vec3> scratchCy;
         CHECK(cyphys::bridge::refitDeformableMeshFromCyprismePage(
             skelCyAsset, page, liftSkin, *deformableMesh, scratchDef, scratchCy));
 
@@ -308,27 +308,27 @@ int main() {
     //    deformable page cooker compatible with the refit.
     {
         // TRS matrix (uniform scale); the Trs helpers below compose and invert it exactly.
-        auto makeTRS = [](const cyphys::Quat& q, float s, const cyphys::Vec3& t) {
-            return cyskalyr::Mat4::fromTRS(t.toSkalyr(), q.toSkalyr(), cyskalyr::Vec3{s, s, s});
+        auto makeTRS = [](const cyskalyr::Quat& q, float s, const cyskalyr::Vec3& t) {
+            return cyskalyr::Mat4::fromTRS(t, q, cyskalyr::Vec3{s, s, s});
         };
-        struct Trs { cyphys::Quat q; float s; cyphys::Vec3 t; };
+        struct Trs { cyskalyr::Quat q; float s; cyskalyr::Vec3 t; };
         auto compose = [](const Trs& a, const Trs& b) {
-            return Trs{(a.q * b.q).normalized(), a.s * b.s, a.t + a.q.rotate(b.t * a.s)};
+            return Trs{cyskalyr::normalizeOr(a.q * b.q, cyskalyr::Quat::identity(), 1e-6f), a.s * b.s, a.t + cyskalyr::rotate(a.q, b.t * a.s)};
         };
         auto inverse = [](const Trs& a) {
-            const cyphys::Quat qi = a.q.conjugate();
-            return Trs{qi, 1.0f / a.s, qi.rotate(a.t) * (-1.0f / a.s)};
+            const cyskalyr::Quat qi = cyskalyr::conjugate(a.q);
+            return Trs{qi, 1.0f / a.s, cyskalyr::rotate(qi, a.t) * (-1.0f / a.s)};
         };
-        auto applyTrs = [](const Trs& a, const cyphys::Vec3& p) { return a.t + a.q.rotate(p * a.s); };
-        auto quatAngle = [](const cyphys::Quat& a, const cyphys::Quat& b) {
+        auto applyTrs = [](const Trs& a, const cyskalyr::Vec3& p) { return a.t + cyskalyr::rotate(a.q, p * a.s); };
+        auto quatAngle = [](const cyskalyr::Quat& a, const cyskalyr::Quat& b) {
             const float d = std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
-            return 2.0f * cyphys::math::safeAcos(cyphys::math::min(d, 1.0f));
+            return 2.0f * cyskalyr::acos(cyskalyr::clamp(d, -1.0f, 1.0f));
         };
 
         // Builds a 2-bone skinned RawMesh: one box per bone, authored in the bone's local frame
         // (local units) and transformed to model space through the bone's bind world TRS.
         auto buildRig = [&](const Trs& rootLocal, const Trs& childLocal,
-                            const cyphys::Vec3& boxCenterLocal, const cyphys::Vec3& boxHalfLocal) {
+                            const cyskalyr::Vec3& boxCenterLocal, const cyskalyr::Vec3& boxHalfLocal) {
             const Trs rootWorld = rootLocal;
             const Trs childWorld = compose(rootLocal, childLocal);
             cyprisme::RawMesh raw{};
@@ -350,9 +350,9 @@ int main() {
             for (cyprisme::u16 bone = 0; bone < 2; ++bone) {
                 const uint32_t base = static_cast<uint32_t>(raw.positions.size());
                 for (int i = 0; i < 8; ++i) {
-                    const cyphys::Vec3 lp = boxCenterLocal
-                        + cyphys::Vec3{kCornerX[i] * boxHalfLocal.x, kCornerY[i] * boxHalfLocal.y, kCornerZ[i] * boxHalfLocal.z};
-                    raw.positions.push_back(applyTrs(worlds[bone], lp).toSkalyr());
+                    const cyskalyr::Vec3 lp = boxCenterLocal
+                        + cyskalyr::Vec3{kCornerX[i] * boxHalfLocal.x, kCornerY[i] * boxHalfLocal.y, kCornerZ[i] * boxHalfLocal.z};
+                    raw.positions.push_back(applyTrs(worlds[bone], lp));
                     raw.normals.push_back({0, 0, 1});
                     raw.uv0.push_back({0, 0});
                     raw.skinBoneIndices.push_back({bone, 0, 0, 0});
@@ -372,8 +372,8 @@ int main() {
 
         // 7a. Non-identity bind rotations: a rig driven with its own bind pose must stay put.
         {
-            const Trs rootLocal{cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitX(), 0.5f), 1.0f, {0.0f, 0.0f, 100.0f}};
-            const Trs childLocal{cyphys::Quat::fromAxisAngle(cyphys::Vec3::unitY(), 1.0f), 1.0f, {0.0f, 0.0f, 80.0f}};
+            const Trs rootLocal{cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitX(), 0.5f), 1.0f, {0.0f, 0.0f, 100.0f}};
+            const Trs childLocal{cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitY(), 1.0f), 1.0f, {0.0f, 0.0f, 80.0f}};
             const auto rig = buildRig(rootLocal, childLocal, {0.0f, 0.0f, 35.0f}, {8.0f, 8.0f, 30.0f});
             auto skel = cyphys::bridge::cookSkeletalPhysicsFromCyprisme(rig);
             CHECK(skel.ok());
@@ -382,9 +382,9 @@ int main() {
                 CHECK(bones.size() == 2);
                 // Anchor convention: parentAnchor.rotation = R_bind, childAnchor = identity.
                 CHECK(quatAngle(bones[1].parentAnchor.rotation, childLocal.q) < 1e-3f);
-                CHECK((bones[1].parentAnchor.position - childLocal.t).length() < 1e-2f);
-                CHECK(quatAngle(bones[1].childAnchor.rotation, cyphys::Quat::identity()) < 1e-6f);
-                CHECK(quatAngle(bones[1].bindWorldTransform.rotation, (rootLocal.q * childLocal.q).normalized()) < 1e-3f);
+                CHECK(cyskalyr::length(bones[1].parentAnchor.position - childLocal.t) < 1e-2f);
+                CHECK(quatAngle(bones[1].childAnchor.rotation, cyskalyr::Quat::identity()) < 1e-6f);
+                CHECK(quatAngle(bones[1].bindWorldTransform.rotation, cyskalyr::normalizeOr(rootLocal.q * childLocal.q, cyskalyr::Quat::identity(), 1e-6f)) < 1e-3f);
 
                 cyphys::PhysicsWorldConfig zeroG{};
                 zeroG.workerThreads = 1;
@@ -404,7 +404,7 @@ int main() {
                 CHECK(now.size() == 2);
                 if (now.size() == 2) {
                     for (size_t i = 0; i < 2; ++i) {
-                        const float dPos = static_cast<float>((now[i].position - bindPose[i].position).length());
+                        const float dPos = static_cast<float>(cyskalyr::length(now[i].position - bindPose[i].position));
                         const float dRot = quatAngle(now[i].rotation, bindPose[i].rotation);
                         CHECK(dPos < 2.0f);
                         CHECK(dRot < 0.05f);
@@ -419,8 +419,8 @@ int main() {
         // 7b. Rig authored in a unit 100 times smaller than the world's (root scale 0.01): pivots,
         //     anchors and shapes come out in world units (cm).
         {
-            const Trs rootLocal{cyphys::Quat::identity(), 0.01f, {0.0f, 0.0f, 100.0f}};
-            const Trs childLocal{cyphys::Quat::identity(), 1.0f, {0.0f, 0.0f, 10000.0f}}; // 100 cm
+            const Trs rootLocal{cyskalyr::Quat::identity(), 0.01f, {0.0f, 0.0f, 100.0f}};
+            const Trs childLocal{cyskalyr::Quat::identity(), 1.0f, {0.0f, 0.0f, 10000.0f}}; // 100 cm
             // Boxes authored in rig units in bone space: center 30 cm above the pivot, 20 x 20 x 50 cm.
             const auto rig = buildRig(rootLocal, childLocal, {0.0f, 0.0f, 3000.0f}, {1000.0f, 1000.0f, 2500.0f});
             cyphys::bridge::CyprismeSkeletalCookOptions hullOpts{};
@@ -429,14 +429,14 @@ int main() {
             CHECK(skel.ok());
             if (skel.ok()) {
                 const auto& bones = skel.value.bones;
-                CHECK((bones[1].bindWorldTransform.position - cyphys::WorldPos{0.0, 0.0, 200.0}).length() < 1e-2);
-                CHECK((bones[1].parentAnchor.position - cyphys::Vec3{0.0f, 0.0f, 100.0f}).length() < 1e-2f);
+                CHECK(cyskalyr::length(bones[1].bindWorldTransform.position - cyskalyr::DVec3{0.0, 0.0, 200.0}) < 1e-2);
+                CHECK(cyskalyr::length(bones[1].parentAnchor.position - cyskalyr::Vec3{0.0f, 0.0f, 100.0f}) < 1e-2f);
                 CHECK(bones[1].shape && bones[1].shape->type() == cyphys::ShapeType::ConvexHull);
                 if (bones[1].shape && bones[1].shape->type() == cyphys::ShapeType::ConvexHull) {
                     const auto& h = static_cast<const cyphys::ConvexHullShape&>(*bones[1].shape);
                     CHECK(std::fabs(h.volume() - 2.0e4f) < 1.0e3f); // 20 x 20 x 50 cm
                     const auto b = h.localBounds();
-                    CHECK(std::fabs(b.min.z - 5.0f) < 0.1f && std::fabs(b.max.z - 55.0f) < 0.1f);
+                    CHECK(std::fabs(b.lower.z - 5.0f) < 0.1f && std::fabs(b.upper.z - 55.0f) < 0.1f);
                 }
             }
             auto capSkel = cyphys::bridge::cookSkeletalPhysicsFromCyprisme(rig);
@@ -460,8 +460,8 @@ int main() {
 
         // 7d. Deformable page cooker produces the vertex layout the refit requires.
         {
-            const Trs rootLocal{cyphys::Quat::identity(), 1.0f, {0.0f, 0.0f, 100.0f}};
-            const Trs childLocal{cyphys::Quat::identity(), 1.0f, {0.0f, 0.0f, 100.0f}};
+            const Trs rootLocal{cyskalyr::Quat::identity(), 1.0f, {0.0f, 0.0f, 100.0f}};
+            const Trs childLocal{cyskalyr::Quat::identity(), 1.0f, {0.0f, 0.0f, 100.0f}};
             const auto rig = buildRig(rootLocal, childLocal, {0.0f, 0.0f, 0.0f}, {25.0f, 25.0f, 25.0f});
             CHECK(!rig.pages.empty());
             if (!rig.pages.empty()) {
@@ -471,10 +471,10 @@ int main() {
                 if (mesh.ok()) {
                     CHECK(mesh.value->vertices().size() == page.vertexCount);
                     const std::vector<cyskalyr::Mat4> lift = {
-                        makeTRS(cyphys::Quat::identity(), 1.0f, {0.0f, 0.0f, 400.0f}),
-                        makeTRS(cyphys::Quat::identity(), 1.0f, {0.0f, 0.0f, 400.0f}),
+                        makeTRS(cyskalyr::Quat::identity(), 1.0f, {0.0f, 0.0f, 400.0f}),
+                        makeTRS(cyskalyr::Quat::identity(), 1.0f, {0.0f, 0.0f, 400.0f}),
                     };
-                    std::vector<cyphys::Vec3> scratch;
+                    std::vector<cyskalyr::Vec3> scratch;
                     CHECK(cyphys::bridge::tryRefitDeformableMeshFromCyprismePage(rig, page, lift, *mesh.value, scratch).ok());
                     cyphys::LocalRayHit hit{};
                     CHECK(mesh.value->raycastLocal({-300.0f, 0.0f, 600.0f}, {1.0f, 0.0f, 0.0f}, 600.0f, hit));
@@ -485,7 +485,7 @@ int main() {
                 other.vertices = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}};
                 other.indices = {0, 1, 2};
                 auto wrong = cyphys::cook::cookTriangleMesh(other).value;
-                std::vector<cyphys::Vec3> scratch;
+                std::vector<cyskalyr::Vec3> scratch;
                 const auto st = cyphys::bridge::tryRefitDeformableMeshFromCyprismePage(rig, page, {}, *wrong, scratch);
                 CHECK(!st.ok() && st.code == cyphys::StatusCode::InvalidArgument && !st.message.empty());
             }

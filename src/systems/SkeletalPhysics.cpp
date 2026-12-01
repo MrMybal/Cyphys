@@ -2,15 +2,16 @@
 #include "cyphys/collision/Primitives.h"
 
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
 namespace {
 
-Vec3 computeAngularVelocityBetween(const Quat& qPrev, const Quat& qCur, float dt) noexcept {
-    if (dt <= math::kSmallEpsilon) return Vec3::zero();
-    const Quat dq = (qCur * qPrev.conjugate()).normalized();
-    return Vec3::fromSkalyr(cyskalyr::rotationVector(dq.toSkalyr())) * (1.0f / dt); // shortest way
+cyskalyr::Vec3 computeAngularVelocityBetween(const cyskalyr::Quat& qPrev, const cyskalyr::Quat& qCur, float dt) noexcept {
+    if (dt <= math::kSmallEpsilon) return cyskalyr::Vec3::zero();
+    const cyskalyr::Quat dq = cyskalyr::normalizeOr(qCur * cyskalyr::conjugate(qPrev), cyskalyr::Quat::identity(), 1e-6f);
+    return cyskalyr::rotationVector(dq) * (1.0f / dt); // shortest way
 }
 
 } // namespace
@@ -26,7 +27,7 @@ WorldTransform SkeletalPhysicsInstance::boneToBodyTransform(size_t idx, const Wo
     const Transform& off = asset_.bones[idx].shapeLocalOffset;
     return WorldTransform{
         boneWorldTf.transformPoint(off.position),
-        (boneWorldTf.rotation * off.rotation).normalized(),
+        cyskalyr::normalizeOr(boneWorldTf.rotation * off.rotation, cyskalyr::Quat::identity(), 1e-6f),
     };
 }
 
@@ -34,7 +35,7 @@ WorldTransform SkeletalPhysicsInstance::bodyToBoneTransform(size_t idx, const Wo
     const Transform invOff = asset_.bones[idx].shapeLocalOffset.inverse();
     return WorldTransform{
         bodyWorldTf.transformPoint(invOff.position),
-        (bodyWorldTf.rotation * invOff.rotation).normalized(),
+        cyskalyr::normalizeOr(bodyWorldTf.rotation * invOff.rotation, cyskalyr::Quat::identity(), 1e-6f),
     };
 }
 
@@ -54,10 +55,10 @@ bool SkeletalPhysicsInstance::instantiate(
     boneJoints_.resize(n, ConstraintId::invalid());
     boneModes_.assign(n, initialMode);
     lastBodyTransforms_.resize(n, WorldTransform::identity());
-    lastLinearVelocities_.assign(n, Vec3::zero());
-    lastAngularVelocities_.assign(n, Vec3::zero());
+    lastLinearVelocities_.assign(n, cyskalyr::Vec3::zero());
+    lastAngularVelocities_.assign(n, cyskalyr::Vec3::zero());
     bodyToBone_.reserve(n);
-    std::vector<Aabb3d> bindBounds(n, Aabb3d::empty());
+    std::vector<cyskalyr::DAabb> bindBounds(n, cyskalyr::DAabb::empty());
 
     const MotionType initMotion = (initialMode == SkeletalBodyMode::Kinematic)
         ? MotionType::Kinematic : MotionType::Dynamic;
@@ -66,7 +67,7 @@ bool SkeletalPhysicsInstance::instantiate(
         const auto& b = asset_.bones[i];
         const WorldTransform boneWorld{
             rootWorldTransform.transformPoint(b.bindWorldTransform.position),
-            (rootWorldTransform.rotation * b.bindWorldTransform.rotation).normalized(),
+            cyskalyr::normalizeOr(rootWorldTransform.rotation * b.bindWorldTransform.rotation, cyskalyr::Quat::identity(), 1e-6f),
         };
         const WorldTransform bodyTf = boneToBodyTransform(i, boneWorld);
 
@@ -98,7 +99,7 @@ bool SkeletalPhysicsInstance::instantiate(
         for (size_t j = i + 1; j < n; ++j) {
             const bool adjacent = asset_.bones[i].parentIndex == static_cast<int32_t>(j)
                 || asset_.bones[j].parentIndex == static_cast<int32_t>(i);
-            if (asset_.disableSelfCollision || adjacent || bindBounds[i].overlaps(bindBounds[j])) {
+            if (asset_.disableSelfCollision || adjacent || cyskalyr::overlaps(bindBounds[i], bindBounds[j])) {
                 world_.addCollisionExclusion(boneBodies_[i], boneBodies_[j]);
                 exclusions_.emplace_back(boneBodies_[i], boneBodies_[j]);
             }
@@ -172,12 +173,12 @@ void SkeletalPhysicsInstance::syncFromAnimationPose(
 
     for (size_t i = 0; i < n; ++i) {
         const WorldTransform targetBodyTf = boneToBodyTransform(i, boneWorldTransforms[i]);
-        const Vec3 linVel = validDt
-            ? ((targetBodyTf.position - lastBodyTransforms_[i].position) * (1.0 / static_cast<double>(dt))).toFloat()
-            : Vec3::zero();
-        const Vec3 angVel = validDt
+        const cyskalyr::Vec3 linVel = validDt
+            ? cyskalyr::Vec3((targetBodyTf.position - lastBodyTransforms_[i].position) * (1.0 / static_cast<double>(dt)))
+            : cyskalyr::Vec3::zero();
+        const cyskalyr::Vec3 angVel = validDt
             ? computeAngularVelocityBetween(lastBodyTransforms_[i].rotation, targetBodyTf.rotation, dt)
-            : Vec3::zero();
+            : cyskalyr::Vec3::zero();
 
         lastLinearVelocities_[i] = linVel;
         lastAngularVelocities_[i] = angVel;
@@ -186,23 +187,23 @@ void SkeletalPhysicsInstance::syncFromAnimationPose(
         if (boneModes_[i] == SkeletalBodyMode::Kinematic) {
             if (!validDt) {
                 world_.setBodyTransform(boneBodies_[i], targetBodyTf);
-                world_.setBodyLinearVelocity(boneBodies_[i], Vec3::zero());
-                world_.setBodyAngularVelocity(boneBodies_[i], Vec3::zero());
+                world_.setBodyLinearVelocity(boneBodies_[i], cyskalyr::Vec3::zero());
+                world_.setBodyAngularVelocity(boneBodies_[i], cyskalyr::Vec3::zero());
                 continue;
             }
             // Velocity-only drive: PhysicsWorld::step advances kinematic bodies by v*dt (origin) and integrates
             // w*dt exactly (exponential map), so the body lands exactly on the target pose after the step.
             // Velocities are measured from the *current* body pose, which also absorbs any external teleport.
             const WorldTransform cur = world_.getBodyTransform(boneBodies_[i]);
-            const Vec3 driveV = ((targetBodyTf.position - cur.position) * (1.0 / static_cast<double>(dt))).toFloat();
-            const Vec3 driveW = computeAngularVelocityBetween(cur.rotation, targetBodyTf.rotation, dt);
+            const cyskalyr::Vec3 driveV = cyskalyr::Vec3((targetBodyTf.position - cur.position) * (1.0 / static_cast<double>(dt)));
+            const cyskalyr::Vec3 driveW = computeAngularVelocityBetween(cur.rotation, targetBodyTf.rotation, dt);
             world_.setBodyLinearVelocity(boneBodies_[i], driveV);
             world_.setBodyAngularVelocity(boneBodies_[i], driveW);
         } else if (boneModes_[i] == SkeletalBodyMode::PhysicalAnimation && boneJoints_[i].valid()) {
             const int32_t pIdx = asset_.bones[i].parentIndex;
             if (pIdx >= 0 && static_cast<size_t>(pIdx) < n) {
-                const Quat qParent = boneWorldTransforms[static_cast<size_t>(pIdx)].rotation;
-                const Quat qChild = boneWorldTransforms[i].rotation;
+                const cyskalyr::Quat qParent = boneWorldTransforms[static_cast<size_t>(pIdx)].rotation;
+                const cyskalyr::Quat qChild = boneWorldTransforms[i].rotation;
                 joints_.setAngularDriveEnabled(boneJoints_[i], true);
                 joints_.setAngularDriveTarget(boneJoints_[i], driveTargetFromPose(i, qParent, qChild));
             }
@@ -216,17 +217,17 @@ void SkeletalPhysicsInstance::teleportToAnimationPose(const std::vector<WorldTra
     for (size_t i = 0; i < n; ++i) {
         const WorldTransform targetBodyTf = boneToBodyTransform(i, boneWorldTransforms[i]);
         lastBodyTransforms_[i] = targetBodyTf;
-        lastLinearVelocities_[i] = Vec3::zero();
-        lastAngularVelocities_[i] = Vec3::zero();
+        lastLinearVelocities_[i] = cyskalyr::Vec3::zero();
+        lastAngularVelocities_[i] = cyskalyr::Vec3::zero();
         if (boneModes_[i] == SkeletalBodyMode::Kinematic) {
             world_.setBodyTransform(boneBodies_[i], targetBodyTf);
-            world_.setBodyLinearVelocity(boneBodies_[i], Vec3::zero());
-            world_.setBodyAngularVelocity(boneBodies_[i], Vec3::zero());
+            world_.setBodyLinearVelocity(boneBodies_[i], cyskalyr::Vec3::zero());
+            world_.setBodyAngularVelocity(boneBodies_[i], cyskalyr::Vec3::zero());
         }
     }
 }
 
-Quat SkeletalPhysicsInstance::driveTargetFromPose(size_t idx, const Quat& parentBoneRot, const Quat& childBoneRot) const noexcept {
+cyskalyr::Quat SkeletalPhysicsInstance::driveTargetFromPose(size_t idx, const cyskalyr::Quat& parentBoneRot, const cyskalyr::Quat& childBoneRot) const noexcept {
     // The joint drive (Joints.cpp) steers qFrameB toward qFrameA * target, with
     //   qFrameA = qBodyA * localFrameA.rot = qParentBone * parentAnchor.rot
     //   qFrameB = qBodyB * localFrameB.rot = qChildBone  * childAnchor.rot
@@ -234,8 +235,8 @@ Quat SkeletalPhysicsInstance::driveTargetFromPose(size_t idx, const Quat& parent
     // with qRel = qParentBone^-1 * qChildBone. Sending qRel directly would add the bind rotation stored in
     // parentAnchor.rot on top of the animated pose.
     const auto& b = asset_.bones[idx];
-    const Quat qRel = parentBoneRot.conjugate() * childBoneRot;
-    return (b.parentAnchor.rotation.conjugate() * qRel * b.childAnchor.rotation).normalized();
+    const cyskalyr::Quat qRel = cyskalyr::conjugate(parentBoneRot) * childBoneRot;
+    return cyskalyr::normalizeOr(cyskalyr::conjugate(b.parentAnchor.rotation) * qRel * b.childAnchor.rotation, cyskalyr::Quat::identity(), 1e-6f);
 }
 
 void SkeletalPhysicsInstance::applyBoneMode(size_t idx, SkeletalBodyMode mode) {
@@ -329,7 +330,7 @@ bool SkeletalPhysicsInstance::isFinite() const noexcept {
         const auto tf = world_.getBodyTransform(b);
         const auto v = world_.getBodyLinearVelocity(b);
         const auto w = world_.getBodyAngularVelocity(b);
-        if (!tf.position.isFinite() || !tf.rotation.isFinite() || !v.isFinite() || !w.isFinite()) {
+        if (!cyskalyr::isFinite(tf.position) || !cyskalyr::isFinite(tf.rotation) || !cyskalyr::isFinite(v) || !cyskalyr::isFinite(w)) {
             return false;
         }
     }

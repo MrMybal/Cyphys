@@ -1,8 +1,11 @@
 #pragma once
 
 #include "cyphys/core/Cpu.h"
-#include "cyphys/math/Bounds.h"
-#include "cyphys/math/Vectors.h"
+#include "cyphys/core/Units.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/linear/Vec3.h>
+
+#include "cyphys/dynamics/InertiaTensor.h"
 
 #include <cstdint>
 #include <functional>
@@ -31,13 +34,13 @@ enum ShapeFlags : uint32_t {
 struct MassProperties {
     float mass = 1.0f;     // kg
     float volume = 1.0e6f; // cm^3
-    Vec3 centerOfMass = Vec3::zero();
+    cyskalyr::Vec3 centerOfMass = cyskalyr::Vec3::zero();
     InertiaTensor inertia = InertiaTensor::fromDiagonal({1.0f, 1.0f, 1.0f});
 };
 
 struct LocalRayHit {
     float t = 0.0f;
-    Vec3 normal = Vec3::unitZ();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     /// Leaf feature: triangle index (mesh / heightfield), face index (hull), 0 for primitives.
     uint32_t subIndex = 0;
     /// Index of the CompoundShape child that was hit (outermost compound), 0xFFFFFFFF when not a compound.
@@ -58,21 +61,21 @@ public:
     void setFlags(uint32_t f) noexcept { flags_ = f; }
 
     [[nodiscard]] virtual bool isConvex() const noexcept = 0;
-    [[nodiscard]] virtual Aabb3f localBounds() const noexcept = 0;
+    [[nodiscard]] virtual cyskalyr::Aabb localBounds() const noexcept = 0;
     /// Collision margin of a convex shape, cm.
     [[nodiscard]] virtual float convexMargin() const noexcept { return 1.0f; }
 
     /// Support point in local space along direction dir (valid for convex shapes).
-    [[nodiscard]] virtual Vec3 support(const Vec3& dir) const noexcept {
+    [[nodiscard]] virtual cyskalyr::Vec3 support(const cyskalyr::Vec3& dir) const noexcept {
         (void)dir;
-        return Vec3::zero();
+        return cyskalyr::Vec3::zero();
     }
 
     [[nodiscard]] virtual MassProperties computeMassProperties(float density) const noexcept = 0;
 
     [[nodiscard]] virtual bool raycastLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         CpuBackend simdBackend = CpuBackend::automatic,

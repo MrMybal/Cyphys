@@ -24,6 +24,6 @@ Cyphys was architected so a thin `CyphysUE` plugin can wrap it without touching 
 - `ECollisionChannel` → `cyphys::CollisionChannel` (1:1 bit index mapping).
 - `FCollisionResponseContainer` → `cyphys::CollisionFilter` (`blockMask` / `overlapMask`).
 - `bTraceComplex` → `QueryComplexity::Complex` vs `Simple`; `ECC_Visibility` → `QueryComplexity::Visibility`.
-- `FVector` (UE5 LWC `double`) → `cyphys::WorldPos` (`Vec3d`) zero-loss conversion.
+- `FVector` (UE5 LWC `double`) → `cyskalyr::DVec3` zero-loss conversion (Cyngine's frame, centimetres).
 - Unreal `TaskGraph` → custom `cyphys::IJobSystem` adapter injected into `PhysicsWorldConfig::jobSystem`.
 - Chaos `FBodyInstance` / `FConstraintInstance` → `BodyId` / `ConstraintId`.

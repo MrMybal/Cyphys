@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <queue>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -30,11 +31,11 @@ void FractureCluster::destroy() {
 }
 
 void FractureCluster::buildBoxGrid(
-    const WorldPos& origin,
+    const cyskalyr::DVec3& origin,
     uint32_t nx,
     uint32_t ny,
     uint32_t nz,
-    const Vec3& chunkHalfExtents,
+    const cyskalyr::Vec3& chunkHalfExtents,
     float chunkMass,
     float bondBreakForce,
     float bondBreakTorque) {
@@ -42,7 +43,7 @@ void FractureCluster::buildBoxGrid(
     if (nx == 0 || ny == 0 || nz == 0) return;
 
     auto shape = std::make_shared<BoxShape>(chunkHalfExtents);
-    const Vec3 step = chunkHalfExtents * 2.0f;
+    const cyskalyr::Vec3 step = chunkHalfExtents * 2.0f;
 
     auto gridIdx = [nx, ny](uint32_t x, uint32_t y, uint32_t z) {
         return (z * ny + y) * nx + x;
@@ -56,7 +57,7 @@ void FractureCluster::buildBoxGrid(
                 bd.motionType = MotionType::Dynamic;
                 bd.shape = shape;
                 bd.massOverride = chunkMass;
-                bd.transform.position = origin + Vec3d{
+                bd.transform.position = origin + cyskalyr::DVec3{
                     static_cast<double>(x) * step.x,
                     static_cast<double>(y) * step.y,
                     static_cast<double>(z) * step.z,
@@ -67,7 +68,7 @@ void FractureCluster::buildBoxGrid(
         }
     }
 
-    auto addBond = [&](uint32_t a, uint32_t b, const Vec3& offsetFromA) {
+    auto addBond = [&](uint32_t a, uint32_t b, const cyskalyr::Vec3& offsetFromA) {
         JointDesc jd{};
         jd.type = JointType::Fixed;
         jd.bodyA = chunks_[a];
@@ -92,14 +93,14 @@ void FractureCluster::buildBoxGrid(
     }
 }
 
-void FractureCluster::applyExplosion(const WorldPos& epicenter, float impulseStrength, float radius) {
+void FractureCluster::applyExplosion(const cyskalyr::DVec3& epicenter, float impulseStrength, float radius) {
     if (radius <= math::kSmallEpsilon) return;
     for (BodyId id : chunks_) {
         if (!world_.isBodyValid(id)) continue;
-        const Vec3d delta = world_.getBodyTransform(id).position - epicenter;
-        const double dist = delta.length();
+        const cyskalyr::DVec3 delta = world_.getBodyTransform(id).position - epicenter;
+        const double dist = cyskalyr::length(delta);
         if (dist >= static_cast<double>(radius)) continue;
-        const Vec3 dir = (dist > 1e-2) ? delta.normalized().toFloat() : Vec3::unitZ(); // cm; at the epicentre: up
+        const cyskalyr::Vec3 dir = (dist > 1e-2) ? cyskalyr::Vec3(cyskalyr::normalizeOr(delta, cyskalyr::DVec3::zero(), 1e-12)) : cyskalyr::Vec3::unitZ(); // cm; at the epicentre: up
         const float falloff = 1.0f - static_cast<float>(dist / static_cast<double>(radius));
         world_.applyImpulse(id, dir * (impulseStrength * falloff));
     }

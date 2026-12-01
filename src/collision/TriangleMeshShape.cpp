@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <utility>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -17,7 +18,7 @@ namespace {
 constexpr float kActiveEdgeSinThreshold = 0.019998667f;
 constexpr uint32_t kNoNeighbor = 0xFFFFFFFFu;
 
-inline void computeSafeInvDir(const Vec3& dir, float outInvDir[3]) noexcept {
+inline void computeSafeInvDir(const cyskalyr::Vec3& dir, float outInvDir[3]) noexcept {
     constexpr float kLarge = 1e30f;
     outInvDir[0] = (cyskalyr::abs(dir.x) > 1e-30f) ? (1.0f / dir.x) : (dir.x < 0.0f ? -kLarge : kLarge);
     outInvDir[1] = (cyskalyr::abs(dir.y) > 1e-30f) ? (1.0f / dir.y) : (dir.y < 0.0f ? -kLarge : kLarge);
@@ -108,12 +109,12 @@ bool validateWideBvh(const std::vector<Node>& nodes, size_t triCount, uint32_t& 
 } // namespace
 
 TriangleMeshShape::TriangleMeshShape(
-    std::vector<Vec3> vertices,
+    std::vector<cyskalyr::Vec3> vertices,
     std::vector<MeshTriangle> triangles,
     std::vector<Vec2> uvs,
     std::vector<Bvh8Node> bvh8Nodes,
     std::vector<Bvh4Node> bvh4Nodes,
-    Aabb3f bounds)
+    cyskalyr::Aabb bounds)
     : vertices_(std::move(vertices)),
       triangles_(std::move(triangles)),
       uvs_(std::move(uvs)),
@@ -183,7 +184,7 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
     for (uint32_t t = 0; t < static_cast<uint32_t>(triangles_.size()); ++t) {
         MeshTriangle& tri = triangles_[t];
         const uint32_t v[3] = {tri.i0, tri.i1, tri.i2};
-        const Vec3 n = (vertices_[v[1]] - vertices_[v[0]]).cross(vertices_[v[2]] - vertices_[v[0]]).normalized();
+        const cyskalyr::Vec3 n = cyskalyr::normalizeOr(cyskalyr::cross(vertices_[v[1]] - vertices_[v[0]], vertices_[v[2]] - vertices_[v[0]]), cyskalyr::Vec3::zero(), 1e-6f);
         uint8_t mask = tri.activeEdges;
         for (uint32_t e = 0; e < 3; ++e) {
             const uint32_t nb = edgeNeighbors_[t * 3 + e];
@@ -191,8 +192,8 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
             const MeshTriangle& other = triangles_[nb / 3];
             const uint32_t ov[3] = {other.i0, other.i1, other.i2};
             const uint32_t oppVertex = ov[(nb % 3 + 2) % 3];
-            const Vec3 toOpp = (vertices_[oppVertex] - vertices_[v[e]]).normalized();
-            const bool convexRidge = n.dot(toOpp) < -kActiveEdgeSinThreshold;
+            const cyskalyr::Vec3 toOpp = cyskalyr::normalizeOr(vertices_[oppVertex] - vertices_[v[e]], cyskalyr::Vec3::zero(), 1e-6f);
+            const bool convexRidge = cyskalyr::dot(n, toOpp) < -kActiveEdgeSinThreshold;
             if (convexRidge) {
                 mask = static_cast<uint8_t>(mask | (1u << e));
             } else {
@@ -204,7 +205,7 @@ void TriangleMeshShape::recomputeActiveEdges() noexcept {
 }
 
 MassProperties TriangleMeshShape::computeMassProperties(float density) const noexcept {
-    const Vec3 e = bounds_.extents();
+    const cyskalyr::Vec3 e = bounds_.extents();
     const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
     const float mass = (cyskalyr::max)(vol * density, math::kEpsilon);
     return MassProperties{mass, vol, bounds_.center(), InertiaTensor::box(mass, e)};
@@ -212,35 +213,35 @@ MassProperties TriangleMeshShape::computeMassProperties(float density) const noe
 
 bool TriangleMeshShape::intersectTriangleRay(
     uint32_t triIndex,
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     const LocalAlphaTestFn& alphaTest) const {
     const MeshTriangle& tri = triangles_[triIndex];
-    const Vec3& v0 = vertices_[tri.i0];
-    const Vec3& v1 = vertices_[tri.i1];
-    const Vec3& v2 = vertices_[tri.i2];
+    const cyskalyr::Vec3& v0 = vertices_[tri.i0];
+    const cyskalyr::Vec3& v1 = vertices_[tri.i1];
+    const cyskalyr::Vec3& v2 = vertices_[tri.i2];
 
-    const Vec3 e1 = v1 - v0;
-    const Vec3 e2 = v2 - v0;
-    const Vec3 pvec = dir.cross(e2);
-    const float det = e1.dot(pvec);
+    const cyskalyr::Vec3 e1 = v1 - v0;
+    const cyskalyr::Vec3 e2 = v2 - v0;
+    const cyskalyr::Vec3 pvec = cyskalyr::cross(dir, e2);
+    const float det = cyskalyr::dot(e1, pvec);
     if (cyskalyr::abs(det) <= 1e-6f) { // cm^2 (dir is unit)
         return false;
     }
     const float invDet = 1.0f / det;
-    const Vec3 tvec = origin - v0;
-    const float u = tvec.dot(pvec) * invDet;
+    const cyskalyr::Vec3 tvec = origin - v0;
+    const float u = cyskalyr::dot(tvec, pvec) * invDet;
     if (u < -1e-6f || u > 1.0f + 1e-6f) {
         return false;
     }
-    const Vec3 qvec = tvec.cross(e1);
-    const float v = dir.dot(qvec) * invDet;
+    const cyskalyr::Vec3 qvec = cyskalyr::cross(tvec, e1);
+    const float v = cyskalyr::dot(dir, qvec) * invDet;
     if (v < -1e-6f || u + v > 1.0f + 1e-6f) {
         return false;
     }
-    const float t = e2.dot(qvec) * invDet;
+    const float t = cyskalyr::dot(e2, qvec) * invDet;
     if (t < 0.0f || t > maxT) {
         return false;
     }
@@ -262,8 +263,8 @@ bool TriangleMeshShape::intersectTriangleRay(
         return false;
     }
 
-    Vec3 n = e1.cross(e2).normalized(Vec3::unitZ());
-    if (n.dot(dir) > 0.0f) {
+    cyskalyr::Vec3 n = cyskalyr::normalizeOr(cyskalyr::cross(e1, e2), cyskalyr::Vec3::unitZ(), 1e-6f);
+    if (cyskalyr::dot(n, dir) > 0.0f) {
         n = -n;
     }
     outHit.t = t;
@@ -276,8 +277,8 @@ bool TriangleMeshShape::intersectTriangleRay(
 }
 
 bool TriangleMeshShape::raycastBruteForceLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     const LocalAlphaTestFn& alphaTest) const {
@@ -378,8 +379,8 @@ bool traverseRayWide(
 } // namespace
 
 bool TriangleMeshShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend simdBackend,
@@ -428,8 +429,8 @@ bool TriangleMeshShape::raycastLocal(
 }
 
 bool TriangleMeshShape::raycastBvh4Local(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend simdBackend,
@@ -478,24 +479,24 @@ bool TriangleMeshShape::raycastBvh4Local(
 }
 
 template <typename Fn>
-void TriangleMeshShape::bruteForceAabb(const Aabb3f& queryBox, Fn&& fn) const {
+void TriangleMeshShape::bruteForceAabb(const cyskalyr::Aabb& queryBox, Fn&& fn) const {
     for (uint32_t i = 0; i < static_cast<uint32_t>(triangles_.size()); ++i) {
         const MeshTriangle& tri = triangles_[i];
-        Aabb3f tb = Aabb3f::empty();
+        cyskalyr::Aabb tb = cyskalyr::Aabb::empty();
         tb.expand(vertices_[tri.i0]);
         tb.expand(vertices_[tri.i1]);
         tb.expand(vertices_[tri.i2]);
-        if (tb.overlaps(queryBox)) {
+        if (cyskalyr::overlaps(tb, queryBox)) {
             fn(i);
         }
     }
 }
 
 void TriangleMeshShape::queryAabbLocal(
-    const Aabb3f& queryBox,
+    const cyskalyr::Aabb& queryBox,
     FunctionRef<void(uint32_t triIndex)> callback,
     CpuBackend simdBackend) const {
-    if (triangles_.empty() || !bounds_.overlaps(queryBox)) {
+    if (triangles_.empty() || !cyskalyr::overlaps(bounds_, queryBox)) {
         return;
     }
     if (!bvh8Usable_) {
@@ -504,8 +505,8 @@ void TriangleMeshShape::queryAabbLocal(
     }
 
     const OverlapAabb8Fn overlap = overlapKernel(simdBackend);
-    const float qMin[3] = {queryBox.min.x, queryBox.min.y, queryBox.min.z};
-    const float qMax[3] = {queryBox.max.x, queryBox.max.y, queryBox.max.z};
+    const float qMin[3] = {queryBox.lower.x, queryBox.lower.y, queryBox.lower.z};
+    const float qMax[3] = {queryBox.upper.x, queryBox.upper.y, queryBox.upper.z};
 
     uint32_t stack[kTraversalStackSize];
     int sp = 0;
@@ -539,23 +540,23 @@ void TriangleMeshShape::queryAabbLocal(
     }
 }
 
-bool TriangleMeshShape::refitVertices(const Vec3* base, size_t vertexCount, size_t strideBytes) noexcept {
-    if (!base || vertexCount != vertices_.size() || strideBytes < sizeof(Vec3)) {
+bool TriangleMeshShape::refitVertices(const cyskalyr::Vec3* base, size_t vertexCount, size_t strideBytes) noexcept {
+    if (!base || vertexCount != vertices_.size() || strideBytes < sizeof(cyskalyr::Vec3)) {
         return false;
     }
 
     const auto* bytes = reinterpret_cast<const unsigned char*>(base);
-    Aabb3f newRootBounds = Aabb3f::empty();
+    cyskalyr::Aabb newRootBounds = cyskalyr::Aabb::empty();
     for (size_t i = 0; i < vertexCount; ++i) {
-        Vec3 v;
-        std::memcpy(&v, bytes + i * strideBytes, sizeof(Vec3));
+        cyskalyr::Vec3 v;
+        std::memcpy(&v, bytes + i * strideBytes, sizeof(cyskalyr::Vec3));
         vertices_[i] = v;
         newRootBounds.expand(v);
     }
-    bounds_ = newRootBounds.isValid() ? newRootBounds : Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
+    bounds_ = !newRootBounds.isEmpty() ? newRootBounds : cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f});
 
-    auto leafBounds = [&](uint32_t first, uint32_t count) noexcept -> Aabb3f {
-        Aabb3f b = Aabb3f::empty();
+    auto leafBounds = [&](uint32_t first, uint32_t count) noexcept -> cyskalyr::Aabb {
+        cyskalyr::Aabb b = cyskalyr::Aabb::empty();
         for (uint32_t k = 0; k < count; ++k) {
             const auto& tri = triangles_[first + k];
             b.expand(vertices_[tri.i0]);
@@ -572,18 +573,18 @@ bool TriangleMeshShape::refitVertices(const Vec3* base, size_t vertexCount, size
             auto& node = bvh8Nodes_[idx];
             for (uint32_t c = 0; c < node.childCount; ++c) {
                 const uint32_t ref = node.childRef[c];
-                Aabb3f cb = Aabb3f::empty();
+                cyskalyr::Aabb cb = cyskalyr::Aabb::empty();
                 if (Bvh8Node::isLeaf(ref)) {
                     cb = leafBounds(Bvh8Node::leafFirst(ref), Bvh8Node::leafCount(ref));
                 } else {
                     const auto& child = bvh8Nodes_[ref];
                     for (uint32_t gc = 0; gc < child.childCount; ++gc) {
-                        cb.expand(Vec3{child.minX[gc], child.minY[gc], child.minZ[gc]});
-                        cb.expand(Vec3{child.maxX[gc], child.maxY[gc], child.maxZ[gc]});
+                        cb.expand(cyskalyr::Vec3{child.minX[gc], child.minY[gc], child.minZ[gc]});
+                        cb.expand(cyskalyr::Vec3{child.maxX[gc], child.maxY[gc], child.maxZ[gc]});
                     }
                 }
-                node.minX[c] = cb.min.x; node.minY[c] = cb.min.y; node.minZ[c] = cb.min.z;
-                node.maxX[c] = cb.max.x; node.maxY[c] = cb.max.y; node.maxZ[c] = cb.max.z;
+                node.minX[c] = cb.lower.x; node.minY[c] = cb.lower.y; node.minZ[c] = cb.lower.z;
+                node.maxX[c] = cb.upper.x; node.maxY[c] = cb.upper.y; node.maxZ[c] = cb.upper.z;
             }
         }
     }
@@ -593,18 +594,18 @@ bool TriangleMeshShape::refitVertices(const Vec3* base, size_t vertexCount, size
             auto& node = bvh4Nodes_[idx];
             for (uint32_t c = 0; c < node.childCount; ++c) {
                 const uint32_t ref = node.childRef[c];
-                Aabb3f cb = Aabb3f::empty();
+                cyskalyr::Aabb cb = cyskalyr::Aabb::empty();
                 if (Bvh8Node::isLeaf(ref)) {
                     cb = leafBounds(Bvh8Node::leafFirst(ref), Bvh8Node::leafCount(ref));
                 } else {
                     const auto& child = bvh4Nodes_[ref];
                     for (uint32_t gc = 0; gc < child.childCount; ++gc) {
-                        cb.expand(Vec3{child.minX[gc], child.minY[gc], child.minZ[gc]});
-                        cb.expand(Vec3{child.maxX[gc], child.maxY[gc], child.maxZ[gc]});
+                        cb.expand(cyskalyr::Vec3{child.minX[gc], child.minY[gc], child.minZ[gc]});
+                        cb.expand(cyskalyr::Vec3{child.maxX[gc], child.maxY[gc], child.maxZ[gc]});
                     }
                 }
-                node.minX[c] = cb.min.x; node.minY[c] = cb.min.y; node.minZ[c] = cb.min.z;
-                node.maxX[c] = cb.max.x; node.maxY[c] = cb.max.y; node.maxZ[c] = cb.max.z;
+                node.minX[c] = cb.lower.x; node.minY[c] = cb.lower.y; node.minZ[c] = cb.lower.z;
+                node.maxX[c] = cb.upper.x; node.maxY[c] = cb.upper.y; node.maxZ[c] = cb.upper.z;
             }
         }
     }

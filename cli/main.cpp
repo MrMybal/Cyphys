@@ -121,8 +121,8 @@ cyphys::cook::MeshInput makeDemoGrid(int n) {
             input.vertices.push_back({
                 (static_cast<float>(ix) - static_cast<float>(n) * 0.5f) * kCell,
                 (static_cast<float>(iy) - static_cast<float>(n) * 0.5f) * kCell,
-                20.0f * cyphys::math::detSin(static_cast<float>(iy) * 0.5f)
-                    * cyphys::math::detCos(static_cast<float>(ix) * 0.5f),
+                20.0f * cyskalyr::sin(static_cast<float>(iy) * 0.5f)
+                    * cyskalyr::cos(static_cast<float>(ix) * 0.5f),
             });
         }
     }
@@ -163,7 +163,7 @@ int cmdCook(int argc, char** argv) {
 
     std::shared_ptr<cyphys::Shape> shape;
     if (src == "demo-box") {
-        shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     } else {
         cyphys::cook::MeshInput input;
         if (src == "demo-grid") {
@@ -265,8 +265,8 @@ int cmdInspect(int argc, char** argv) {
     const auto b = s.localBounds();
     std::cout << "File: " << argv[2] << " (" << bytes.size() << " bytes, checksum OK)\n";
     std::cout << "  ShapeType: " << shapeTypeName(s.type()) << " (flags=0x" << std::hex << s.flags() << std::dec << ")\n";
-    std::cout << "  LocalBounds (cm): min=(" << b.min.x << ", " << b.min.y << ", " << b.min.z
-              << ") max=(" << b.max.x << ", " << b.max.y << ", " << b.max.z << ")\n";
+    std::cout << "  LocalBounds (cm): min=(" << b.lower.x << ", " << b.lower.y << ", " << b.lower.z
+              << ") max=(" << b.upper.x << ", " << b.upper.y << ", " << b.upper.z << ")\n";
     if (s.type() == cyphys::ShapeType::TriangleMesh) {
         const auto& m = static_cast<const cyphys::TriangleMeshShape&>(s);
         size_t activeEdgeCount = 0;
@@ -296,11 +296,11 @@ uint64_t runSceneHash(int bodiesCount, int frames, cyphys::IJobSystem* js, doubl
 
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
-    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{10000.0f, 10000.0f, 100.0f});
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{10000.0f, 10000.0f, 100.0f});
     floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
-    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 40.0f, 40.0f});
+    auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
     for (int i = 0; i < bodiesCount; ++i) {
         cyphys::BodyDesc bd;
         bd.motionType = cyphys::MotionType::Dynamic;

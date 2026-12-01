@@ -6,7 +6,7 @@
 int main() {
     cyphys::SceneQueries queries;
 
-    auto simpleBox = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 200.0f, 200.0f});
+    auto simpleBox = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 200.0f, 200.0f});
 
     cyphys::cook::MeshInput foliage;
     foliage.vertices = {{-200, -200, 0}, {-200, 200, 0}, {200, -200, 0}, {200, 200, 0}};
@@ -28,7 +28,7 @@ int main() {
     queries.upsertBody(prop);
 
     cyphys::RaycastHit hSimple{}, hComplex{}, hVisCenter{}, hVisCorner{};
-    const cyphys::Vec3 down{0.0f, 0.0f, -1.0f};
+    const cyskalyr::Vec3 down{0.0f, 0.0f, -1.0f};
 
     cyphys::QueryFilter fSimple{};
     fSimple.complexity = cyphys::QueryComplexity::Simple;

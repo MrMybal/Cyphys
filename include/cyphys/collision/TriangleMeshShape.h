@@ -83,12 +83,12 @@ public:
     }
 
     TriangleMeshShape(
-        std::vector<Vec3> vertices,
+        std::vector<cyskalyr::Vec3> vertices,
         std::vector<MeshTriangle> triangles,
         std::vector<Vec2> uvs,
         std::vector<Bvh8Node> bvh8Nodes,
         std::vector<Bvh4Node> bvh4Nodes,
-        Aabb3f bounds);
+        cyskalyr::Aabb bounds);
 
     /// Maximum traversal stack depth supported by the fixed-size BVH stacks. The constructor validates both
     /// trees (child ranges, pre-order layout, depth); a tree that could overflow the stack is never traversed
@@ -101,7 +101,7 @@ public:
     /// Depth (in internal nodes, root = 1) of the validated BVH8, 0 if unusable.
     [[nodiscard]] uint32_t bvh8Depth() const noexcept { return bvh8Depth_; }
 
-    [[nodiscard]] const std::vector<Vec3>& vertices() const noexcept { return vertices_; }
+    [[nodiscard]] const std::vector<cyskalyr::Vec3>& vertices() const noexcept { return vertices_; }
     [[nodiscard]] const std::vector<MeshTriangle>& triangles() const noexcept { return triangles_; }
     [[nodiscard]] const std::vector<Vec2>& uvs() const noexcept { return uvs_; }
     [[nodiscard]] const std::vector<Bvh8Node>& bvh8Nodes() const noexcept { return bvh8Nodes_; }
@@ -109,13 +109,13 @@ public:
 
     [[nodiscard]] ShapeType type() const noexcept override { return ShapeType::TriangleMesh; }
     [[nodiscard]] bool isConvex() const noexcept override { return false; }
-    [[nodiscard]] Aabb3f localBounds() const noexcept override { return bounds_; }
+    [[nodiscard]] cyskalyr::Aabb localBounds() const noexcept override { return bounds_; }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;
 
     [[nodiscard]] bool raycastLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         CpuBackend simdBackend = CpuBackend::automatic,
@@ -123,8 +123,8 @@ public:
 
     /// Explicit BVH4 traversal (uses intersectRayAabb4 SIMD kernel).
     [[nodiscard]] bool raycastBvh4Local(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         CpuBackend simdBackend = CpuBackend::automatic,
@@ -132,8 +132,8 @@ public:
 
     /// Exact brute-force reference raycast (for regression testing).
     [[nodiscard]] bool raycastBruteForceLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         const LocalAlphaTestFn& alphaTest = {}) const;
@@ -141,14 +141,14 @@ public:
     /// Enumerates triangles whose leaf AABBs overlap queryBox, in deterministic BVH traversal order (a pure
     /// function of the tree and the box; identical on every SIMD backend). Never allocates.
     void queryAabbLocal(
-        const Aabb3f& queryBox,
+        const cyskalyr::Aabb& queryBox,
         FunctionRef<void(uint32_t triIndex)> callback,
         CpuBackend simdBackend = CpuBackend::automatic) const;
 
     [[nodiscard]] bool intersectTriangleRay(
         uint32_t triIndex,
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         const LocalAlphaTestFn& alphaTest) const;
@@ -158,13 +158,13 @@ public:
     /// The anti-ghost active-edge masks are recomputed from the deformed geometry (dihedral test with the
     /// cooker's default threshold) using the edge adjacency precomputed at construction; boundary and
     /// non-manifold edges keep their current flag.
-    bool refitVertices(const Vec3* newVertices, size_t vertexCount) noexcept {
-        return refitVertices(newVertices, vertexCount, sizeof(Vec3));
+    bool refitVertices(const cyskalyr::Vec3* newVertices, size_t vertexCount) noexcept {
+        return refitVertices(newVertices, vertexCount, sizeof(cyskalyr::Vec3));
     }
     /// Strided source: vertex i is read (unaligned-safe) at reinterpret_cast<const std::byte*>(base) + i * strideBytes
-    /// (strideBytes >= sizeof(Vec3)), e.g. the position member of an interleaved particle array.
-    bool refitVertices(const Vec3* base, size_t vertexCount, size_t strideBytes) noexcept;
-    bool refitVertices(const std::vector<Vec3>& newVertices) noexcept {
+    /// (strideBytes >= sizeof(cyskalyr::Vec3)), e.g. the position member of an interleaved particle array.
+    bool refitVertices(const cyskalyr::Vec3* base, size_t vertexCount, size_t strideBytes) noexcept;
+    bool refitVertices(const std::vector<cyskalyr::Vec3>& newVertices) noexcept {
         return refitVertices(newVertices.data(), newVertices.size());
     }
 
@@ -175,16 +175,16 @@ private:
     void validateBvhs();
     void buildEdgeAdjacency();
     template <typename Fn>
-    void bruteForceAabb(const Aabb3f& queryBox, Fn&& fn) const;
+    void bruteForceAabb(const cyskalyr::Aabb& queryBox, Fn&& fn) const;
 
-    std::vector<Vec3> vertices_;
+    std::vector<cyskalyr::Vec3> vertices_;
     std::vector<MeshTriangle> triangles_;
     std::vector<Vec2> uvs_;
     std::vector<Bvh8Node> bvh8Nodes_;
     std::vector<Bvh4Node> bvh4Nodes_;
     /// Per triangle edge (3 * tri + localEdge): neighbour (3 * tri + localEdge) or 0xFFFFFFFF (boundary).
     std::vector<uint32_t> edgeNeighbors_;
-    Aabb3f bounds_ = Aabb3f::empty();
+    cyskalyr::Aabb bounds_ = cyskalyr::Aabb::empty();
     bool bvh8Usable_ = false;
     bool bvh4Usable_ = false;
     uint32_t bvh8Depth_ = 0;

@@ -48,7 +48,7 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfC
     descs_ = bones;
     boneBodies_.resize(bones.size(), BodyId::invalid());
     boneJoints_.resize(bones.size(), ConstraintId::invalid());
-    std::vector<Aabb3d> buildBounds(bones.size(), Aabb3d::empty());
+    std::vector<cyskalyr::DAabb> buildBounds(bones.size(), cyskalyr::DAabb::empty());
 
     // Bone rigid bodies. Custom0 blocks itself so that two ragdolls collide; intra-ragdoll pairs are
     // filtered individually below.
@@ -74,7 +74,7 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfC
         for (size_t j = i + 1; j < bones.size(); ++j) {
             const bool adjacent = bones[i].parentIndex == static_cast<int32_t>(j)
                 || bones[j].parentIndex == static_cast<int32_t>(i);
-            if (disableSelfCollision || adjacent || buildBounds[i].overlaps(buildBounds[j])) {
+            if (disableSelfCollision || adjacent || cyskalyr::overlaps(buildBounds[i], buildBounds[j])) {
                 world_->addCollisionExclusion(boneBodies_[i], boneBodies_[j]);
                 exclusions_.emplace_back(boneBodies_[i], boneBodies_[j]);
             }
@@ -103,10 +103,10 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfC
         jd.upperLimit = bones[i].twistUpper;
         jd.enableAngularDrive = (bones[i].maxDriveTorque > 0.0f);
         // Hold the build pose.
-        const Quat qRel = bones[static_cast<size_t>(parentIdx)].initialTransform.rotation.conjugate()
+        const cyskalyr::Quat qRel = cyskalyr::conjugate(bones[static_cast<size_t>(parentIdx)].initialTransform.rotation)
             * bones[i].initialTransform.rotation;
-        jd.targetRelativeRotation = (bones[i].parentAnchor.rotation.conjugate() * qRel
-            * bones[i].childAnchor.rotation).normalized();
+        jd.targetRelativeRotation = cyskalyr::normalizeOr(cyskalyr::conjugate(bones[i].parentAnchor.rotation) * qRel
+            * bones[i].childAnchor.rotation, cyskalyr::Quat::identity(), 1e-6f);
         jd.driveStiffness = bones[i].driveStiffness;
         jd.driveDamping = bones[i].driveDamping;
         jd.maxDriveTorque = bones[i].maxDriveTorque;
@@ -138,15 +138,15 @@ void Ragdoll::destroy() {
     descs_.clear();
 }
 
-void Ragdoll::driveToPose(const std::vector<Quat>& targetLocalRotations) {
+void Ragdoll::driveToPose(const std::vector<cyskalyr::Quat>& targetLocalRotations) {
     const size_t n = (targetLocalRotations.size() < boneJoints_.size())
         ? targetLocalRotations.size() : boneJoints_.size();
     for (size_t i = 0; i < n; ++i) {
         if (boneJoints_[i].valid()) {
             // Joints.cpp drives qFrameB toward qFrameA * target with qFrame = qBody * anchor.rot, so the
             // body-relative target must be expressed in the anchor frames.
-            const Quat target = (descs_[i].parentAnchor.rotation.conjugate() * targetLocalRotations[i]
-                * descs_[i].childAnchor.rotation).normalized();
+            const cyskalyr::Quat target = cyskalyr::normalizeOr(cyskalyr::conjugate(descs_[i].parentAnchor.rotation) * targetLocalRotations[i]
+                * descs_[i].childAnchor.rotation, cyskalyr::Quat::identity(), 1e-6f);
             joints_->setAngularDriveEnabled(boneJoints_[i], true);
             joints_->setAngularDriveTarget(boneJoints_[i], target);
         }
@@ -179,7 +179,7 @@ bool Ragdoll::isFinite() const noexcept {
         const auto tf = world_->getBodyTransform(b);
         const auto v = world_->getBodyLinearVelocity(b);
         const auto w = world_->getBodyAngularVelocity(b);
-        if (!tf.position.isFinite() || !tf.rotation.isFinite() || !v.isFinite() || !w.isFinite()) {
+        if (!cyskalyr::isFinite(tf.position) || !cyskalyr::isFinite(tf.rotation) || !cyskalyr::isFinite(v) || !cyskalyr::isFinite(w)) {
             return false;
         }
     }

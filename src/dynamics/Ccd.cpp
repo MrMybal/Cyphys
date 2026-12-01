@@ -1,6 +1,7 @@
 #include "cyphys/dynamics/Ccd.h"
 
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -49,15 +50,15 @@ void CcdSystem::resolveFastBodies(
         if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) continue;
         if (bodies.sleeping[i] || !bodies.ccdEnabled[i] || !bodies.shapes[i] || bodies.isTrigger[i]) continue;
 
-        const Vec3 angVel = bodies.angularVelocityAt(i);
-        const Aabb3f localBox = bodies.shapes[i]->localBounds();
-        const Vec3 ext = localBox.extents();
+        const cyskalyr::Vec3 angVel = bodies.angularVelocityAt(i);
+        const cyskalyr::Aabb localBox = bodies.shapes[i]->localBounds();
+        const cyskalyr::Vec3 ext = localBox.extents();
         const float minExt = (cyskalyr::max)((cyskalyr::min)(ext.x, (cyskalyr::min)(ext.y, ext.z)), 1e-1f); // cm
-        const float maxRadius = ext.length();
+        const float maxRadius = cyskalyr::length(ext);
 
         {
-            const float dispLen0 = bodies.linearVelocityAt(i).length() * dt;
-            const float angDisp = angVel.length() * maxRadius * dt;
+            const float dispLen0 = cyskalyr::length(bodies.linearVelocityAt(i)) * dt;
+            const float angDisp = cyskalyr::length(angVel) * maxRadius * dt;
             // Trigger CCD when linear + angular sweep exceeds fraction of inner radius
             if (dispLen0 + angDisp <= minExt * settings.motionThresholdFraction || dispLen0 <= 1e-10f) { // cm
                 continue;
@@ -74,20 +75,20 @@ void CcdSystem::resolveFastBodies(
         qf.ignoreUser = &ignoreCtx;
 
         for (uint32_t iter = 0; iter < maxIterations; ++iter) {
-            const Vec3 vel = bodies.linearVelocityAt(i);
-            const Vec3 disp = vel * dt;
-            const float dispLen = disp.length();
+            const cyskalyr::Vec3 vel = bodies.linearVelocityAt(i);
+            const cyskalyr::Vec3 disp = vel * dt;
+            const float dispLen = cyskalyr::length(disp);
             if (dispLen <= 1e-10f || dispLen <= minExt * settings.motionThresholdFraction * 0.5f) { // cm
                 break;
             }
             const WorldTransform startTf{bodies.positionAt(i), bodies.rotationAt(i)};
-            const Vec3 dir = disp * (1.0f / dispLen);
+            const cyskalyr::Vec3 dir = disp * (1.0f / dispLen);
 
             bool found = false;
             BodyId hitBody = BodyId::invalid();
             float hitFraction = 1.0f;
-            Vec3 hitNormal = -dir;
-            WorldPos hitPoint = startTf.position;
+            cyskalyr::Vec3 hitNormal = -dir;
+            cyskalyr::DVec3 hitPoint = startTf.position;
 
             ShapeCastHit hit{};
             const bool castHit = queries.shapeCast(*bodies.shapes[i], startTf, dir, dispLen, qf, hit);
@@ -101,11 +102,11 @@ void CcdSystem::resolveFastBodies(
                 // The cast starts overlapping a target (resting / rolling contact): that target is handled by the
                 // discrete solver. Protect against obstacles ahead with a center ray instead of trusting the
                 // degenerate fraction-0 hit (whose normal is just -dir).
-                const WorldPos center = startTf.position + Vec3d(startTf.rotation.rotate(bodies.localCom[i]));
+                const cyskalyr::DVec3 center = startTf.position + cyskalyr::DVec3(cyskalyr::rotate(startTf.rotation, bodies.localCom[i]));
                 RaycastHit ray{};
                 if (queries.raycast(center, dir, dispLen + minExt, qf, ray) && ray.distance > kInitialOverlapDistance) {
-                    const Vec3 rn = ray.normal.normalized(-dir);
-                    const float cosA = (cyskalyr::max)(-rn.dot(dir), 1e-3f);
+                    const cyskalyr::Vec3 rn = cyskalyr::normalizeOr(ray.normal, -dir, 1e-6f);
+                    const float cosA = (cyskalyr::max)(-cyskalyr::dot(rn, dir), 1e-3f);
                     const float travel = ray.distance - minExt / cosA;
                     if (travel < dispLen) {
                         found = true;
@@ -121,23 +122,23 @@ void CcdSystem::resolveFastBodies(
             // Triggers, non-blocking responses and excluded pairs were already rejected by the query (ignoreFn).
             const uint32_t hitIdx = bodies.isValid(hitBody) ? hitBody.index : kInvalidIndex;
 
-            Vec3 normal = hitNormal.normalized(-dir);
-            if (normal.dot(dir) > 0.0f) {
+            cyskalyr::Vec3 normal = cyskalyr::normalizeOr(hitNormal, -dir, 1e-6f);
+            if (cyskalyr::dot(normal, dir) > 0.0f) {
                 normal = -normal; // ensure normal opposes incoming motion
             }
 
             // Shallow impacts are left to the speculative contacts of the discrete solver (no hitch while rolling).
-            const float approach = -normal.dot(dir);
+            const float approach = -cyskalyr::dot(normal, dir);
             const float depthWithoutCcd = (1.0f - hitFraction) * dispLen * approach;
             if (depthWithoutCcd < 0.5f * minExt) break;
 
             // Clamp translation to TOI minus small skin backoff so body never tunnels through obstacle.
             const float skinFrac = cyskalyr::clamp(settings.impactSkin / dispLen, 0.0f, hitFraction);
             const float safeFrac = (cyskalyr::max)(0.0f, hitFraction - skinFrac);
-            bodies.setPositionAt(i, startTf.position + Vec3d(disp) * static_cast<double>(safeFrac));
+            bodies.setPositionAt(i, startTf.position + cyskalyr::DVec3(disp) * static_cast<double>(safeFrac));
 
             // Elastic/frictional impact impulse against the hit body (linear, at the center of mass).
-            Vec3 hitVel = Vec3::zero();
+            cyskalyr::Vec3 hitVel = cyskalyr::Vec3::zero();
             float invMassHit = 0.0f;
             float restitution = bodies.materials[i].restitution;
             float friction = bodies.materials[i].friction;
@@ -150,24 +151,24 @@ void CcdSystem::resolveFastBodies(
                 threshold = (cyskalyr::min)(threshold, bodies.materials[hitIdx].restitutionThreshold);
             }
 
-            const Vec3 relVel = vel - hitVel;
-            const float vn = relVel.dot(normal);
+            const cyskalyr::Vec3 relVel = vel - hitVel;
+            const float vn = cyskalyr::dot(relVel, normal);
             if (vn < 0.0f) {
                 const float invMassSum = bodies.invMass[i] + invMassHit;
                 if (invMassSum > math::kSmallEpsilon) {
                     const float e = (-vn > threshold) ? restitution : 0.0f;
                     const float jN = -(1.0f + e) * vn / invMassSum;
-                    const Vec3 impN = normal * jN;
+                    const cyskalyr::Vec3 impN = normal * jN;
 
-                    const Vec3 vt = relVel - normal * vn;
-                    const float vtLen = vt.length();
-                    Vec3 impT = Vec3::zero();
+                    const cyskalyr::Vec3 vt = relVel - normal * vn;
+                    const float vtLen = cyskalyr::length(vt);
+                    cyskalyr::Vec3 impT = cyskalyr::Vec3::zero();
                     if (vtLen > 1e-4f && friction > 0.0f) { // cm/s
                         const float jT = (cyskalyr::min)(vtLen / invMassSum, friction * jN);
                         impT = -(vt * (1.0f / vtLen)) * jT;
                     }
 
-                    const Vec3 totalImp = impN + impT;
+                    const cyskalyr::Vec3 totalImp = impN + impT;
                     bodies.setLinearVelocityAt(i, vel + totalImp * bodies.invMass[i]);
                     if (hitIdx != kInvalidIndex && invMassHit > 0.0f) {
                         bodies.setLinearVelocityAt(hitIdx, hitVel - totalImp * invMassHit);

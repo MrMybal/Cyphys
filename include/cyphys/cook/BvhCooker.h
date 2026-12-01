@@ -30,7 +30,7 @@ struct BvhCookParams {
 };
 
 struct MeshInput {
-    std::vector<Vec3> vertices;
+    std::vector<cyskalyr::Vec3> vertices;
     std::vector<uint32_t> indices; // 3 indices per triangle
     std::vector<Vec2> uvs;         // optional: either empty or same size as vertices
     std::vector<uint16_t> triangleMaterialSlots; // optional: either empty or indices.size()/3

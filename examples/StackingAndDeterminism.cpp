@@ -15,12 +15,12 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{4000.0f, 4000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{4000.0f, 4000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         floorDesc.material.friction = 0.7f;
         (void)world.createBody(floorDesc);
 
-        auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
         cyphys::BodyId topBox = cyphys::BodyId::invalid();
         for (int i = 0; i < 20; ++i) {
             cyphys::BodyDesc bd;

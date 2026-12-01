@@ -39,7 +39,7 @@ public:
     [[nodiscard]] float lastAngularTorque(ConstraintId id) const noexcept;
 
     void setMotorTargetVelocity(ConstraintId id, float targetVel);
-    void setAngularDriveTarget(ConstraintId id, const Quat& targetRelRot);
+    void setAngularDriveTarget(ConstraintId id, const cyskalyr::Quat& targetRelRot);
     void setAngularDriveEnabled(ConstraintId id, bool enabled);
 
     [[nodiscard]] size_t activeJointCount() const noexcept { return activeCount_; }
@@ -49,9 +49,9 @@ private:
 
     /// Generic 1D row: Cdot = n·(vB - vA) + jB·wB - jA·wA (angular rows have n = 0, jA = jB = axis).
     struct Row {
-        Vec3 n = Vec3::zero();
-        Vec3 jA = Vec3::zero();
-        Vec3 jB = Vec3::zero();
+        cyskalyr::Vec3 n = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 jA = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 jB = cyskalyr::Vec3::zero();
         float mass = 0.0f;
         float C = 0.0f;
         float impulse = 0.0f;
@@ -76,33 +76,33 @@ private:
         SolverBody* b = nullptr;
         SolverBody proxyA{};
         SolverBody proxyB{};
-        Vec3 r0A = Vec3::zero();
-        Vec3 r0B = Vec3::zero();
-        Vec3 deltaCenter = Vec3::zero();
-        Quat qFA0 = Quat::identity();
-        Quat qFB0 = Quat::identity();
+        cyskalyr::Vec3 r0A = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 r0B = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 deltaCenter = cyskalyr::Vec3::zero();
+        cyskalyr::Quat qFA0 = cyskalyr::Quat::identity();
+        cyskalyr::Quat qFB0 = cyskalyr::Quat::identity();
         Softness soft{};
-        Mat3 sumInvI = Mat3::zero();
+        cyskalyr::Mat3 sumInvI = cyskalyr::Mat3::zero();
 
         // Pose dependent data (constant during the iterations of a substep phase).
-        Vec3 rA = Vec3::zero();
-        Vec3 rB = Vec3::zero();
-        Vec3 d = Vec3::zero();
-        Mat3 frameA = Mat3::identity();
+        cyskalyr::Vec3 rA = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 rB = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 d = cyskalyr::Vec3::zero();
+        cyskalyr::Mat3 frameA = cyskalyr::Mat3::identity();
 
         // Point (ball-socket) block.
-        Mat3 pointKinv = Mat3::zero();
-        Vec3 pointImpulse = Vec3::zero();
+        cyskalyr::Mat3 pointKinv = cyskalyr::Mat3::zero();
+        cyskalyr::Vec3 pointImpulse = cyskalyr::Vec3::zero();
         // Angular lock block: 3 = full (Fixed / Slider), 2 = hinge perpendicular axes.
-        Mat3 angKinv = Mat3::zero();
-        Vec3 angC = Vec3::zero();
-        Vec3 angImpulse = Vec3::zero();
+        cyskalyr::Mat3 angKinv = cyskalyr::Mat3::zero();
+        cyskalyr::Vec3 angC = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 angImpulse = cyskalyr::Vec3::zero();
         float hingeK[3] = {0.0f, 0.0f, 0.0f}; // inverse 2x2: [k11 k12; k12 k22]
         // ConeTwist angular drive (spring-damper, implicit soft constraint).
-        Mat3 driveFrame = Mat3::identity();
-        Vec3 driveBias = Vec3::zero();
-        Vec3 driveMass = Vec3::zero();
-        Vec3 driveImpulse = Vec3::zero();
+        cyskalyr::Mat3 driveFrame = cyskalyr::Mat3::identity();
+        cyskalyr::Vec3 driveBias = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 driveMass = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 driveImpulse = cyskalyr::Vec3::zero();
         float driveGamma = 0.0f;
         float driveBiasCoeff = 0.0f;
         float driveMaxImpulse = 0.0f;

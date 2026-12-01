@@ -14,13 +14,13 @@ int main() {
 
     cyphys::BodyDesc deck;
     deck.motionType = cyphys::MotionType::Static;
-    deck.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{1500.0f, 1500.0f, 50.0f});
+    deck.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{1500.0f, 1500.0f, 50.0f});
     deck.transform.position = {0.0, 0.0, -50.0};
     (void)ship.localWorld().createBody(deck);
 
     cyphys::BodyDesc crateDesc;
     crateDesc.motionType = cyphys::MotionType::Dynamic;
-    crateDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+    crateDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     crateDesc.transform.position = {0.0, 0.0, 150.0};
     auto crate = ship.localWorld().createBody(crateDesc);
 
@@ -32,7 +32,7 @@ int main() {
     const auto crateLocal = ship.localWorld().getBodyTransform(crate).position;
 
     cyphys::PhysicsWorldConfig spaceCfg;
-    spaceCfg.gravity = cyphys::Vec3::zero();
+    spaceCfg.gravity = cyskalyr::Vec3::zero();
     spaceCfg.workerThreads = 1;
     cyphys::PhysicsWorld deepSpace(spaceCfg);
 

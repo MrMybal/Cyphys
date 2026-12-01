@@ -14,7 +14,7 @@
 
 1. Reset `FrameAllocator`.
 2. Run `CcdSystem::resolveFastBodies` (TOI shape casts for fast `ccdEnabled` bodies).
-3. Advance kinematic bodies and refresh dynamic DBVT proxies (`Aabb3d`).
+3. Advance kinematic bodies and refresh dynamic DBVT proxies (`cyskalyr::DAabb`).
 4. Compute deterministically sorted overlapping pairs (`MultiLayerBroadPhase`).
 5. Parallel narrow-phase (`IJobSystem::parallelFor`) into fixed-size per-chunk buffers, concatenated in pair order (deterministic for any thread count, no sort). Pairs excluded with `addCollisionExclusion` (e.g. joints with `collideConnected = false`) are skipped.
 6. Build deterministic disjoint islands (`IslandBuilder` union-find with canonical min-index roots and `IslandFrame`).

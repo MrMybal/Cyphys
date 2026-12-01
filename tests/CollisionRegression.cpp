@@ -28,11 +28,11 @@ void check(bool cond, const char* expr, int line) {
 int main() {
     // 1. All convex & analytical shape combinations generate valid, finite, outward manifolds
     auto sphere = std::make_shared<cyphys::SphereShape>(50.0f);
-    auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+    auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
     auto capsule = std::make_shared<cyphys::CapsuleShape>(40.0f, 50.0f);
     auto cylinder = std::make_shared<cyphys::CylinderShape>(50.0f, 50.0f);
 
-    std::vector<cyphys::Vec3> hullPts;
+    std::vector<cyskalyr::Vec3> hullPts;
     for (int sx : {-1, 1})
         for (int sy : {-1, 1})
             for (int sz : {-1, 1})
@@ -43,14 +43,14 @@ int main() {
     for (size_t i = 0; i < shapes.size(); ++i) {
         for (size_t j = 0; j < shapes.size(); ++j) {
             std::vector<cyphys::ContactManifold> manifolds;
-            cyphys::Transform tfA{{0.0f, 0.0f, 0.0f}, cyphys::Quat::identity()};
-            cyphys::Transform tfB{{0.0f, 0.0f, 85.0f}, cyphys::Quat::identity()};
+            cyphys::Transform tfA{{0.0f, 0.0f, 0.0f}, cyskalyr::Quat::identity()};
+            cyphys::Transform tfB{{0.0f, 0.0f, 85.0f}, cyskalyr::Quat::identity()};
             cyphys::collideShapes(*shapes[i], tfA, *shapes[j], tfB, 0.0f, manifolds);
             CHECK(!manifolds.empty());
             if (!manifolds.empty()) {
                 const auto& m = manifolds[0];
                 CHECK(m.pointCount > 0);
-                CHECK(m.normal.isFinite());
+                CHECK(cyskalyr::isFinite(m.normal));
                 // Normal points from A(z=0) toward B(z=85) => normal.z > 0.5
                 CHECK(m.normal.z > 0.5f);
                 CHECK(m.points[0].separation < 0.0f);
@@ -62,8 +62,8 @@ int main() {
     {
         std::vector<cyphys::ContactManifold> manifolds;
         cyphys::collideShapes(
-            *box, cyphys::Transform{{0, 0, 0}, cyphys::Quat::identity()},
-            *box, cyphys::Transform{{0, 0, 95.0f}, cyphys::Quat::identity()},
+            *box, cyphys::Transform{{0, 0, 0}, cyskalyr::Quat::identity()},
+            *box, cyphys::Transform{{0, 0, 95.0f}, cyskalyr::Quat::identity()},
             0.0f, manifolds);
         CHECK(manifolds.size() == 1);
         CHECK(manifolds[0].pointCount == 4);
@@ -120,12 +120,12 @@ int main() {
     for (int f = 0; f < 90; ++f) {
         world.step(1.0f / 60.0f);
         const auto v = world.getBodyLinearVelocity(sliderSphere);
-        maxVerticalBounce = cyphys::math::max(maxVerticalBounce, cyphys::math::abs(v.z));
+        maxVerticalBounce = (cyskalyr::max)(maxVerticalBounce, cyskalyr::abs(v.z));
     }
     const auto endPos = world.getBodyTransform(sliderSphere).position;
     const auto endVel = world.getBodyLinearVelocity(sliderSphere);
     CHECK(endPos.y > 1000.0); // crossed 10+ triangle seams smoothly!
-    CHECK(cyphys::math::abs(endPos.z - 50.0) < 5.0);
+    CHECK(cyskalyr::abs(endPos.z - 50.0) < 5.0);
     CHECK(endVel.y > 750.0f); // no horizontal snag!
     CHECK(maxVerticalBounce < 15.0f); // zero ghost-edge pop!
 

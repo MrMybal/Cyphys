@@ -5,7 +5,7 @@
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/core/Status.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/systems/SkeletalPhysics.h"
 
 #include <cyprisme/core/Types.h>
@@ -29,14 +29,14 @@ inline constexpr uint32_t kCyphysComplexChunkFourCC = cyprisme::makeFourCC('C', 
 inline constexpr uint32_t kCyphysVisibilityChunkFourCC = cyprisme::makeFourCC('C', 'P', 'H', 'V');
 
 /// Cyprisme 0.4 and Cyphys share Cyngine's frame and unit (+X forward, +Y right, +Z up, cm): nothing is
-/// converted. These only change the type (CySkalyr's DVec3 <-> Cyphys' WorldPos) until Cyphys' public API
+/// converted. These only change the type (CySkalyr's DVec3 <-> Cyphys' cyskalyr::DVec3) until Cyphys' public API
 /// uses CySkalyr's types.
-[[nodiscard]] inline WorldPos toCyphysWorldPos(const cyskalyr::DVec3& p) noexcept {
-    return WorldPos::fromSkalyr(p);
+[[nodiscard]] inline cyskalyr::DVec3 toCyphysWorldPos(const cyskalyr::DVec3& p) noexcept {
+    return p;
 }
 
-[[nodiscard]] inline cyskalyr::DVec3 toCyprismeWorldPos(const WorldPos& p) noexcept {
-    return p.toSkalyr();
+[[nodiscard]] inline cyskalyr::DVec3 toCyprismeWorldPos(const cyskalyr::DVec3& p) noexcept {
+    return p;
 }
 
 [[nodiscard]] inline uint8_t toCyphysSurfaceFlags(cyprisme::SurfaceFlags sf) noexcept {
@@ -174,7 +174,7 @@ struct CyprismeSkeletalCookOptions {
     const cyprisme::MeshletPageData& page,
     std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
-    std::vector<Vec3>& scratchCyphys);
+    std::vector<cyskalyr::Vec3>& scratchCyphys);
 
 /// Boolean convenience wrapper over `tryRefitDeformableMeshFromCyprismePage`.
 /// `scratchDeformed` is no longer used (kept for source compatibility).
@@ -184,6 +184,6 @@ struct CyprismeSkeletalCookOptions {
     std::span<const cyskalyr::Mat4> boneSkinMatrices,
     TriangleMeshShape& targetMesh,
     std::vector<cyskalyr::Vec3>& scratchDeformed,
-    std::vector<Vec3>& scratchCyphys);
+    std::vector<cyskalyr::Vec3>& scratchCyphys);
 
 } // namespace cyphys::bridge

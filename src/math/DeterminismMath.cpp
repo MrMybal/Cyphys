@@ -1,4 +1,4 @@
-#include "cyphys/math/DeterminismMath.h"
+#include "math/DeterminismMath.h"
 
 
 namespace cyphys::math {

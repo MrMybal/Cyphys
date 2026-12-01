@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -12,8 +13,8 @@ namespace cyphys {
 /// position deltas of the solver bodies).
 struct TgsSoftSolver::ContactConstraint {
     struct Point {
-        Vec3 anchorA = Vec3::zero();
-        Vec3 anchorB = Vec3::zero();
+        cyskalyr::Vec3 anchorA = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 anchorB = cyskalyr::Vec3::zero();
         /// Separation at the beginning of the step; current separation =
         /// base + dot(dpB - dpA + dthetaB x rB - dthetaA x rA, n) (TGS linearised rotation, PhysX style).
         float baseSeparation = 0.0f;
@@ -32,9 +33,9 @@ struct TgsSoftSolver::ContactConstraint {
 
     SolverBody* a = nullptr;
     SolverBody* b = nullptr;
-    Vec3 normal = Vec3::unitZ();
-    Vec3 tangent1 = Vec3::unitY();
-    Vec3 tangent2 = Vec3::unitX();
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
+    cyskalyr::Vec3 tangent1 = cyskalyr::Vec3::unitY();
+    cyskalyr::Vec3 tangent2 = cyskalyr::Vec3::unitX();
     float friction = 0.5f;
     float restitution = 0.0f;
     float restitutionThreshold = 1.0f;
@@ -57,13 +58,13 @@ void growWithHeadroom(std::vector<T>& v, size_t needed, const T& fill = T{}) {
 }
 
 inline void applyImpulsePair(
-    Vec3& vA, Vec3& wA, float mA, const Mat3& iA,
-    Vec3& vB, Vec3& wB, float mB, const Mat3& iB,
-    const Vec3& rA, const Vec3& rB, const Vec3& P) noexcept {
+    cyskalyr::Vec3& vA, cyskalyr::Vec3& wA, float mA, const cyskalyr::Mat3& iA,
+    cyskalyr::Vec3& vB, cyskalyr::Vec3& wB, float mB, const cyskalyr::Mat3& iB,
+    const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
     vA -= P * mA;
-    wA -= iA * rA.cross(P);
+    wA -= iA * cyskalyr::cross(rA, P);
     vB += P * mB;
-    wB += iB * rB.cross(P);
+    wB += iB * cyskalyr::cross(rB, P);
 }
 
 } // namespace
@@ -156,7 +157,7 @@ void TgsSoftSolver::solveIslands(
     std::vector<ContactManifold>& manifolds,
     const std::vector<Island>& islands,
     size_t activeIslandCount,
-    const Vec3& gravity,
+    const cyskalyr::Vec3& gravity,
     float dt,
     uint64_t stepIndex,
     const SolverSettings& settings,
@@ -237,7 +238,7 @@ void TgsSoftSolver::solveIslands(
         BodyStorage* bodies;
         std::vector<ContactManifold>* manifolds;
         const std::vector<Island>* islands;
-        Vec3 gravity;
+        cyskalyr::Vec3 gravity;
         float dt;
         const SolverSettings* settings;
         const SubstepConstraintHooks* hooks;
@@ -299,7 +300,7 @@ void TgsSoftSolver::solveSingleIsland(
     std::vector<ContactManifold>& manifolds,
     const Island& island,
     size_t islandIndex,
-    const Vec3& gravity,
+    const cyskalyr::Vec3& gravity,
     float dt,
     const SolverSettings& settings,
     const SubstepConstraintHooks* constraintHooks) {
@@ -334,11 +335,11 @@ void TgsSoftSolver::solveSingleIsland(
         b.w = bodies.angularVelocityAt(idx);
         b.invMass = im;
         b.invI = bodies.worldInvInertia[idx];
-        b.dp = Vec3::zero();
-        b.dq = Quat::identity();
-        b.dtheta = Vec3::zero();
-        const Vec3 f{bodies.forceX[idx], bodies.forceY[idx], bodies.forceZ[idx]};
-        const Vec3 t{bodies.torqueX[idx], bodies.torqueY[idx], bodies.torqueZ[idx]};
+        b.dp = cyskalyr::Vec3::zero();
+        b.dq = cyskalyr::Quat::identity();
+        b.dtheta = cyskalyr::Vec3::zero();
+        const cyskalyr::Vec3 f{bodies.forceX[idx], bodies.forceY[idx], bodies.forceZ[idx]};
+        const cyskalyr::Vec3 t{bodies.torqueX[idx], bodies.torqueY[idx], bodies.torqueZ[idx]};
         b.dv = (gravity * bodies.gravityFactor[idx] + f * im) * h;
         b.dw = (b.invI * t) * h;
         b.linearDampingFactor = 1.0f / (1.0f + h * bodies.linearDamping[idx]);
@@ -371,16 +372,18 @@ void TgsSoftSolver::solveSingleIsland(
 
         cc.manifoldIdx = mi;
         cc.normal = m.normal;
-        computeOrthonormalBasis(cc.normal, cc.tangent1, cc.tangent2);
+        const cyskalyr::OrthonormalBasis basis = cyskalyr::stableOrthonormalBasis(cc.normal);
+        cc.tangent1 = basis.tangent;
+        cc.tangent2 = basis.bitangent;
         cc.friction = m.friction;
         cc.restitution = m.restitution;
         cc.restitutionThreshold = m.restitutionThreshold;
         cc.pointCount = m.pointCount;
 
-        const Quat qA = bodies.rotationAt(m.indexA);
-        const Quat qB = bodies.rotationAt(m.indexB);
-        const Vec3 comA = dynA ? bodies.localCom[m.indexA] : Vec3::zero();
-        const Vec3 comB = dynB ? bodies.localCom[m.indexB] : Vec3::zero();
+        const cyskalyr::Quat qA = bodies.rotationAt(m.indexA);
+        const cyskalyr::Quat qB = bodies.rotationAt(m.indexB);
+        const cyskalyr::Vec3 comA = dynA ? bodies.localCom[m.indexA] : cyskalyr::Vec3::zero();
+        const cyskalyr::Vec3 comB = dynB ? bodies.localCom[m.indexB] : cyskalyr::Vec3::zero();
         const SolverBody& A = *cc.a;
         const SolverBody& B = *cc.b;
 
@@ -388,15 +391,15 @@ void TgsSoftSolver::solveSingleIsland(
             const ContactPoint& cp = m.points[p];
             ContactConstraint::Point& pt = cc.points[p];
             // Lever arms relative to the centers of mass (local points are relative to the body origins).
-            pt.anchorA = qA.rotate(cp.localPointA - comA);
-            pt.anchorB = qB.rotate(cp.localPointB - comB);
+            pt.anchorA = cyskalyr::rotate(qA, cp.localPointA - comA);
+            pt.anchorB = cyskalyr::rotate(qB, cp.localPointB - comB);
             pt.baseSeparation = cp.separation;
             pt.separation = cp.separation;
 
-            auto effMass = [&](const Vec3& axis) noexcept -> float {
-                const Vec3 rnA = pt.anchorA.cross(axis);
-                const Vec3 rnB = pt.anchorB.cross(axis);
-                const float k = A.invMass + B.invMass + rnA.dot(A.invI * rnA) + rnB.dot(B.invI * rnB);
+            auto effMass = [&](const cyskalyr::Vec3& axis) noexcept -> float {
+                const cyskalyr::Vec3 rnA = cyskalyr::cross(pt.anchorA, axis);
+                const cyskalyr::Vec3 rnB = cyskalyr::cross(pt.anchorB, axis);
+                const float k = A.invMass + B.invMass + cyskalyr::dot(rnA, A.invI * rnA) + cyskalyr::dot(rnB, B.invI * rnB);
                 return (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
             };
             pt.normalMass = effMass(cc.normal);
@@ -404,8 +407,8 @@ void TgsSoftSolver::solveSingleIsland(
             pt.tangentMass2 = effMass(cc.tangent2);
 
             // Pre-solve normal relative velocity (restitution input and contact events).
-            const Vec3 vRel = (B.v + B.w.cross(pt.anchorB)) - (A.v + A.w.cross(pt.anchorA));
-            pt.relativeVelocity = vRel.dot(cc.normal);
+            const cyskalyr::Vec3 vRel = (B.v + cyskalyr::cross(B.w, pt.anchorB)) - (A.v + cyskalyr::cross(A.w, pt.anchorA));
+            pt.relativeVelocity = cyskalyr::dot(vRel, cc.normal);
 
             pt.normalImpulse = settings.warmStarting ? cp.normalImpulse : 0.0f;
             pt.tangentImpulse1 = settings.warmStarting ? cp.tangentImpulse1 : 0.0f;
@@ -427,13 +430,13 @@ void TgsSoftSolver::solveSingleIsland(
             ContactConstraint& cc = cons[c];
             const SolverBody& A = *cc.a;
             const SolverBody& B = *cc.b;
-            const Vec3 dp = B.dp - A.dp;
+            const cyskalyr::Vec3 dp = B.dp - A.dp;
             for (uint32_t p = 0; p < cc.pointCount; ++p) {
                 ContactConstraint::Point& pt = cc.points[p];
                 // Linearised rotation: a contact point of a rolling sphere is not a material point, an exact
                 // rotation of the anchor would open a fake gap of r (1 - cos(w dt)) and let the ball sink.
-                const Vec3 d = dp + (B.dtheta.cross(pt.anchorB) - A.dtheta.cross(pt.anchorA));
-                pt.separation = pt.baseSeparation + d.dot(cc.normal);
+                const cyskalyr::Vec3 d = dp + (cyskalyr::cross(B.dtheta, pt.anchorB) - cyskalyr::cross(A.dtheta, pt.anchorA));
+                pt.separation = pt.baseSeparation + cyskalyr::dot(d, cc.normal);
             }
         }
     };
@@ -443,10 +446,10 @@ void TgsSoftSolver::solveSingleIsland(
             ContactConstraint& cc = cons[c];
             SolverBody& A = *cc.a;
             SolverBody& B = *cc.b;
-            Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
+            cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
             for (uint32_t p = 0; p < cc.pointCount; ++p) {
                 const ContactConstraint::Point& pt = cc.points[p];
-                const Vec3 P = cc.normal * pt.normalImpulse + cc.tangent1 * pt.tangentImpulse1
+                const cyskalyr::Vec3 P = cc.normal * pt.normalImpulse + cc.tangent1 * pt.tangentImpulse1
                              + cc.tangent2 * pt.tangentImpulse2;
                 applyImpulsePair(vA, wA, A.invMass, A.invI, vB, wB, B.invMass, B.invI, pt.anchorA, pt.anchorB, P);
             }
@@ -461,10 +464,10 @@ void TgsSoftSolver::solveSingleIsland(
             SolverBody& B = *cc.b;
             const float mA = A.invMass;
             const float mB = B.invMass;
-            const Mat3& iA = A.invI;
-            const Mat3& iB = B.invI;
-            Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
-            const Vec3 n = cc.normal;
+            const cyskalyr::Mat3& iA = A.invI;
+            const cyskalyr::Mat3& iB = B.invI;
+            cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
+            const cyskalyr::Vec3 n = cc.normal;
 
             // 1. Non-penetration (TGS Soft, Box2D v3).
             for (uint32_t p = 0; p < cc.pointCount; ++p) {
@@ -481,8 +484,8 @@ void TgsSoftSolver::solveSingleIsland(
                     mScale = soft.massScale;
                     iScale = soft.impulseScale;
                 }
-                const Vec3 dv = (vB + wB.cross(pt.anchorB)) - (vA + wA.cross(pt.anchorA));
-                const float vn = dv.dot(n);
+                const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
+                const float vn = cyskalyr::dot(dv, n);
                 const float impulse = -pt.normalMass * mScale * (vn + bias) - iScale * pt.normalImpulse;
                 const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
                 const float applied = newImpulse - pt.normalImpulse;
@@ -496,9 +499,9 @@ void TgsSoftSolver::solveSingleIsland(
             // 2. Coupled 2D Coulomb friction, always clamped (|jT| <= mu * jN, so it vanishes with jN).
             for (uint32_t p = 0; p < cc.pointCount; ++p) {
                 ContactConstraint::Point& pt = cc.points[p];
-                const Vec3 dv = (vB + wB.cross(pt.anchorB)) - (vA + wA.cross(pt.anchorA));
-                const float vt1 = dv.dot(cc.tangent1);
-                const float vt2 = dv.dot(cc.tangent2);
+                const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
+                const float vt1 = cyskalyr::dot(dv, cc.tangent1);
+                const float vt2 = cyskalyr::dot(dv, cc.tangent2);
                 float newT1 = pt.tangentImpulse1 - pt.tangentMass1 * vt1;
                 float newT2 = pt.tangentImpulse2 - pt.tangentMass2 * vt2;
                 const float maxF = cc.friction * pt.normalImpulse;
@@ -551,7 +554,7 @@ void TgsSoftSolver::solveSingleIsland(
             SolverBody& b = sb[k];
             b.dp += b.v * h;
             b.dtheta += b.w * h;
-            b.dq = b.dq.integrate(b.w, h);
+            b.dq = cyskalyr::integrateRotation(b.dq, b.w, h);
         }
         updateSeparations();
         if (hasJoints && constraintHooks->positionsUpdated) {
@@ -582,12 +585,12 @@ void TgsSoftSolver::solveSingleIsland(
         if (cc.restitution <= 0.0f) continue;
         SolverBody& A = *cc.a;
         SolverBody& B = *cc.b;
-        Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
+        cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
         for (uint32_t p = 0; p < cc.pointCount; ++p) {
             ContactConstraint::Point& pt = cc.points[p];
             if (pt.relativeVelocity > -cc.restitutionThreshold || pt.maxNormalImpulse == 0.0f) continue;
-            const Vec3 dv = (vB + wB.cross(pt.anchorB)) - (vA + wA.cross(pt.anchorA));
-            const float vn = dv.dot(cc.normal);
+            const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
+            const float vn = cyskalyr::dot(dv, cc.normal);
             const float impulse = -pt.normalMass * (vn + cc.restitution * pt.relativeVelocity);
             const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
             const float applied = newImpulse - pt.normalImpulse;
@@ -610,12 +613,12 @@ void TgsSoftSolver::solveSingleIsland(
     for (uint32_t k = 0; k < nb; ++k) {
         const uint32_t idx = island.bodyIndices[k];
         const SolverBody& b = sb[k];
-        const Quat q0 = bodies.rotationAt(idx);
-        const Quat q1 = (b.dq * q0).normalized();
-        const Vec3& c = bodies.localCom[idx];
-        Vec3 shift = Vec3::zero();
+        const cyskalyr::Quat q0 = bodies.rotationAt(idx);
+        const cyskalyr::Quat q1 = cyskalyr::normalizeOr(b.dq * q0, cyskalyr::Quat::identity(), 1e-6f);
+        const cyskalyr::Vec3& c = bodies.localCom[idx];
+        cyskalyr::Vec3 shift = cyskalyr::Vec3::zero();
         if (c.x != 0.0f || c.y != 0.0f || c.z != 0.0f) {
-            shift = q0.rotate(c) - q1.rotate(c);
+            shift = cyskalyr::rotate(q0, c) - cyskalyr::rotate(q1, c);
         }
         bodies.posX[idx] += static_cast<double>(b.dp.x) + static_cast<double>(shift.x);
         bodies.posY[idx] += static_cast<double>(b.dp.y) + static_cast<double>(shift.y);
@@ -658,8 +661,8 @@ void TgsSoftSolver::solveSingleIsland(
             continue;
         }
 
-        const float vSq = bodies.linearVelocityAt(idx).lengthSq();
-        const float wSq = bodies.angularVelocityAt(idx).lengthSq();
+        const float vSq = cyskalyr::lengthSquared(bodies.linearVelocityAt(idx));
+        const float wSq = cyskalyr::lengthSquared(bodies.angularVelocityAt(idx));
         if (vSq <= linThreshSq && wSq <= angThreshSq) {
             bodies.sleepTimer[idx] += dt;
         } else {
@@ -671,8 +674,8 @@ void TgsSoftSolver::solveSingleIsland(
     if (canSleepIsland && minSleepTime >= settings.sleepTimeThreshold) {
         for (uint32_t idx : island.bodyIndices) {
             bodies.sleeping[idx] = 1;
-            bodies.setLinearVelocityAt(idx, Vec3::zero());
-            bodies.setAngularVelocityAt(idx, Vec3::zero());
+            bodies.setLinearVelocityAt(idx, cyskalyr::Vec3::zero());
+            bodies.setAngularVelocityAt(idx, cyskalyr::Vec3::zero());
         }
     }
 }

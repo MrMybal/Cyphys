@@ -43,15 +43,15 @@ void benchRaycastsSimd() {
               << " nodes, BVH4=" << mesh->bvh4Nodes().size() << " nodes\n";
 
     constexpr int kRayCount = 100000;
-    std::vector<cyphys::Vec3> origins(kRayCount);
-    std::vector<cyphys::Vec3> dirs(kRayCount);
+    std::vector<cyskalyr::Vec3> origins(kRayCount);
+    std::vector<cyskalyr::Vec3> dirs(kRayCount);
     for (int i = 0; i < kRayCount; ++i) {
         const float ox = 50.0f + static_cast<float>((i * 137) % 230) * 10.0f;
         const float oy = 50.0f + static_cast<float>((i * 73) % 230) * 10.0f;
         origins[static_cast<size_t>(i)] = {ox, oy, 1000.0f};
-        dirs[static_cast<size_t>(i)] = cyphys::Vec3{
+        dirs[static_cast<size_t>(i)] = cyskalyr::normalizeOr(cyskalyr::Vec3{
             0.02f * static_cast<float>((i % 5) - 2), 0.02f * static_cast<float>((i % 7) - 3), -1.0f
-        }.normalized();
+        }, cyskalyr::Vec3::zero(), 1e-6f);
     }
 
     const cyphys::CpuBackend backends[] = {
@@ -111,11 +111,11 @@ void benchScalingMultiCore() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{20000.0f, 20000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20000.0f, 20000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
-        auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{40.0f, 40.0f, 40.0f});
+        auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{40.0f, 40.0f, 40.0f});
         for (int isl = 0; isl < 32; ++isl) {
             const double cx = static_cast<double>((isl / 8) - 2) * 800.0;
             const double cy = static_cast<double>((isl % 8) - 4) * 800.0;
@@ -160,7 +160,7 @@ void benchTenThousandBodies() {
 
     cyphys::BodyDesc floorDesc;
     floorDesc.motionType = cyphys::MotionType::Static;
-    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50000.0f, 50000.0f, 100.0f});
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50000.0f, 50000.0f, 100.0f});
     floorDesc.transform.position = {0.0, 0.0, -100.0};
     (void)world.createBody(floorDesc);
 
@@ -183,7 +183,7 @@ void benchTenThousandBodies() {
         + 4 * sizeof(float)      // rotX/Y/Z/W
         + 12 * sizeof(float)     // vel, angVel, force, torque
         + 5 * sizeof(float)      // invMass, dampings, gravityFactor, sleepTimer
-        + 2 * sizeof(cyphys::Mat3) // local/world invInertia
+        + 2 * sizeof(cyskalyr::Mat3) // local/world invInertia
         + 6 * sizeof(uint8_t) + sizeof(uint32_t); // flags + gen
 
     constexpr int kFrames = 20;

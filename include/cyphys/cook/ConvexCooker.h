@@ -29,7 +29,7 @@ struct ConvexCookParams {
 /// shared by exactly two faces; verified before returning): an apex whose horizon would be degenerate
 /// is skipped instead of leaving a hole. Coplanar inputs fail with InvalidArgument ("Coplanar ...").
 [[nodiscard]] Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
-    const std::vector<Vec3>& points,
+    const std::vector<cyskalyr::Vec3>& points,
     const ConvexCookParams& params = {});
 
 struct ConvexDecompositionParams {
@@ -48,7 +48,7 @@ struct ConvexDecompositionParams {
 /// Rejects out-of-range triangle indices / non-finite vertices (InvalidArgument). Planar clusters are
 /// thickened (see planarClusterHalfThickness) rather than silently dropped; only zero-area clusters are skipped.
 [[nodiscard]] Result<std::shared_ptr<CompoundShape>> decomposeConvex(
-    const std::vector<Vec3>& vertices,
+    const std::vector<cyskalyr::Vec3>& vertices,
     const std::vector<uint32_t>& triangleIndices,
     const ConvexDecompositionParams& params = {});
 

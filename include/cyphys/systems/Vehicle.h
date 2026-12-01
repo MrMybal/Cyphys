@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -9,7 +9,7 @@
 namespace cyphys {
 
 struct WheelDesc {
-    Vec3 chassisAttachment = Vec3::zero(); // local position on the chassis, cm (chassis frame: +X forward, +Y right, +Z up)
+    cyskalyr::Vec3 chassisAttachment = cyskalyr::Vec3::zero(); // local position on the chassis, cm (chassis frame: +X forward, +Y right, +Z up)
     float suspensionRestLength = 45.0f; // cm
     float wheelRadius = 35.0f; // cm
     float suspensionStiffness = 28000.0f; // kg/s^2 (N/m)
@@ -31,10 +31,10 @@ struct WheelState {
     float steerAngle = 0.0f;
     float spinAngle = 0.0f;
     float angularVelocity = 0.0f;
-    WorldPos contactPoint = WorldPos::zero();
-    Vec3 contactNormal = Vec3::unitZ();
+    cyskalyr::DVec3 contactPoint = cyskalyr::DVec3::zero();
+    cyskalyr::Vec3 contactNormal = cyskalyr::Vec3::unitZ();
     /// Steered wheel forward axis projected on the contact plane (brake constraint axis).
-    Vec3 longitudinalAxis = Vec3::unitX();
+    cyskalyr::Vec3 longitudinalAxis = cyskalyr::Vec3::unitX();
     /// Brake impulse bound for this update: min(brake torque / radius, longitudinal grip * load) * dt.
     float brakeImpulseLimit = 0.0f;
     /// Accumulated brake impulse applied during the last update (kg.cm/s, signed along longitudinalAxis).

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cyphys/core/Types.h"
-#include "cyphys/math/Quat.h"
+#include "cyphys/math/Poses.h"
 
 #include <cstdint>
 
@@ -70,7 +70,7 @@ struct JointDesc {
     float twistLowerLimit = -0.523599f;
     float twistUpperLimit = 0.523599f;
     bool enableAngularDrive = false;
-    Quat targetRelativeRotation = Quat::identity();
+    cyskalyr::Quat targetRelativeRotation = cyskalyr::Quat::identity();
     float driveStiffness = 1.0e6f; // kg.cm^2/s^2 per rad (100 N.m/rad)
     float driveDamping = 1.0e5f; // kg.cm^2/s per rad (10 N.m.s/rad)
     float maxDriveTorque = 1.0e7f; // kg.cm^2/s^2 (1000 N.m)

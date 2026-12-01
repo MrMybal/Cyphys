@@ -1,9 +1,11 @@
 #include "cyphys/core/Cpu.h"
-#include "cyphys/math/Bounds.h"
-#include "cyphys/math/DeterminismMath.h"
-#include "cyphys/math/Lwc.h"
-#include "cyphys/math/Quat.h"
-#include "cyphys/math/Vectors.h"
+#include "cyphys/dynamics/InertiaTensor.h"
+#include "cyphys/math/Poses.h"
+#include "math/DeterminismMath.h"
+
+#include <cyskalyr/linear/Mat3.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec3.h>
 
 #include <bit>
 #include <cmath>
@@ -28,54 +30,47 @@ void check(bool cond, const char* expr, int line) {
 
 int main() {
     // 1. Safe math: zero NaN on degenerate divisions / normalizations
-    CHECK(cyphys::Vec3::zero().normalized().isFinite());
-    CHECK(cyphys::Vec3::zero().normalized() == cyphys::Vec3::zero());
+    CHECK(cyskalyr::isFinite(cyskalyr::normalizeOr(cyskalyr::Vec3::zero(), cyskalyr::Vec3::zero(), 1e-6f)));
+    CHECK(cyskalyr::normalizeOr(cyskalyr::Vec3::zero(), cyskalyr::Vec3::zero(), 1e-6f) == cyskalyr::Vec3::zero());
     volatile float zeroF = 0.0f;
-    CHECK(cyphys::math::isFinite(cyphys::math::safeDiv(1.0f, static_cast<float>(zeroF))));
-    CHECK(cyphys::math::isFinite(cyphys::math::safeSqrt(-10.0f)));
-    CHECK(cyphys::math::isFinite(cyphys::math::safeAcos(2.5f)));
-    CHECK((cyphys::Quat{0, 0, 0, 0}.normalized().w == 1.0f));
+    CHECK(cyskalyr::isFinite(cyphys::math::safeDiv(1.0f, static_cast<float>(zeroF))));
+    CHECK(cyskalyr::isFinite(cyphys::math::safeSqrt(-10.0f)));
+    CHECK(cyskalyr::isFinite(cyphys::math::safeAcos(2.5f)));
+    CHECK((cyskalyr::normalizeOr(cyskalyr::Quat{0, 0, 0, 0}, cyskalyr::Quat::identity(), 1e-6f).w == 1.0f));
 
     // 2. Quaternion rotation, mat3 round-trip, swing-twist decomposition
-    const cyphys::Quat q = cyphys::Quat::fromAxisAngle({3.0f, 1.0f, 2.0f}, 1.234f);
-    const cyphys::Mat3 m = q.toMat3();
-    const cyphys::Quat qBack = cyphys::Quat::fromMat3(m);
-    CHECK(cyphys::math::abs(q.dot(qBack)) > 0.99999f);
+    const cyskalyr::Quat q = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(cyskalyr::Vec3{3.0f, 1.0f, 2.0f}), 1.234f);
+    const cyskalyr::Mat3 m = cyskalyr::Mat3::fromQuat(q);
+    const cyskalyr::Quat qBack = cyskalyr::normalizeOr(cyskalyr::toQuat(m), cyskalyr::Quat::identity(), 1e-6f);
+    CHECK(cyskalyr::abs(cyskalyr::dot(q, qBack)) > 0.99999f);
 
-    const cyphys::Vec3 v{5.0f, 3.0f, -4.0f};
-    const cyphys::Vec3 r1 = q.rotate(v);
-    const cyphys::Vec3 r2 = m * v;
-    CHECK((r1 - r2).length() < 1e-5f);
-    CHECK((q.rotateInv(r1) - v).length() < 1e-5f);
+    const cyskalyr::Vec3 v{5.0f, 3.0f, -4.0f};
+    const cyskalyr::Vec3 r1 = cyskalyr::rotate(q, v);
+    const cyskalyr::Vec3 r2 = m * v;
+    CHECK(cyskalyr::length(r1 - r2) < 1e-5f);
+    CHECK(cyskalyr::length(cyskalyr::inverseRotate(q, r1) - v) < 1e-5f);
 
-    cyphys::Quat swing, twist;
-    q.swingTwistDecomposition(cyphys::Vec3::unitZ(), swing, twist);
-    const cyphys::Quat reconstructed = (swing * twist).normalized();
-    CHECK(cyphys::math::abs(q.dot(reconstructed)) > 0.99999f);
+    const cyskalyr::SwingTwist parts = cyskalyr::swingTwist(q, cyskalyr::Vec3::unitZ());
+    const cyskalyr::Quat reconstructed = cyskalyr::normalizeOr(parts.swing * parts.twist, cyskalyr::Quat::identity(), 1e-6f);
+    CHECK(cyskalyr::abs(cyskalyr::dot(q, reconstructed)) > 0.99999f);
 
     // 3. Inertia tensors (kg.cm^2)
     const auto iSphere = cyphys::InertiaTensor::sphere(10.0f, 200.0f);
-    CHECK(cyphys::math::abs(iSphere.matrix.c0.x - 160000.0f) < 1.0f);
+    CHECK(cyskalyr::abs(iSphere.matrix.c0.x - 160000.0f) < 1.0f);
     const auto iBox = cyphys::InertiaTensor::box(12.0f, {300.0f, 100.0f, 200.0f});
     // sx=600, sy=200, sz=400 -> Iy = 1*(600^2+400^2) = 520000
-    CHECK(cyphys::math::abs(iBox.matrix.c1.y - 520000.0f) < 1.0f);
+    CHECK(cyskalyr::abs(iBox.matrix.c1.y - 520000.0f) < 1.0f);
 
     // 4. LWC at 10^8 km (= 10^13 cm): sub-millimeter precision inside IslandFrame
     // IEEE-754 double ULP at 1e13 cm is ~0.02 mm, so IslandFrame preserves sub-0.05 mm accuracy.
-    const cyphys::WorldPos deepSpace{2.5e13, 1.0e13, -5.0e12};
-    const cyphys::WorldPos bodyA = deepSpace + cyphys::Vec3d{50.0, 12.5, -25.0};
-    const cyphys::WorldPos bodyB = deepSpace + cyphys::Vec3d{50.0, 12.55, -25.0}; // 0.5 mm away!
+    const cyskalyr::DVec3 deepSpace{2.5e13, 1.0e13, -5.0e12};
+    const cyskalyr::DVec3 bodyA = deepSpace + cyskalyr::DVec3{50.0, 12.5, -25.0};
+    const cyskalyr::DVec3 bodyB = deepSpace + cyskalyr::DVec3{50.0, 12.55, -25.0}; // 0.5 mm away!
     const cyphys::IslandFrame frame{deepSpace};
-    const cyphys::Vec3 locA = frame.toLocal(bodyA);
-    const cyphys::Vec3 locB = frame.toLocal(bodyB);
-    const float distMm = (locB - locA).length() * 10.0f;
-    CHECK(cyphys::math::abs(distMm - 0.5f) < 0.05f);
-
-    // SectorCoord (kDefaultSectorSize = 65536 cm) preserves sub-nanometer precision at 10^8 km (and beyond).
-    const cyphys::SectorCoord secA{381469726, 152587890, -76293945, {50.0, 12.5, -25.0}};
-    const cyphys::SectorCoord secB{381469726, 152587890, -76293945, {50.0, 12.55, -25.0}};
-    const cyphys::Vec3d delta = secA.deltaTo(secB);
-    CHECK(cyphys::math::abs(delta.y - 0.05) < 1e-10);
+    const cyskalyr::Vec3 locA = frame.toLocal(bodyA);
+    const cyskalyr::Vec3 locB = frame.toLocal(bodyB);
+    const float distMm = cyskalyr::length(locB - locA) * 10.0f;
+    CHECK(cyskalyr::abs(distMm - 0.5f) < 0.05f);
 
     // 5. Strict bit-exact SIMD vs Scalar parity across all available backends
     constexpr size_t kCount = 1031; // non-multiple of 8/16 to test tails

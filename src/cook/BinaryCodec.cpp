@@ -9,6 +9,7 @@
 
 #include <bit>
 #include <cstring>
+#include <string>
 #include <limits>
 #include <new>
 
@@ -40,12 +41,12 @@ public:
         if (v == 0.0f) v = 0.0f;
         writeU32(std::bit_cast<uint32_t>(v));
     }
-    void writeVec3(const Vec3& v) {
+    void writeVec3(const cyskalyr::Vec3& v) {
         writeFloat(v.x);
         writeFloat(v.y);
         writeFloat(v.z);
     }
-    void writeQuat(const Quat& q) {
+    void writeQuat(const cyskalyr::Quat& q) {
         writeFloat(q.x);
         writeFloat(q.y);
         writeFloat(q.z);
@@ -94,10 +95,10 @@ public:
         out = std::bit_cast<float>(bits);
         return true;
     }
-    bool readVec3(Vec3& out) noexcept {
+    bool readVec3(cyskalyr::Vec3& out) noexcept {
         return readFloat(out.x) && readFloat(out.y) && readFloat(out.z);
     }
-    bool readQuat(Quat& out) noexcept {
+    bool readQuat(cyskalyr::Quat& out) noexcept {
         return readFloat(out.x) && readFloat(out.y) && readFloat(out.z) && readFloat(out.w);
     }
 
@@ -164,7 +165,7 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
             return Status::Error(StatusCode::CapacityExceeded, "ConvexHullShape too large for .cyphys");
         }
         w.writeU32(static_cast<uint32_t>(s.vertices().size()));
-        for (const Vec3& v : s.vertices()) w.writeVec3(v);
+        for (const cyskalyr::Vec3& v : s.vertices()) w.writeVec3(v);
         w.writeU32(static_cast<uint32_t>(s.faces().size()));
         for (const auto& f : s.faces()) {
             w.writeVec3(f.normal);
@@ -205,10 +206,10 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
             || !fitsU32(s.bvh8Nodes().size()) || !fitsU32(s.bvh4Nodes().size())) {
             return Status::Error(StatusCode::CapacityExceeded, "TriangleMeshShape too large for .cyphys");
         }
-        w.writeVec3(s.localBounds().min);
-        w.writeVec3(s.localBounds().max);
+        w.writeVec3(s.localBounds().lower);
+        w.writeVec3(s.localBounds().upper);
         w.writeU32(static_cast<uint32_t>(s.vertices().size()));
-        for (const Vec3& v : s.vertices()) w.writeVec3(v);
+        for (const cyskalyr::Vec3& v : s.vertices()) w.writeVec3(v);
         w.writeU32(static_cast<uint32_t>(s.triangles().size()));
         for (const auto& t : s.triangles()) {
             w.writeU32(t.i0);
@@ -362,7 +363,7 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
         break;
     }
     case ShapeType::Box: {
-        Vec3 he;
+        cyskalyr::Vec3 he;
         if (!r.readVec3(he)) return corrupt("Truncated BoxShape");
         if (!finiteNonNegative(he.x) || !finiteNonNegative(he.y) || !finiteNonNegative(he.z)) {
             return corrupt("Invalid BoxShape half extents");
@@ -387,10 +388,10 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
     case ShapeType::ConvexHull: {
         uint32_t vCount = 0;
         if (!r.readCount(vCount, kVec3Bytes)) return corrupt("Truncated/oversized ConvexHull vertex count");
-        std::vector<Vec3> verts(vCount);
+        std::vector<cyskalyr::Vec3> verts(vCount);
         for (uint32_t i = 0; i < vCount; ++i) {
             if (!r.readVec3(verts[i])) return corrupt("Truncated ConvexHull vertices");
-            if (!verts[i].isFinite()) return corrupt("Non-finite ConvexHull vertex");
+            if (!cyskalyr::isFinite(verts[i])) return corrupt("Non-finite ConvexHull vertex");
         }
         uint32_t fCount = 0;
         if (!r.readCount(fCount, kConvexFaceBytes)) return corrupt("Truncated/oversized ConvexHull face count");
@@ -409,20 +410,20 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
             if (indices[i] >= vCount) return corrupt("ConvexHull face index out of bounds");
         }
         for (const ConvexFace& f : faces) {
-            if (!f.normal.isFinite() || !cyskalyr::isFinite(f.distance)) return corrupt("Non-finite ConvexHull face plane");
+            if (!cyskalyr::isFinite(f.normal) || !cyskalyr::isFinite(f.distance)) return corrupt("Non-finite ConvexHull face plane");
             if (f.indexCount < 3
                 || static_cast<uint64_t>(f.firstIndex) + static_cast<uint64_t>(f.indexCount) > idxCount) {
                 return corrupt("ConvexHull face index range out of bounds");
             }
         }
         float vol = 0.0f;
-        Vec3 com;
-        Mat3 inertiaM;
+        cyskalyr::Vec3 com;
+        cyskalyr::Mat3 inertiaM;
         if (!r.readFloat(vol) || !r.readVec3(com)
             || !r.readVec3(inertiaM.c0) || !r.readVec3(inertiaM.c1) || !r.readVec3(inertiaM.c2)) {
             return corrupt("Truncated ConvexHull mass properties");
         }
-        if (!cyskalyr::isFinite(vol) || vol <= 0.0f || !com.isFinite() || !inertiaM.isFinite()) {
+        if (!cyskalyr::isFinite(vol) || vol <= 0.0f || !cyskalyr::isFinite(com) || !(cyskalyr::isFinite(inertiaM.c0) && cyskalyr::isFinite(inertiaM.c1) && cyskalyr::isFinite(inertiaM.c2))) {
             return corrupt("Invalid ConvexHull volume / center of mass / inertia");
         }
         out = std::make_shared<ConvexHullShape>(
@@ -439,9 +440,9 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
                 || !r.readU32(children[i].userTag)) {
                 return corrupt("Truncated Compound child transform");
             }
-            const Quat& q = children[i].localTransform.rotation;
+            const cyskalyr::Quat& q = children[i].localTransform.rotation;
             const float qLenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-            if (!children[i].localTransform.position.isFinite() || !q.isFinite()
+            if (!cyskalyr::isFinite(children[i].localTransform.position) || !cyskalyr::isFinite(q)
                 || !(qLenSq > 0.9f && qLenSq < 1.1f)) {
                 return corrupt("Invalid Compound child transform");
             }
@@ -453,15 +454,15 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
         break;
     }
     case ShapeType::TriangleMesh: {
-        Aabb3f bounds;
-        if (!r.readVec3(bounds.min) || !r.readVec3(bounds.max)) return corrupt("Truncated TriangleMesh bounds");
-        if (!bounds.min.isFinite() || !bounds.max.isFinite()) return corrupt("Non-finite TriangleMesh bounds");
+        cyskalyr::Aabb bounds;
+        if (!r.readVec3(bounds.lower) || !r.readVec3(bounds.upper)) return corrupt("Truncated TriangleMesh bounds");
+        if (!cyskalyr::isFinite(bounds.lower) || !cyskalyr::isFinite(bounds.upper)) return corrupt("Non-finite TriangleMesh bounds");
         uint32_t vCount = 0;
         if (!r.readCount(vCount, kVec3Bytes)) return corrupt("Truncated/oversized TriangleMesh vertex count");
-        std::vector<Vec3> verts(vCount);
+        std::vector<cyskalyr::Vec3> verts(vCount);
         for (uint32_t i = 0; i < vCount; ++i) {
             if (!r.readVec3(verts[i])) return corrupt("Truncated TriangleMesh vertices");
-            if (!verts[i].isFinite()) return corrupt("Non-finite TriangleMesh vertex");
+            if (!cyskalyr::isFinite(verts[i])) return corrupt("Non-finite TriangleMesh vertex");
         }
         uint32_t tCount = 0;
         if (!r.readCount(tCount, kMeshTriangleBytes)) return corrupt("Truncated/oversized TriangleMesh triangle count");
@@ -564,7 +565,13 @@ ShapeResult deserializeShapeImpl(const uint8_t* data, size_t size) {
         return corrupt("Invalid .cyphys magic");
     }
     if (version != kCyphysFormatVersion) {
-        return ShapeResult::Error(StatusCode::UnsupportedVersion, "Unsupported .cyphys version");
+        if (version == 1u) {
+            return ShapeResult::Error(StatusCode::UnsupportedVersion,
+                ".cyphys version 1 (Y up, metres, Cyphys 0.1) is no longer read: cook the asset again for "
+                "version 2 (+X forward, +Z up, centimetres)");
+        }
+        return ShapeResult::Error(StatusCode::UnsupportedVersion,
+            "Unsupported .cyphys version " + std::to_string(version) + " (this build reads version 2)");
     }
     auto res = readShapeBody(r, 0u);
     if (res.ok() && r.remaining() != 0) {

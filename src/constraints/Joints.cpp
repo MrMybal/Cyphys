@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -12,33 +13,38 @@ namespace {
 constexpr uint32_t kMotorRowMask = (7u << 6) | (7u << 15);
 
 // Signed rotation vector of qFrameB relative to qFrameA, expressed in frame A's local axes.
-Vec3 computeRelativeAngles(const Quat& qFrameA, const Quat& qFrameB) noexcept {
-    const Quat qRel = (qFrameA.conjugate() * qFrameB).normalized();
-    return Vec3::fromSkalyr(cyskalyr::rotationVector(qRel.toSkalyr())); // shortest way
+cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskalyr::Quat& qFrameB) noexcept {
+    const cyskalyr::Quat qRel = cyskalyr::normalizeOr(cyskalyr::conjugate(qFrameA) * qFrameB, cyskalyr::Quat::identity(), 1e-6f);
+    return cyskalyr::rotationVector(qRel); // shortest way
 }
 
-inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const Vec3& n, const Vec3& jA, const Vec3& jB) noexcept {
-    const float k = (A.invMass + B.invMass) * n.dot(n) + jA.dot(A.invI * jA) + jB.dot(B.invI * jB);
+inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const cyskalyr::Vec3& n, const cyskalyr::Vec3& jA, const cyskalyr::Vec3& jB) noexcept {
+    const float k = (A.invMass + B.invMass) * cyskalyr::dot(n, n) + cyskalyr::dot(jA, A.invI * jA) + cyskalyr::dot(jB, B.invI * jB);
     return (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
 }
 
-inline void applyLinearImpulse(SolverBody& A, SolverBody& B, const Vec3& rA, const Vec3& rB, const Vec3& P) noexcept {
+inline void applyLinearImpulse(SolverBody& A, SolverBody& B, const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
     A.v -= P * A.invMass;
-    A.w -= A.invI * rA.cross(P);
+    A.w -= A.invI * cyskalyr::cross(rA, P);
     B.v += P * B.invMass;
-    B.w += B.invI * rB.cross(P);
+    B.w += B.invI * cyskalyr::cross(rB, P);
 }
 
-inline void applyAngularImpulse(SolverBody& A, SolverBody& B, const Vec3& L) noexcept {
+inline void applyAngularImpulse(SolverBody& A, SolverBody& B, const cyskalyr::Vec3& L) noexcept {
     A.w -= A.invI * L;
     B.w += B.invI * L;
 }
 
-inline Mat3 pointMatrix(const SolverBody& A, const SolverBody& B, const Vec3& rA, const Vec3& rB) noexcept {
+/// The matrix of v x (cross product with v).
+inline cyskalyr::Mat3 skewMatrix(const cyskalyr::Vec3& v) noexcept {
+    return cyskalyr::Mat3{{0.0f, v.z, -v.y}, {-v.z, 0.0f, v.x}, {v.y, -v.x, 0.0f}};
+}
+
+inline cyskalyr::Mat3 pointMatrix(const SolverBody& A, const SolverBody& B, const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB) noexcept {
     const float m = A.invMass + B.invMass;
-    const Mat3 sA = Mat3::skew(rA);
-    const Mat3 sB = Mat3::skew(rB);
-    return Mat3::diagonal(Vec3{m, m, m}) - sA * A.invI * sA - sB * B.invI * sB;
+    const cyskalyr::Mat3 sA = skewMatrix(rA);
+    const cyskalyr::Mat3 sB = skewMatrix(rB);
+    return cyskalyr::Mat3::fromScale(cyskalyr::Vec3{m, m, m}) - sA * A.invI * sA - sB * B.invI * sB;
 }
 
 } // namespace
@@ -84,7 +90,7 @@ ConstraintId JointManager::createJoint(const JointDesc& desc) {
 
     auto& s = slots_[idx];
     s.desc = desc;
-    s.desc.targetRelativeRotation = desc.targetRelativeRotation.normalized();
+    s.desc.targetRelativeRotation = cyskalyr::normalizeOr(desc.targetRelativeRotation, cyskalyr::Quat::identity(), 1e-6f);
     s.alive = true;
     s.broken = false;
     s.lastForce = 0.0f;
@@ -151,9 +157,9 @@ void JointManager::setMotorTargetVelocity(ConstraintId id, float targetVel) {
     wakeJointBodies(slots_[id.index]);
 }
 
-void JointManager::setAngularDriveTarget(ConstraintId id, const Quat& targetRelRot) {
+void JointManager::setAngularDriveTarget(ConstraintId id, const cyskalyr::Quat& targetRelRot) {
     if (!isValid(id)) return;
-    slots_[id.index].desc.targetRelativeRotation = targetRelRot.normalized();
+    slots_[id.index].desc.targetRelativeRotation = cyskalyr::normalizeOr(targetRelRot, cyskalyr::Quat::identity(), 1e-6f);
     wakeJointBodies(slots_[id.index]);
 }
 
@@ -231,8 +237,8 @@ void JointManager::refreshIsland(const IslandSolveContext& ctx) {
 }
 
 void JointManager::accumulateJointLoad(JointCache& cache, float invH) noexcept {
-    Vec3 lin = cache.pointImpulse;
-    Vec3 ang = cache.angImpulse + cache.driveFrame * cache.driveImpulse;
+    cyskalyr::Vec3 lin = cache.pointImpulse;
+    cyskalyr::Vec3 ang = cache.angImpulse + cache.driveFrame * cache.driveImpulse;
     for (uint32_t r = 0; r < kRowCount; ++r) {
         if ((cache.rowMask & (1u << r)) == 0) continue;
         const Row& row = cache.rows[r];
@@ -242,8 +248,8 @@ void JointManager::accumulateJointLoad(JointCache& cache, float invH) noexcept {
             ang += row.jB * row.impulse;
         }
     }
-    cache.maxForce = (cyskalyr::max)(cache.maxForce, lin.length() * invH);
-    cache.maxTorque = (cyskalyr::max)(cache.maxTorque, ang.length() * invH);
+    cache.maxForce = (cyskalyr::max)(cache.maxForce, cyskalyr::length(lin) * invH);
+    cache.maxTorque = (cyskalyr::max)(cache.maxTorque, cyskalyr::length(ang) * invH);
 }
 
 void JointManager::finalizeIsland(const IslandSolveContext& ctx) {
@@ -286,17 +292,17 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     c.a = bind(iA, dynA, c.proxyA);
     c.b = bind(iB, dynB, c.proxyB);
 
-    const Quat qA = bodies.rotationAt(iA);
-    const Quat qB = bodies.rotationAt(iB);
-    const Vec3 comA = dynA ? bodies.localCom[iA] : Vec3::zero();
-    const Vec3 comB = dynB ? bodies.localCom[iB] : Vec3::zero();
-    c.r0A = qA.rotate(desc.localFrameA.position - comA);
-    c.r0B = qB.rotate(desc.localFrameB.position - comB);
-    const Vec3d centerA = bodies.positionAt(iA) + Vec3d(qA.rotate(comA));
-    const Vec3d centerB = bodies.positionAt(iB) + Vec3d(qB.rotate(comB));
-    c.deltaCenter = (centerB - centerA).toFloat();
-    c.qFA0 = (qA * desc.localFrameA.rotation).normalized();
-    c.qFB0 = (qB * desc.localFrameB.rotation).normalized();
+    const cyskalyr::Quat qA = bodies.rotationAt(iA);
+    const cyskalyr::Quat qB = bodies.rotationAt(iB);
+    const cyskalyr::Vec3 comA = dynA ? bodies.localCom[iA] : cyskalyr::Vec3::zero();
+    const cyskalyr::Vec3 comB = dynB ? bodies.localCom[iB] : cyskalyr::Vec3::zero();
+    c.r0A = cyskalyr::rotate(qA, desc.localFrameA.position - comA);
+    c.r0B = cyskalyr::rotate(qB, desc.localFrameB.position - comB);
+    const cyskalyr::DVec3 centerA = bodies.positionAt(iA) + cyskalyr::DVec3(cyskalyr::rotate(qA, comA));
+    const cyskalyr::DVec3 centerB = bodies.positionAt(iB) + cyskalyr::DVec3(cyskalyr::rotate(qB, comB));
+    c.deltaCenter = cyskalyr::Vec3(centerB - centerA);
+    c.qFA0 = cyskalyr::normalizeOr(qA * desc.localFrameA.rotation, cyskalyr::Quat::identity(), 1e-6f);
+    c.qFB0 = cyskalyr::normalizeOr(qB * desc.localFrameB.rotation, cyskalyr::Quat::identity(), 1e-6f);
     c.sumInvI = c.a->invI + c.b->invI;
 
     const float h = ctx.h;
@@ -401,7 +407,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         c.driveMaxImpulse = desc.maxDriveTorque * h;
     }
     if (c.angBlock == 3) {
-        c.angKinv = c.sumInvI.inverse();
+        c.angKinv = InertiaTensor::invert(c.sumInvI);
     }
 
     // Warm start: rescale the accumulated impulses to the new substep length (impulse = force * h).
@@ -418,17 +424,17 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         }
     }
     c.rowMask = mask;
-    c.pointImpulse = c.usePoint ? c.pointImpulse * ratio : Vec3::zero();
-    c.angImpulse = (c.angBlock != 0) ? c.angImpulse * ratio : Vec3::zero();
+    c.pointImpulse = c.usePoint ? c.pointImpulse * ratio : cyskalyr::Vec3::zero();
+    c.angImpulse = (c.angBlock != 0) ? c.angImpulse * ratio : cyskalyr::Vec3::zero();
     if (c.useDrive) {
         c.driveImpulse = c.driveImpulse * ratio;
-        c.driveImpulse = Vec3{
+        c.driveImpulse = cyskalyr::Vec3{
             cyskalyr::clamp(c.driveImpulse.x, -c.driveMaxImpulse, c.driveMaxImpulse),
             cyskalyr::clamp(c.driveImpulse.y, -c.driveMaxImpulse, c.driveMaxImpulse),
             cyskalyr::clamp(c.driveImpulse.z, -c.driveMaxImpulse, c.driveMaxImpulse),
         };
     } else {
-        c.driveImpulse = Vec3::zero();
+        c.driveImpulse = cyskalyr::Vec3::zero();
     }
     c.maxForce = 0.0f;
     c.maxTorque = 0.0f;
@@ -440,26 +446,26 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
     const SolverBody& A = *c.a;
     const SolverBody& B = *c.b;
 
-    c.rA = A.dq.rotate(c.r0A);
-    c.rB = B.dq.rotate(c.r0B);
+    c.rA = cyskalyr::rotate(A.dq, c.r0A);
+    c.rB = cyskalyr::rotate(B.dq, c.r0B);
     c.d = c.deltaCenter + (B.dp - A.dp) + (c.rB - c.rA);
 
     if (c.usePoint) {
-        c.pointKinv = pointMatrix(A, B, c.rA, c.rB).inverse();
+        c.pointKinv = InertiaTensor::invert(pointMatrix(A, B, c.rA, c.rB));
     }
 
     // Linear row with the exact prismatic Jacobian: Cdot = n·(vB - vA) + (rB x n)·wB - ((rA + d) x n)·wA.
-    auto setLinRow = [&](uint32_t r, const Vec3& axis, float C, float sign) noexcept {
+    auto setLinRow = [&](uint32_t r, const cyskalyr::Vec3& axis, float C, float sign) noexcept {
         Row& row = c.rows[r];
         row.n = axis * sign;
-        row.jA = (c.rA + c.d).cross(axis) * sign;
-        row.jB = c.rB.cross(axis) * sign;
+        row.jA = cyskalyr::cross(c.rA + c.d, axis) * sign;
+        row.jB = cyskalyr::cross(c.rB, axis) * sign;
         row.C = C;
         row.mass = rowEffectiveMass(A, B, row.n, row.jA, row.jB);
     };
-    auto setAngRow = [&](uint32_t r, const Vec3& axis, float C, float sign) noexcept {
+    auto setAngRow = [&](uint32_t r, const cyskalyr::Vec3& axis, float C, float sign) noexcept {
         Row& row = c.rows[r];
-        row.n = Vec3::zero();
+        row.n = cyskalyr::Vec3::zero();
         row.jA = axis * sign;
         row.jB = axis * sign;
         row.C = C;
@@ -471,8 +477,8 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         return;
     }
     if (desc.type == JointType::Distance) {
-        const float len = c.d.length();
-        const Vec3 u = (len > kLengthEpsilon) ? (c.d * (1.0f / len)) : Vec3::unitZ();
+        const float len = cyskalyr::length(c.d);
+        const cyskalyr::Vec3 u = (len > kLengthEpsilon) ? (c.d * (1.0f / len)) : cyskalyr::Vec3::unitZ();
         if (has(kRowLinUpper)) {
             setLinRow(kRowLin, u, len - desc.minDistance, 1.0f);
             setLinRow(kRowLinUpper, u, desc.maxDistance - len, -1.0f);
@@ -482,30 +488,30 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         return;
     }
 
-    const Quat qFA = (A.dq * c.qFA0).normalized();
-    const Quat qFB = (B.dq * c.qFB0).normalized();
-    c.frameA = qFA.toMat3();
-    const Vec3 angles = computeRelativeAngles(qFA, qFB);
+    const cyskalyr::Quat qFA = cyskalyr::normalizeOr(A.dq * c.qFA0, cyskalyr::Quat::identity(), 1e-6f);
+    const cyskalyr::Quat qFB = cyskalyr::normalizeOr(B.dq * c.qFB0, cyskalyr::Quat::identity(), 1e-6f);
+    c.frameA = cyskalyr::Mat3::fromQuat(qFA);
+    const cyskalyr::Vec3 angles = computeRelativeAngles(qFA, qFB);
 
     switch (desc.type) {
     case JointType::Fixed:
         c.angC = c.frameA * angles;
         break;
     case JointType::Hinge: {
-        const Vec3 b1 = c.frameA.c1;
-        const Vec3 b2 = c.frameA.c2;
-        const Vec3 Ib1 = c.sumInvI * b1;
-        const Vec3 Ib2 = c.sumInvI * b2;
-        const float k11 = b1.dot(Ib1);
-        const float k12 = b1.dot(Ib2);
-        const float k22 = b2.dot(Ib2);
+        const cyskalyr::Vec3 b1 = c.frameA.c1;
+        const cyskalyr::Vec3 b2 = c.frameA.c2;
+        const cyskalyr::Vec3 Ib1 = c.sumInvI * b1;
+        const cyskalyr::Vec3 Ib2 = c.sumInvI * b2;
+        const float k11 = cyskalyr::dot(b1, Ib1);
+        const float k12 = cyskalyr::dot(b1, Ib2);
+        const float k22 = cyskalyr::dot(b2, Ib2);
         const float det = k11 * k22 - k12 * k12;
         const float invDet = (cyskalyr::abs(det) > math::kSmallEpsilon) ? (1.0f / det) : 0.0f;
         c.hingeK[0] = k22 * invDet;
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
-        c.angC = Vec3{angles.y, angles.z, 0.0f};
-        const Vec3 axis = c.frameA.c0;
+        c.angC = cyskalyr::Vec3{angles.y, angles.z, 0.0f};
+        const cyskalyr::Vec3 axis = c.frameA.c0;
         if (has(kRowAng)) {
             setAngRow(kRowAng, axis, angles.x - desc.lowerLimit, 1.0f);
             setAngRow(kRowAngUpper, axis, desc.upperLimit - angles.x, -1.0f);
@@ -516,11 +522,11 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         break;
     }
     case JointType::Slider: {
-        setLinRow(kRowLin + 1, c.frameA.c1, c.d.dot(c.frameA.c1), 1.0f);
-        setLinRow(kRowLin + 2, c.frameA.c2, c.d.dot(c.frameA.c2), 1.0f);
+        setLinRow(kRowLin + 1, c.frameA.c1, cyskalyr::dot(c.d, c.frameA.c1), 1.0f);
+        setLinRow(kRowLin + 2, c.frameA.c2, cyskalyr::dot(c.d, c.frameA.c2), 1.0f);
         c.angC = c.frameA * angles;
-        const Vec3 axis = c.frameA.c0;
-        const float slide = c.d.dot(axis);
+        const cyskalyr::Vec3 axis = c.frameA.c0;
+        const float slide = cyskalyr::dot(c.d, axis);
         if (has(kRowLinUpper)) {
             setLinRow(kRowLin, axis, slide - desc.lowerLimit, 1.0f);
             setLinRow(kRowLinUpper, axis, desc.upperLimit - slide, -1.0f);
@@ -531,19 +537,19 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         break;
     }
     case JointType::ConeTwist: {
-        Quat qRel = (qFA.conjugate() * qFB).normalized();
+        cyskalyr::Quat qRel = cyskalyr::normalizeOr(cyskalyr::conjugate(qFA) * qFB, cyskalyr::Quat::identity(), 1e-6f);
         if (qRel.w < 0.0f) qRel = -qRel;
-        Quat qSwing;
-        Quat qTwist;
-        qRel.swingTwistDecomposition(Vec3::unitX(), qSwing, qTwist);
+        const cyskalyr::SwingTwist parts = cyskalyr::swingTwist(qRel, cyskalyr::Vec3::unitX());
+        const cyskalyr::Quat qSwing = parts.swing;
+        cyskalyr::Quat qTwist = parts.twist;
         if (qTwist.w < 0.0f) qTwist = -qTwist;
         const float twist = 2.0f * cyskalyr::atan2(qTwist.x, qTwist.w);
-        const Vec3 twistAxis = c.frameA.c0;
+        const cyskalyr::Vec3 twistAxis = c.frameA.c0;
         setAngRow(kRowAng, twistAxis, twist - desc.twistLowerLimit, 1.0f);
         setAngRow(kRowAngUpper, twistAxis, desc.twistUpperLimit - twist, -1.0f);
 
         // Elliptical swing cone: one inequality row along the radial swing direction.
-        const Vec3 swing = computeRelativeAngles(Quat::identity(), qSwing);
+        const cyskalyr::Vec3 swing = computeRelativeAngles(cyskalyr::Quat::identity(), qSwing);
         const float sy = swing.y;
         const float sz = swing.z;
         const float r = math::safeSqrt(sy * sy + sz * sz);
@@ -553,21 +559,21 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             const float limZ = (cyskalyr::max)(desc.swingLimitZ, 1e-3f);
             const float ell = (sy / limY) * (sy / limY) + (sz / limZ) * (sz / limZ);
             const float boundary = r / cyskalyr::sqrt(ell);
-            const Vec3 dirLocal{0.0f, sy / r, sz / r};
+            const cyskalyr::Vec3 dirLocal{0.0f, sy / r, sz / r};
             setAngRow(kRowSwing, c.frameA * dirLocal, boundary - r, -1.0f);
         } else {
-            swingRow.n = swingRow.jA = swingRow.jB = Vec3::zero();
+            swingRow.n = swingRow.jA = swingRow.jB = cyskalyr::Vec3::zero();
             swingRow.mass = 0.0f;
             swingRow.C = 1.0f;
         }
 
         if (c.useDrive) {
-            const Quat qTarget = (qFA * desc.targetRelativeRotation).normalized();
-            c.driveFrame = qTarget.toMat3();
-            const Vec3 err = computeRelativeAngles(qTarget, qFB);
+            const cyskalyr::Quat qTarget = cyskalyr::normalizeOr(qFA * desc.targetRelativeRotation, cyskalyr::Quat::identity(), 1e-6f);
+            c.driveFrame = cyskalyr::Mat3::fromQuat(qTarget);
+            const cyskalyr::Vec3 err = computeRelativeAngles(qTarget, qFB);
             for (int ax = 0; ax < 3; ++ax) {
-                const Vec3 axis = c.driveFrame.column(ax);
-                const float k = axis.dot(c.sumInvI * axis) + c.driveGamma;
+                const cyskalyr::Vec3 axis = c.driveFrame[ax];
+                const float k = cyskalyr::dot(axis, c.sumInvI * axis) + c.driveGamma;
                 c.driveMass[ax] = (k > math::kSmallEpsilon) ? (1.0f / k) : 0.0f;
                 c.driveBias[ax] = err[ax] * c.driveBiasCoeff;
             }
@@ -576,9 +582,9 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
     }
     case JointType::SixDof:
         for (uint32_t ax = 0; ax < 3; ++ax) {
-            const Vec3 axis = c.frameA.column(static_cast<int>(ax));
+            const cyskalyr::Vec3 axis = c.frameA[static_cast<int>(ax)];
             const AxisLimitMotor& lin = desc.linearAxes[ax];
-            const float linPos = c.d.dot(axis);
+            const float linPos = cyskalyr::dot(c.d, axis);
             if (has(kRowLin + ax)) {
                 if (lin.motion == AxisMotion::Locked) {
                     setLinRow(kRowLin + ax, axis, linPos, 1.0f);
@@ -640,7 +646,7 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
 
     auto solveRow = [&](Row& row) noexcept {
         if (row.mass == 0.0f) return;
-        const float cdot = row.n.dot(B.v - A.v) + row.jB.dot(B.w) - row.jA.dot(A.w);
+        const float cdot = cyskalyr::dot(row.n, B.v - A.v) + cyskalyr::dot(row.jB, B.w) - cyskalyr::dot(row.jA, A.w);
         float lambda = 0.0f;
         if (row.kind == RowKind::Motor) {
             lambda = -row.mass * (cdot - row.target);
@@ -677,8 +683,8 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
     // 1. Angular drive (spring-damper toward the animation pose), clamped to maxDriveTorque * h per axis.
     if (c.useDrive && useBias) {
         for (int ax = 0; ax < 3; ++ax) {
-            const Vec3 axis = c.driveFrame.column(ax);
-            const float cdot = (B.w - A.w).dot(axis);
+            const cyskalyr::Vec3 axis = c.driveFrame[ax];
+            const float cdot = cyskalyr::dot(B.w - A.w, axis);
             const float lambda = -c.driveMass[ax] * (cdot + c.driveBias[ax] + c.driveGamma * c.driveImpulse[ax]);
             const float newImpulse = cyskalyr::clamp(c.driveImpulse[ax] + lambda, -c.driveMaxImpulse, c.driveMaxImpulse);
             const float applied = newImpulse - c.driveImpulse[ax];
@@ -714,29 +720,29 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
 
     // 3. Angular lock block.
     if (c.angBlock == 3) {
-        const Vec3 cdot = B.w - A.w;
-        const Vec3 rhs = cdot + c.angC * biasRate;
-        const Vec3 L = (c.angKinv * rhs) * (-mScale) - c.angImpulse * iScale;
+        const cyskalyr::Vec3 cdot = B.w - A.w;
+        const cyskalyr::Vec3 rhs = cdot + c.angC * biasRate;
+        const cyskalyr::Vec3 L = (c.angKinv * rhs) * (-mScale) - c.angImpulse * iScale;
         c.angImpulse += L;
         applyAngularImpulse(A, B, L);
     } else if (c.angBlock == 2) {
-        const Vec3 b1 = c.frameA.c1;
-        const Vec3 b2 = c.frameA.c2;
-        const Vec3 dw = B.w - A.w;
-        const float r1 = dw.dot(b1) + biasRate * c.angC.x;
-        const float r2 = dw.dot(b2) + biasRate * c.angC.y;
-        const float l1 = -mScale * (c.hingeK[0] * r1 + c.hingeK[1] * r2) - iScale * c.angImpulse.dot(b1);
-        const float l2 = -mScale * (c.hingeK[1] * r1 + c.hingeK[2] * r2) - iScale * c.angImpulse.dot(b2);
-        const Vec3 L = b1 * l1 + b2 * l2;
+        const cyskalyr::Vec3 b1 = c.frameA.c1;
+        const cyskalyr::Vec3 b2 = c.frameA.c2;
+        const cyskalyr::Vec3 dw = B.w - A.w;
+        const float r1 = cyskalyr::dot(dw, b1) + biasRate * c.angC.x;
+        const float r2 = cyskalyr::dot(dw, b2) + biasRate * c.angC.y;
+        const float l1 = -mScale * (c.hingeK[0] * r1 + c.hingeK[1] * r2) - iScale * cyskalyr::dot(c.angImpulse, b1);
+        const float l2 = -mScale * (c.hingeK[1] * r1 + c.hingeK[2] * r2) - iScale * cyskalyr::dot(c.angImpulse, b2);
+        const cyskalyr::Vec3 L = b1 * l1 + b2 * l2;
         c.angImpulse += L;
         applyAngularImpulse(A, B, L);
     }
 
     // 4. Point block last (most important constraint).
     if (c.usePoint) {
-        const Vec3 cdot = (B.v + B.w.cross(c.rB)) - (A.v + A.w.cross(c.rA));
-        const Vec3 rhs = cdot + c.d * biasRate;
-        const Vec3 P = (c.pointKinv * rhs) * (-mScale) - c.pointImpulse * iScale;
+        const cyskalyr::Vec3 cdot = (B.v + cyskalyr::cross(B.w, c.rB)) - (A.v + cyskalyr::cross(A.w, c.rA));
+        const cyskalyr::Vec3 rhs = cdot + c.d * biasRate;
+        const cyskalyr::Vec3 P = (c.pointKinv * rhs) * (-mScale) - c.pointImpulse * iScale;
         c.pointImpulse += P;
         applyLinearImpulse(A, B, c.rA, c.rB, P);
     }

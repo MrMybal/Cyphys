@@ -66,7 +66,7 @@ cyphys::cook::MeshInput makeGridMesh(int nx, int ny, float spacing) {
 
 int main() {
     // 1. Quickhull 3D exact volume & inertia on a 600x200x400 cm box with interior noise points
-    std::vector<cyphys::Vec3> boxCloud;
+    std::vector<cyskalyr::Vec3> boxCloud;
     for (int sx : {-1, 1}) {
         for (int sy : {-1, 1}) {
             for (int sz : {-1, 1}) {
@@ -84,16 +84,16 @@ int main() {
     if (hullRes.ok()) {
         const auto& hull = *hullRes.value;
         CHECK(hull.vertices().size() == 8);
-        CHECK(cyphys::math::abs(hull.volume() - 4.8e7f) < 1e3f);
-        CHECK(hull.centerOfMass().length() < 1e-2f);
+        CHECK(cyskalyr::abs(hull.volume() - 4.8e7f) < 1e3f);
+        CHECK(cyskalyr::length(hull.centerOfMass()) < 1e-2f);
         const auto mp = hull.computeMassProperties(1.0e-6f);
         // Box halfExtents (300,100,200), mass=48 => Iy = 48/12 * (600^2 + 400^2) = 2.08e6 kg.cm^2
-        CHECK(cyphys::math::abs(mp.inertia.matrix.c1.y - 2.08e6f) < 1e2f);
+        CHECK(cyskalyr::abs(mp.inertia.matrix.c1.y - 2.08e6f) < 1e2f);
 
         cyphys::LocalRayHit rh{};
         CHECK(hull.raycastLocal({0.0f, -500.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 1000.0f, rh));
-        CHECK(cyphys::math::abs(rh.t - 400.0f) < 1e-2f);
-        CHECK(cyphys::math::abs(rh.normal.y + 1.0f) < 1e-4f);
+        CHECK(cyskalyr::abs(rh.t - 400.0f) < 1e-2f);
+        CHECK(cyskalyr::abs(rh.normal.y + 1.0f) < 1e-4f);
     }
 
     // 2. BVH4 & BVH8 SIMD raycast exact parity vs brute force & across all CPU SIMD backends
@@ -131,8 +131,8 @@ int main() {
     for (int i = 0; i < 64; ++i) {
         const float ox = 50.0f + 100.0f * static_cast<float>((i * 11) % 15);
         const float oy = 50.0f + 100.0f * static_cast<float>((i * 7) % 15);
-        const cyphys::Vec3 origin{ox, oy, 500.0f};
-        const cyphys::Vec3 dir = cyphys::Vec3{0.03f * static_cast<float>((i % 3) - 1), 0.05f * static_cast<float>((i % 5) - 2), -1.0f}.normalized();
+        const cyskalyr::Vec3 origin{ox, oy, 500.0f};
+        const cyskalyr::Vec3 dir = cyskalyr::normalizeOr(cyskalyr::Vec3{0.03f * static_cast<float>((i % 3) - 1), 0.05f * static_cast<float>((i % 5) - 2), -1.0f}, cyskalyr::Vec3::zero(), 1e-6f);
 
         cyphys::LocalRayHit refHit{};
         const bool refOk = mesh.raycastBruteForceLocal(origin, dir, 2000.0f, refHit);
@@ -141,7 +141,7 @@ int main() {
         cyphys::LocalRayHit scalarBvh8{};
         const bool s8Ok = mesh.raycastLocal(origin, dir, 2000.0f, scalarBvh8, cyphys::CpuBackend::scalar);
         CHECK(s8Ok == refOk);
-        CHECK(cyphys::math::abs(scalarBvh8.t - refHit.t) < 1e-3f);
+        CHECK(cyskalyr::abs(scalarBvh8.t - refHit.t) < 1e-3f);
         CHECK(scalarBvh8.subIndex == refHit.subIndex);
 
         for (auto backend : backends) {
@@ -163,8 +163,8 @@ int main() {
     CHECK(loadedRes.ok());
     if (loadedRes.ok()) {
         cyphys::LocalRayHit hOrig{}, hLoad{};
-        const cyphys::Vec3 ro{630.0f, 420.0f, 500.0f};
-        const cyphys::Vec3 rd{0.0f, 0.0f, -1.0f};
+        const cyskalyr::Vec3 ro{630.0f, 420.0f, 500.0f};
+        const cyskalyr::Vec3 rd{0.0f, 0.0f, -1.0f};
         CHECK(mesh.raycastLocal(ro, rd, 2000.0f, hOrig));
         CHECK(loadedRes.value->raycastLocal(ro, rd, 2000.0f, hLoad));
         CHECK(std::bit_cast<uint32_t>(hOrig.t) == std::bit_cast<uint32_t>(hLoad.t));
@@ -175,7 +175,7 @@ int main() {
     // 4. SceneQueries: Simple vs Complex vs Visibility + AlphaTest UV hook + ShapeCast + Overlap
     cyphys::SceneQueries scene;
     // Place a dual-shape body: Simple = large Box at Z=0..200, Complex/Visibility = flat quad at Z=0 with UV [0..1]
-    auto simpleBox = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{200.0f, 200.0f, 200.0f});
+    auto simpleBox = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{200.0f, 200.0f, 200.0f});
     cyphys::cook::MeshInput visQuad;
     visQuad.vertices = {{-200.0f, -200.0f, 0.0f}, {-200.0f, 200.0f, 0.0f}, {200.0f, -200.0f, 0.0f}, {200.0f, 200.0f, 0.0f}};
     visQuad.uvs = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}};
@@ -185,7 +185,7 @@ int main() {
 
     cyphys::QueryBodyEntry entry{};
     entry.bodyId = cyphys::BodyId{1, 1};
-    entry.transform = cyphys::WorldTransform{{-2.5e7, 1.0e7, 0.0}, cyphys::Quat::identity()};
+    entry.transform = cyphys::WorldTransform{{-2.5e7, 1.0e7, 0.0}, cyskalyr::Quat::identity()};
     entry.layer = cyphys::BroadPhaseLayer::Static;
     entry.filter = {cyphys::CollisionChannel::WorldStatic, cyphys::kAllChannelsMask, 0};
     entry.simpleShape = simpleBox;
@@ -193,22 +193,22 @@ int main() {
     entry.visibilityShape = visMesh;
     scene.upsertBody(entry);
 
-    const cyphys::WorldPos rayOrigin{-2.5e7, 1.0e7, 1000.0};
-    const cyphys::Vec3 rayDown{0.0f, 0.0f, -1.0f};
+    const cyskalyr::DVec3 rayOrigin{-2.5e7, 1.0e7, 1000.0};
+    const cyskalyr::Vec3 rayDown{0.0f, 0.0f, -1.0f};
 
     // Simple query hits top of box at Z=200 (distance = 800)
     cyphys::QueryFilter qSimple{};
     qSimple.complexity = cyphys::QueryComplexity::Simple;
     cyphys::RaycastHit hitSimple{};
     CHECK(scene.raycast(rayOrigin, rayDown, 2000.0f, qSimple, hitSimple));
-    CHECK(cyphys::math::abs(hitSimple.distance - 800.0f) < 1e-2f);
+    CHECK(cyskalyr::abs(hitSimple.distance - 800.0f) < 1e-2f);
 
     // Complex query hits quad at Z=0 (distance = 1000)
     cyphys::QueryFilter qComplex{};
     qComplex.complexity = cyphys::QueryComplexity::Complex;
     cyphys::RaycastHit hitComplex{};
     CHECK(scene.raycast(rayOrigin, rayDown, 2000.0f, qComplex, hitComplex));
-    CHECK(cyphys::math::abs(hitComplex.distance - 1000.0f) < 1e-2f);
+    CHECK(cyskalyr::abs(hitComplex.distance - 1000.0f) < 1e-2f);
     CHECK(hitComplex.materialSlotId == 7);
 
     // Visibility query with AlphaTest rejecting center UV (0.5, 0.5) must miss; accepting passes!
@@ -219,24 +219,24 @@ int main() {
     };
     cyphys::RaycastHit hitVis{};
     CHECK(!scene.raycast(rayOrigin, rayDown, 2000.0f, qVis, hitVis)); // center is alpha-clipped!
-    CHECK(scene.raycast(rayOrigin + cyphys::Vec3d{150.0, 150.0, 0.0}, rayDown, 2000.0f, qVis, hitVis)); // corner passes!
+    CHECK(scene.raycast(rayOrigin + cyskalyr::DVec3{150.0, 150.0, 0.0}, rayDown, 2000.0f, qVis, hitVis)); // corner passes!
 
     // ShapeCast (sphere radius 50 swept downward toward Simple box top at Z=200 => stops at center Z=250, frac=750/2000)
     cyphys::SphereShape castSphere(50.0f);
     cyphys::ShapeCastHit castHit{};
-    CHECK(scene.shapeCast(castSphere, {rayOrigin, cyphys::Quat::identity()}, rayDown, 2000.0f, qSimple, castHit));
-    CHECK(cyphys::math::abs(castHit.fraction * 2000.0f - 750.0f) < 2.0f);
+    CHECK(scene.shapeCast(castSphere, {rayOrigin, cyskalyr::Quat::identity()}, rayDown, 2000.0f, qSimple, castHit));
+    CHECK(cyskalyr::abs(castHit.fraction * 2000.0f - 750.0f) < 2.0f);
 
     // Overlap query
     std::vector<cyphys::OverlapHit> overlaps;
-    scene.overlap(castSphere, {entry.transform.position + cyphys::Vec3d{0.0, 0.0, 220.0}, cyphys::Quat::identity()}, qSimple, overlaps);
+    scene.overlap(castSphere, {entry.transform.position + cyskalyr::DVec3{0.0, 0.0, 220.0}, cyskalyr::Quat::identity()}, qSimple, overlaps);
     CHECK(overlaps.size() == 1 && overlaps[0].bodyId == entry.bodyId);
 
     // 5. HeightField raycast
     cyphys::HeightFieldShape hf(4, 4, 100.0f, 100.0f, std::vector<float>(16, 150.0f));
     cyphys::LocalRayHit hfHit{};
     CHECK(hf.raycastLocal({150.0f, 150.0f, 500.0f}, {0.0f, 0.0f, -1.0f}, 1000.0f, hfHit));
-    CHECK(cyphys::math::abs(hfHit.t - 350.0f) < 1e-2f);
+    CHECK(cyskalyr::abs(hfHit.t - 350.0f) < 1e-2f);
 
     if (gFailures == 0) {
         std::cout << "[PASS] QueriesVisibilityRegression\n";

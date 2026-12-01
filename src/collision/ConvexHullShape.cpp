@@ -3,15 +3,16 @@
 #include <algorithm>
 #include <limits>
 #include <utility>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
 ConvexHullShape::ConvexHullShape(
-    std::vector<Vec3> vertices,
+    std::vector<cyskalyr::Vec3> vertices,
     std::vector<ConvexFace> faces,
     std::vector<uint32_t> faceIndices,
     float volume,
-    Vec3 centerOfMass,
+    cyskalyr::Vec3 centerOfMass,
     InertiaTensor unitInertia)
     : vertices_(std::move(vertices)),
       faces_(std::move(faces)),
@@ -20,17 +21,17 @@ ConvexHullShape::ConvexHullShape(
       centerOfMass_(centerOfMass),
       unitInertia_(unitInertia) {
     flags_ = ShapeFlag_SimpleCollision;
-    bounds_ = Aabb3f::empty();
-    for (const Vec3& v : vertices_) {
+    bounds_ = cyskalyr::Aabb::empty();
+    for (const cyskalyr::Vec3& v : vertices_) {
         bounds_.expand(v);
     }
-    if (!bounds_.isValid()) {
-        bounds_ = Aabb3f::fromCenterExtents(Vec3::zero(), {1.0f, 1.0f, 1.0f});
+    if (bounds_.isEmpty()) {
+        bounds_ = cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
     // Keep the cooked volume as is (tiny hulls, e.g. a 4 mm cube = 6.4e-8 m^3, are legitimate). Only a
     // non-finite or non-positive volume is replaced, by a floor relative to the hull's own size.
     if (!(volume_ > 0.0f) || !cyskalyr::isFinite(volume_)) {
-        const Vec3 s = bounds_.size();
+        const cyskalyr::Vec3 s = bounds_.size();
         volume_ = (cyskalyr::max)(1e-6f * s.x * s.y * s.z, std::numeric_limits<float>::min());
     }
 
@@ -82,15 +83,15 @@ ConvexHullShape::ConvexHullShape(
     }
 }
 
-Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
+cyskalyr::Vec3 ConvexHullShape::support(const cyskalyr::Vec3& dir) const noexcept {
     if (vertices_.empty()) {
-        return Vec3::zero();
+        return cyskalyr::Vec3::zero();
     }
-    auto linearScan = [&]() noexcept -> Vec3 {
+    auto linearScan = [&]() noexcept -> cyskalyr::Vec3 {
         float bestDot = -std::numeric_limits<float>::max();
         size_t bestIdx = 0;
         for (size_t i = 0; i < vertices_.size(); ++i) {
-            const float d = vertices_[i].dot(dir);
+            const float d = cyskalyr::dot(vertices_[i], dir);
             if (d > bestDot) {
                 bestDot = d;
                 bestIdx = i;
@@ -104,13 +105,13 @@ Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
 
     // 1. Hill-climb from vertex 0 (deterministic start, no per-shape mutable cache => thread-safe).
     uint32_t cur = 0;
-    float curDot = vertices_[0].dot(dir);
+    float curDot = cyskalyr::dot(vertices_[0], dir);
     for (size_t iter = 0; iter < vertices_.size(); ++iter) {
         uint32_t bestNb = cur;
         float bestNbDot = curDot;
         for (uint32_t k = adjacencyOffsets_[cur]; k < adjacencyOffsets_[cur + 1]; ++k) {
             const uint32_t nb = adjacency_[k];
-            const float d = vertices_[nb].dot(dir);
+            const float d = cyskalyr::dot(vertices_[nb], dir);
             if (d > bestNbDot) {
                 bestNbDot = d;
                 bestNb = nb;
@@ -123,7 +124,7 @@ Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
 
     // 2. Plateau search: explore the (connected) set of vertices within rounding tolerance of the local
     //    maximum and return the lowest index among the exact maxima, i.e. the linear-scan answer.
-    const Vec3 e = bounds_.extents() + absVec(bounds_.center());
+    const cyskalyr::Vec3 e = bounds_.extents() + cyskalyr::abs(bounds_.center());
     const float tol = 1e-5f * (cyskalyr::abs(dir.x) * e.x + cyskalyr::abs(dir.y) * e.y + cyskalyr::abs(dir.z) * e.z) + 1e-30f;
     constexpr int kMaxPlateau = 64;
     uint32_t queue[kMaxPlateau];
@@ -136,7 +137,7 @@ Vec3 ConvexHullShape::support(const Vec3& dir) const noexcept {
         const uint32_t u = queue[head++];
         for (uint32_t k = adjacencyOffsets_[u]; k < adjacencyOffsets_[u + 1]; ++k) {
             const uint32_t nb = adjacency_[k];
-            const float d = vertices_[nb].dot(dir);
+            const float d = cyskalyr::dot(vertices_[nb], dir);
             if (d < curDot - tol) continue;
             bool seen = false;
             for (int q = 0; q < count; ++q) {
@@ -164,13 +165,13 @@ MassProperties ConvexHullShape::computeMassProperties(float density) const noexc
     if (!(mass > 0.0f) || !cyskalyr::isFinite(mass)) {
         return MassProperties{math::kEpsilon, volume_, centerOfMass_, InertiaTensor{unitInertia_.matrix * (cyskalyr::max)(density, 0.0f)}};
     }
-    const Mat3 scaledInertia = unitInertia_.matrix * density;
+    const cyskalyr::Mat3 scaledInertia = unitInertia_.matrix * density;
     return MassProperties{mass, volume_, centerOfMass_, InertiaTensor{scaledInertia}};
 }
 
 bool ConvexHullShape::raycastLocal(
-    const Vec3& origin,
-    const Vec3& dir,
+    const cyskalyr::Vec3& origin,
+    const cyskalyr::Vec3& dir,
     float maxT,
     LocalRayHit& outHit,
     CpuBackend,
@@ -186,8 +187,8 @@ bool ConvexHullShape::raycastLocal(
 
     for (size_t i = 0; i < faces_.size(); ++i) {
         const ConvexFace& f = faces_[i];
-        const float num = f.distance - f.normal.dot(origin);
-        const float den = f.normal.dot(dir);
+        const float num = f.distance - cyskalyr::dot(f.normal, origin);
+        const float den = cyskalyr::dot(f.normal, dir);
 
         if (cyskalyr::abs(den) <= math::kSmallEpsilon) {
             if (num < 0.0f) {
@@ -216,7 +217,7 @@ bool ConvexHullShape::raycastLocal(
     }
 
     outHit.t = tEnter;
-    outHit.normal = (enterFace >= 0) ? faces_[static_cast<size_t>(enterFace)].normal : (-dir).normalized(Vec3::unitZ());
+    outHit.normal = (enterFace >= 0) ? faces_[static_cast<size_t>(enterFace)].normal : cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f);
     outHit.subIndex = (enterFace >= 0) ? static_cast<uint32_t>(enterFace) : 0u;
     outHit.materialSlotId = 0;
     return true;

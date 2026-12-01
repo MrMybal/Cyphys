@@ -10,7 +10,9 @@
 namespace cyphys::cook {
 
 inline constexpr uint32_t kCyphysMagic = 0x48505943u; // "CYPH" little-endian
-inline constexpr uint32_t kCyphysFormatVersion = 1;
+/// Version 2: Cyngine's frame and unit (+X forward, +Y right, +Z up, 1 unit = 1 cm). Version 1 (Y up,
+/// metres, Cyphys 0.1) is refused: cook those assets again.
+inline constexpr uint32_t kCyphysFormatVersion = 2;
 
 /// Maximum CompoundShape nesting accepted by the codec (root shape = depth 0). Deeper inputs are
 /// rejected by both serializeShape (InvalidArgument) and deserializeShape (CorruptData) so a

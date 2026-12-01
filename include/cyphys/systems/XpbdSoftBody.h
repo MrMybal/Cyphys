@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cyphys/collision/TriangleMeshShape.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -11,9 +11,9 @@
 namespace cyphys {
 
 struct XpbdParticle {
-    Vec3 position = Vec3::zero();     // local to soft-body IslandFrame
-    Vec3 prevPosition = Vec3::zero();
-    Vec3 velocity = Vec3::zero();
+    cyskalyr::Vec3 position = cyskalyr::Vec3::zero();     // local to soft-body IslandFrame
+    cyskalyr::Vec3 prevPosition = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 velocity = cyskalyr::Vec3::zero();
     float invMass = 1.0f;             // 0 = pinned/static
 };
 
@@ -39,7 +39,7 @@ struct XpbdTetrahedronConstraint {
 struct XpbdBodyAttachment {
     uint32_t particleIndex = 0;
     BodyId bodyId = BodyId::invalid();
-    Vec3 localAnchor = Vec3::zero();
+    cyskalyr::Vec3 localAnchor = cyskalyr::Vec3::zero();
     /// 0.0 = hard kinematic pin to body anchor; > 0.0 = compliant elastic tether with reaction impulse.
     float compliance = 0.0f;
 };
@@ -72,7 +72,7 @@ struct XpbdSettings {
 /// - In-place deformable surface refit (`refitSurfaceMesh`)
 class XpbdSoftBody {
 public:
-    explicit XpbdSoftBody(const WorldPos& origin = WorldPos::zero(), const XpbdSettings& settings = {});
+    explicit XpbdSoftBody(const cyskalyr::DVec3& origin = cyskalyr::DVec3::zero(), const XpbdSettings& settings = {});
 
     /// Builds a horizontal cloth grid (XY plane) at the local origin: column c at y = c * spacing, row r at
     /// x = r * spacing (cm); row 0 is pinned when pinTopRow. Compliances in s^2/kg (distance constraints).
@@ -87,8 +87,8 @@ public:
 
     /// Builds a 1D rope from localStart to localEnd.
     void buildRope(
-        const Vec3& localStart,
-        const Vec3& localEnd,
+        const cyskalyr::Vec3& localStart,
+        const cyskalyr::Vec3& localEnd,
         uint32_t segments,
         float massPerParticle,
         float compliance,
@@ -96,8 +96,8 @@ public:
 
     /// Builds a 3D volumetric tetrahedral soft box centered at localCenter with 5-tet alternating cell decomposition.
     void buildTetrahedralBox(
-        const Vec3& localCenter,
-        const Vec3& fullSize,
+        const cyskalyr::Vec3& localCenter,
+        const cyskalyr::Vec3& fullSize,
         uint32_t cellsX,
         uint32_t cellsY,
         uint32_t cellsZ,
@@ -105,12 +105,12 @@ public:
         float edgeCompliance,
         float volumeCompliance);
 
-    uint32_t addParticle(const Vec3& localPos, float mass);
+    uint32_t addParticle(const cyskalyr::Vec3& localPos, float mass);
     void addDistanceConstraint(uint32_t i, uint32_t j, float restLength, float compliance);
     void addTetrahedronConstraint(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t i3, float compliance);
 
     /// Attaches a particle to a rigid body / skeletal bone anchor (compliance == 0 pins rigidly).
-    void attachParticleToBody(uint32_t particleIndex, BodyId bodyId, const Vec3& localAnchor, float compliance = 0.0f);
+    void attachParticleToBody(uint32_t particleIndex, BodyId bodyId, const cyskalyr::Vec3& localAnchor, float compliance = 0.0f);
     void clearAttachments();
 
     /// Steps XPBD substeps, plasticity, attachments, and bidirectional rigid-body contacts.
@@ -131,7 +131,7 @@ public:
     [[nodiscard]] const std::vector<uint32_t>& surfaceIndices() const noexcept { return surfaceIndices_; }
     [[nodiscard]] const IslandFrame& frame() const noexcept { return frame_; }
 
-    [[nodiscard]] WorldPos particleWorldPosition(size_t idx) const noexcept {
+    [[nodiscard]] cyskalyr::DVec3 particleWorldPosition(size_t idx) const noexcept {
         return frame_.toWorld(particles_[idx].position);
     }
 
@@ -152,7 +152,7 @@ private:
         BodyId bodyId = BodyId::invalid();
         const Shape* shape = nullptr;
         Transform localTf = Transform::identity(); // body pose in the soft-body frame
-        Aabb3f localBox = Aabb3f::empty();         // shape bounds in the soft-body frame, inflated by particleRadius
+        cyskalyr::Aabb localBox = cyskalyr::Aabb::empty();         // shape bounds in the soft-body frame, inflated by particleRadius
     };
 
     void resolveAttachments(PhysicsWorld& world, float h, float invH2, bool hardPinsOnly);
@@ -176,7 +176,7 @@ private:
     std::vector<float> solveInvMass_;
     std::vector<BodyId> candidateIds_;
     std::vector<ContactCandidate> contactCandidates_;
-    std::vector<Vec3> refitScratch_;
+    std::vector<cyskalyr::Vec3> refitScratch_;
 };
 
 } // namespace cyphys

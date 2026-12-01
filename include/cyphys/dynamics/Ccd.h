@@ -12,8 +12,8 @@ struct CcdImpact {
     BodyId movingBody = BodyId::invalid();
     BodyId hitBody = BodyId::invalid();
     float toi = 1.0f; // Time of impact in [0, 1]
-    WorldPos impactPoint = WorldPos::zero();
-    Vec3 impactNormal = Vec3::unitZ();
+    cyskalyr::DVec3 impactPoint = cyskalyr::DVec3::zero();
+    cyskalyr::Vec3 impactNormal = cyskalyr::Vec3::unitZ();
 };
 
 /// Optional pair predicate (e.g. PhysicsWorld::isCollisionExcluded): returns true when contacts between the two

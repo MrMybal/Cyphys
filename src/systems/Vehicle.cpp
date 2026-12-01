@@ -1,6 +1,7 @@
 #include "cyphys/systems/Vehicle.h"
 
 #include <cmath>
+#include "math/DeterminismMath.h"
 
 namespace cyphys {
 
@@ -10,8 +11,8 @@ VehicleController::VehicleController(PhysicsWorld& world, const VehicleDesc& des
 float VehicleController::forwardSpeed() const noexcept {
     if (!world_.isBodyValid(desc_.chassisBody)) return 0.0f;
     const auto tf = world_.getBodyTransform(desc_.chassisBody);
-    const Vec3 fwd = tf.rotation.rotate(Vec3::unitX()); // the chassis' forward axis
-    return world_.getBodyLinearVelocity(desc_.chassisBody).dot(fwd);
+    const cyskalyr::Vec3 fwd = cyskalyr::rotate(tf.rotation, cyskalyr::Vec3::unitX()); // the chassis' forward axis
+    return cyskalyr::dot(world_.getBodyLinearVelocity(desc_.chassisBody), fwd);
 }
 
 void VehicleController::update(const VehicleInput& input, float dt) {
@@ -20,10 +21,10 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     }
 
     const WorldTransform chassisTf = world_.getBodyTransform(desc_.chassisBody);
-    const Vec3 chassisVel = world_.getBodyLinearVelocity(desc_.chassisBody);
-    const Vec3 chassisAngVel = world_.getBodyAngularVelocity(desc_.chassisBody);
-    const Vec3 up = chassisTf.rotation.rotate(Vec3::unitZ());
-    const Vec3 down = -up;
+    const cyskalyr::Vec3 chassisVel = world_.getBodyLinearVelocity(desc_.chassisBody);
+    const cyskalyr::Vec3 chassisAngVel = world_.getBodyAngularVelocity(desc_.chassisBody);
+    const cyskalyr::Vec3 up = cyskalyr::rotate(chassisTf.rotation, cyskalyr::Vec3::unitZ());
+    const cyskalyr::Vec3 down = -up;
 
     const float throttle = cyskalyr::clamp(input.throttle, -1.0f, 1.0f);
     const bool reversing = throttle < 0.0f;
@@ -77,13 +78,13 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         ws.prevCompression = ws.compression;
         ws.steerAngle = wd.isSteerable ? input.steerAngle : 0.0f;
 
-        const WorldPos attachWorld = chassisTf.transformPoint(wd.chassisAttachment);
+        const cyskalyr::DVec3 attachWorld = chassisTf.transformPoint(wd.chassisAttachment);
         const float maxRayLen = wd.suspensionRestLength + wd.wheelRadius;
         RaycastHit hit{};
         if (world_.queries().raycast(attachWorld, down, maxRayLen, qf, hit)) {
             ws.inContact = true;
             ws.contactPoint = hit.position;
-            ws.contactNormal = hit.normal.normalized(up);
+            ws.contactNormal = cyskalyr::normalizeOr(hit.normal, up, 1e-6f);
             const float curLen = (cyskalyr::max)(0.0f, hit.distance - wd.wheelRadius);
             ws.compression = cyskalyr::clamp(wd.suspensionRestLength - curLen, 0.0f, wd.suspensionRestLength);
             if (!wasInContact) {
@@ -117,19 +118,19 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         world_.applyImpulseAtPoint(desc_.chassisBody, ws.contactNormal * (suspF * dt), ws.contactPoint);
 
         // Compute wheel contact velocity & steered wheel frame
-        const Vec3 r = (ws.contactPoint - chassisTf.position).toFloat();
-        const Vec3 wheelVel = chassisVel + chassisAngVel.cross(r);
+        const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - chassisTf.position);
+        const cyskalyr::Vec3 wheelVel = chassisVel + cyskalyr::cross(chassisAngVel, r);
         // A positive steer angle turns about +Z (up), from +X (forward) toward +Y (right).
-        const Quat steerQ = Quat::fromAxisAngle(Vec3::unitZ(), ws.steerAngle);
-        const Vec3 wheelFwd = (chassisTf.rotation * steerQ).rotate(Vec3::unitX());
-        const Vec3 wheelRight = (chassisTf.rotation * steerQ).rotate(Vec3::unitY());
+        const cyskalyr::Quat steerQ = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), ws.steerAngle);
+        const cyskalyr::Vec3 wheelFwd = cyskalyr::rotate(chassisTf.rotation * steerQ, cyskalyr::Vec3::unitX());
+        const cyskalyr::Vec3 wheelRight = cyskalyr::rotate(chassisTf.rotation * steerQ, cyskalyr::Vec3::unitY());
 
         // Project axes onto contact plane
-        const Vec3 fwdPlane = (wheelFwd - ws.contactNormal * wheelFwd.dot(ws.contactNormal)).normalized(wheelFwd);
-        const Vec3 rightPlane = (wheelRight - ws.contactNormal * wheelRight.dot(ws.contactNormal)).normalized(wheelRight);
+        const cyskalyr::Vec3 fwdPlane = cyskalyr::normalizeOr(wheelFwd - ws.contactNormal * cyskalyr::dot(wheelFwd, ws.contactNormal), wheelFwd, 1e-6f);
+        const cyskalyr::Vec3 rightPlane = cyskalyr::normalizeOr(wheelRight - ws.contactNormal * cyskalyr::dot(wheelRight, ws.contactNormal), wheelRight, 1e-6f);
 
-        const float vLong = wheelVel.dot(fwdPlane);
-        const float vLat = wheelVel.dot(rightPlane);
+        const float vLong = cyskalyr::dot(wheelVel, fwdPlane);
+        const float vLat = cyskalyr::dot(wheelVel, rightPlane);
 
         ws.angularVelocity = vLong / (cyskalyr::max)(wd.wheelRadius, 10.0f); // cm
         ws.spinAngle += ws.angularVelocity * dt;
@@ -157,7 +158,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
             fLat *= inv;
         }
 
-        const Vec3 tireForce = fwdPlane * fLong + rightPlane * fLat;
+        const cyskalyr::Vec3 tireForce = fwdPlane * fLong + rightPlane * fLat;
         world_.applyImpulseAtPoint(desc_.chassisBody, tireForce * dt, ws.contactPoint);
 
         ws.longitudinalAxis = fwdPlane;
@@ -179,21 +180,21 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         const uint32_t ci = desc_.chassisBody.index;
         const float invMass = bodies.invMass[ci];
         if (invMass > 0.0f) {
-            const Mat3 invInertia = bodies.worldInvInertia[ci];
-            const WorldPos com = chassisTf.position + Vec3d(chassisTf.rotation.rotate(bodies.localCom[ci]));
-            const Vec3 gravityDv = world_.gravity() * dt;
+            const cyskalyr::Mat3 invInertia = bodies.worldInvInertia[ci];
+            const cyskalyr::DVec3 com = chassisTf.position + cyskalyr::DVec3(cyskalyr::rotate(chassisTf.rotation, bodies.localCom[ci]));
+            const cyskalyr::Vec3 gravityDv = world_.gravity() * dt;
             constexpr int kBrakeIterations = 4;
             for (int it = 0; it < kBrakeIterations; ++it) {
                 for (auto& ws : wheelStates_) {
                     if (!ws.inContact || ws.brakeImpulseLimit <= 0.0f) continue;
-                    const Vec3 r = (ws.contactPoint - com).toFloat();
-                    const Vec3& axis = ws.longitudinalAxis;
-                    const Vec3 rxa = r.cross(axis);
-                    const float k = invMass + axis.dot((invInertia * rxa).cross(r));
+                    const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - com);
+                    const cyskalyr::Vec3& axis = ws.longitudinalAxis;
+                    const cyskalyr::Vec3 rxa = cyskalyr::cross(r, axis);
+                    const float k = invMass + cyskalyr::dot(axis, cyskalyr::cross(invInertia * rxa, r));
                     if (k <= math::kSmallEpsilon) continue;
-                    const Vec3 v = world_.getBodyLinearVelocity(desc_.chassisBody);
-                    const Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
-                    const float err = (v + w.cross(r) + gravityDv).dot(axis);
+                    const cyskalyr::Vec3 v = world_.getBodyLinearVelocity(desc_.chassisBody);
+                    const cyskalyr::Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
+                    const float err = cyskalyr::dot(v + cyskalyr::cross(w, r) + gravityDv, axis);
                     const float oldImp = ws.brakeImpulse;
                     ws.brakeImpulse = cyskalyr::clamp(oldImp - err / k, -ws.brakeImpulseLimit, ws.brakeImpulseLimit);
                     const float dImp = ws.brakeImpulse - oldImp;

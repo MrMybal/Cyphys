@@ -27,12 +27,12 @@ int main() {
     {
         cyphys::PhysicsWorldConfig cfg;
         cfg.workerThreads = 1;
-        cfg.gravity = cyphys::Vec3::zero();
+        cfg.gravity = cyskalyr::Vec3::zero();
         cyphys::PhysicsWorld world(cfg);
 
         cyphys::BodyDesc wallDesc;
         wallDesc.motionType = cyphys::MotionType::Static;
-        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{500.0f, 2.5f, 500.0f}); // 5 cm thick!
+        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{500.0f, 2.5f, 500.0f}); // 5 cm thick!
         wallDesc.transform.position = {0.0, 500.0, 0.0};
         wallDesc.material.restitution = 0.5f;
         (void)world.createBody(wallDesc);
@@ -66,7 +66,7 @@ int main() {
         cyphys::PhysicsWorld world(cfg);
         cyphys::JointManager joints(world);
 
-        auto linkShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{15.0f, 15.0f, 25.0f});
+        auto linkShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{15.0f, 15.0f, 25.0f});
         cyphys::BodyDesc anchorDesc;
         anchorDesc.motionType = cyphys::MotionType::Static;
         anchorDesc.shape = linkShape;
@@ -104,7 +104,7 @@ int main() {
 
         // Verify zero NaN and bounded chain length (~1200 cm below anchor at z=2000 -> z >= 700)
         const auto tailPos = world.getBodyTransform(links.back()).position;
-        CHECK(tailPos.isFinite());
+        CHECK(cyskalyr::isFinite(tailPos));
         CHECK(tailPos.z > 700.0 && tailPos.z < 1050.0);
     }
 
@@ -115,7 +115,7 @@ int main() {
         cyphys::PhysicsWorld world(cfg);
         cyphys::JointManager joints(world);
 
-        auto box = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        auto box = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
 
         // 3a. Motorized Hinge spins body around Y
         cyphys::BodyDesc statDesc;
@@ -136,7 +136,7 @@ int main() {
         hingeDesc.bodyA = hub;
         hingeDesc.bodyB = rotor;
         // Hinge axis (frame X) along the bodies' +Y.
-        const cyphys::Quat hingeFrame{0.5f, 0.5f, 0.5f, 0.5f};
+        const cyskalyr::Quat hingeFrame{0.5f, 0.5f, 0.5f, 0.5f};
         hingeDesc.localFrameA = {{0.0f, 0.0f, 0.0f}, hingeFrame};
         hingeDesc.localFrameB = {{0.0f, 0.0f, 150.0f}, hingeFrame};
         hingeDesc.enableMotor = true;
@@ -186,12 +186,12 @@ int main() {
         // Deck floor inside ship
         cyphys::BodyDesc deckDesc;
         deckDesc.motionType = cyphys::MotionType::Static;
-        deckDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{2000.0f, 2000.0f, 50.0f});
+        deckDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 50.0f});
         deckDesc.transform.position = {0.0, 0.0, -50.0};
         (void)ship.localWorld().createBody(deckDesc);
 
         // Stack of 5 crates on deck inside ship
-        auto crateShape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{50.0f, 50.0f, 50.0f});
+        auto crateShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{50.0f, 50.0f, 50.0f});
         std::vector<cyphys::BodyId> crates;
         for (int i = 0; i < 5; ++i) {
             cyphys::BodyDesc cd;
@@ -213,7 +213,7 @@ int main() {
 
         // Seamless airlock transition: eject top crate into global space world!
         cyphys::PhysicsWorldConfig spaceCfg;
-        spaceCfg.gravity = cyphys::Vec3::zero();
+        spaceCfg.gravity = cyskalyr::Vec3::zero();
         spaceCfg.workerThreads = 1;
         cyphys::PhysicsWorld spaceWorld(spaceCfg);
 
@@ -222,12 +222,12 @@ int main() {
         CHECK(!ship.localWorld().isBodyValid(crates.back()));
         const auto ejectedVel = spaceWorld.getBodyLinearVelocity(ejectedId);
         // Ejected crate inherits ship's 2e6 cm/s velocity seamlessly!
-        CHECK(cyphys::math::abs(ejectedVel.y - 2.0e6f) < 100.0f);
+        CHECK(cyskalyr::abs(ejectedVel.y - 2.0e6f) < 100.0f);
 
         // Re-entry back into ship hangar preserves local position & near-zero relative velocity
         auto reenteredId = ship.transferBodyFromWorld(ejectedId, spaceWorld);
         CHECK(reenteredId.valid());
-        CHECK(ship.localWorld().getBodyLinearVelocity(reenteredId).length() < 100.0f);
+        CHECK(cyskalyr::length(ship.localWorld().getBodyLinearVelocity(reenteredId)) < 100.0f);
     }
 
     if (gFailures == 0) {

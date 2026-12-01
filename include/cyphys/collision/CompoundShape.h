@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cyphys/collision/Shape.h"
+#include "cyphys/math/Poses.h"
 
 #include <cstdint>
 #include <memory>
@@ -21,17 +22,17 @@ public:
 
     [[nodiscard]] const std::vector<SubShape>& children() const noexcept { return children_; }
     /// Bounds of child i in the compound frame (precomputed; used to cull children before narrow phase).
-    [[nodiscard]] const Aabb3f& childBounds(size_t i) const noexcept { return childBounds_[i]; }
+    [[nodiscard]] const cyskalyr::Aabb& childBounds(size_t i) const noexcept { return childBounds_[i]; }
 
     [[nodiscard]] ShapeType type() const noexcept override { return ShapeType::Compound; }
     [[nodiscard]] bool isConvex() const noexcept override { return false; }
-    [[nodiscard]] Aabb3f localBounds() const noexcept override { return bounds_; }
+    [[nodiscard]] cyskalyr::Aabb localBounds() const noexcept override { return bounds_; }
 
     [[nodiscard]] MassProperties computeMassProperties(float density) const noexcept override;
 
     [[nodiscard]] bool raycastLocal(
-        const Vec3& origin,
-        const Vec3& dir,
+        const cyskalyr::Vec3& origin,
+        const cyskalyr::Vec3& dir,
         float maxT,
         LocalRayHit& outHit,
         CpuBackend simdBackend = CpuBackend::automatic,
@@ -39,8 +40,8 @@ public:
 
 private:
     std::vector<SubShape> children_;
-    std::vector<Aabb3f> childBounds_;
-    Aabb3f bounds_ = Aabb3f::empty();
+    std::vector<cyskalyr::Aabb> childBounds_;
+    cyskalyr::Aabb bounds_ = cyskalyr::Aabb::empty();
 };
 
 } // namespace cyphys

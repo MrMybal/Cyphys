@@ -28,7 +28,7 @@ int main() {
 
         cyphys::BodyDesc floorDesc;
         floorDesc.motionType = cyphys::MotionType::Static;
-        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{2000.0f, 2000.0f, 100.0f});
+        floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{2000.0f, 2000.0f, 100.0f});
         floorDesc.transform.position = {0.0, 0.0, -100.0};
         (void)world.createBody(floorDesc);
 
@@ -40,7 +40,7 @@ int main() {
         jelly.buildTetrahedralBox({0.0f, 0.0f, 150.0f}, {100.0f, 100.0f, 100.0f}, 2, 2, 2, 4.0f, 0.0005f, 1.0e4f);
 
         const float restVol = jelly.restTotalVolume();
-        CHECK(cyphys::math::abs(restVol - 1.0e6f) < 1.0e3f);
+        CHECK(cyskalyr::abs(restVol - 1.0e6f) < 1.0e3f);
         CHECK(!jelly.surfaceIndices().empty());
 
         // Build a TriangleMeshShape representing the soft body's outer shell for real-time BVH refit!
@@ -73,13 +73,13 @@ int main() {
     {
         cyphys::PhysicsWorldConfig cfg;
         cfg.workerThreads = 1;
-        cfg.gravity = cyphys::Vec3::zero();
+        cfg.gravity = cyskalyr::Vec3::zero();
         cyphys::PhysicsWorld world(cfg);
 
         // Static wall behind the metal box
         cyphys::BodyDesc wallDesc;
         wallDesc.motionType = cyphys::MotionType::Static;
-        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyphys::Vec3{500.0f, 50.0f, 500.0f});
+        wallDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{500.0f, 50.0f, 500.0f});
         wallDesc.transform.position = {0.0, 150.0, 0.0};
         (void)world.createBody(wallDesc);
 
@@ -137,10 +137,10 @@ int main() {
         }
 
         CHECK(rope.allFinite());
-        const auto anchorWorld = world.getBodyTransform(mover).transformPoint(cyphys::Vec3{0.0f, 0.0f, 50.0f});
+        const auto anchorWorld = world.getBodyTransform(mover).transformPoint(cyskalyr::Vec3{0.0f, 0.0f, 50.0f});
         const auto pinnedPos = rope.particleWorldPosition(0);
         // Pinned particle tracks the moving capsule exactly (~300 cm traveled!)
-        CHECK((pinnedPos - anchorWorld).length() < 5.0);
+        CHECK(cyskalyr::length(pinnedPos - anchorWorld) < 5.0);
         CHECK(rope.particleWorldPosition(8).y > 150.0); // Tail trailed behind!
     }
 

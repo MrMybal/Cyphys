@@ -3,7 +3,7 @@
 #include "cyphys/collision/Channels.h"
 #include "cyphys/collision/Shape.h"
 #include "cyphys/constraints/Joints.h"
-#include "cyphys/math/Lwc.h"
+#include "cyphys/math/Poses.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <cstdint>
@@ -116,7 +116,7 @@ public:
 
 private:
     void applyBoneMode(size_t idx, SkeletalBodyMode mode);
-    [[nodiscard]] Quat driveTargetFromPose(size_t idx, const Quat& parentBoneRot, const Quat& childBoneRot) const noexcept;
+    [[nodiscard]] cyskalyr::Quat driveTargetFromPose(size_t idx, const cyskalyr::Quat& parentBoneRot, const cyskalyr::Quat& childBoneRot) const noexcept;
     [[nodiscard]] WorldTransform boneToBodyTransform(size_t idx, const WorldTransform& boneWorldTf) const noexcept;
     [[nodiscard]] WorldTransform bodyToBoneTransform(size_t idx, const WorldTransform& bodyWorldTf) const noexcept;
 
@@ -127,8 +127,8 @@ private:
     std::vector<ConstraintId> boneJoints_;
     std::vector<SkeletalBodyMode> boneModes_;
     std::vector<WorldTransform> lastBodyTransforms_;
-    std::vector<Vec3> lastLinearVelocities_;
-    std::vector<Vec3> lastAngularVelocities_;
+    std::vector<cyskalyr::Vec3> lastLinearVelocities_;
+    std::vector<cyskalyr::Vec3> lastAngularVelocities_;
     std::unordered_map<uint64_t, int32_t> bodyToBone_;
     /// Body pairs registered with PhysicsWorld::addCollisionExclusion (removed again in destroy()).
     std::vector<std::pair<BodyId, BodyId>> exclusions_;
