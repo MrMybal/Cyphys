@@ -1,6 +1,6 @@
-# Cyphys 0.2.0
+# Cyphys 0.3.0
 
-Version des sources : **0.2.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
+Version des sources : **0.3.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
 
 ## Disponible dans les sources
 
@@ -10,13 +10,17 @@ Version des sources : **0.2.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Systèmes de personnage, ragdoll, véhicule, tissus/cordes XPBD et fragmentation.
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
 
+## Changements de la 0.3.0 : plus de maths par lots propres
+
+- Les fonctions par lots publiques de `cyphys/core/Cpu.h` sont retirées : `cyphys::simd::mulAddFloat`, `dotFloat`, `intersectRayAabb4` et `intersectRayAabb8`. Utilisez les noyaux par lots de CySkalyr (`cyskalyr/batch/Kernels.h`), comme `intersectAabbs`. La détection du processeur (`CpuBackend`, `detectCpuFeatures`, `resolveBackend`, `backendName`) reste.
+- En interne, la bibliothèque de maths de Cyphys n'existe plus et les traitements par lots utilisent les noyaux de CySkalyr ; Cyphys garde un seul noyau à lui, le test de recouvrement de 8 boîtes d'un nœud BVH8 là où l'AVX2 tourne. Les résultats ne changent pas.
+
 ## Changements de la 0.2.0 : la base commune de Cyngine
 
 - Construit sur CySokl 0.2 et CySkalyr 0.9 (`find_package(CySkalyr 0.9)`), en statique ou en partagé, et sur Cyprisme 0.4 pour le pont.
 - Repère et unité de Cyngine : +X avant, +Y droite, +Z haut (main gauche), 1 unité = 1 cm. La gravité vaut (0, 0, -981) ; forces en kg·cm/s², inertie en kg·cm², densités en kg/cm³ (`cyphys/core/Units.h`).
 - L'API publique utilise les types de CySkalyr : `cyskalyr::Vec3`, `DVec3`, `Quat`, `Mat3`, `Mat4`, `Aabb`, `DAabb`, `RigidTransform` (repères locaux) et `WorldRigidTransform` (poses du monde : translation f64, rotation f32). Les types de maths propres à Cyphys et les en-têtes `cyphys/math/` sont supprimés, ainsi qu'`IslandFrame` (devenu `Island::origin`, `XpbdSoftBody::origin()`) et `SectorCoord` (`lwc/Sectors.h` de CySkalyr).
 - Format `.cyphys` version 2. Les fichiers de version 1 (Y haut, mètres) sont refusés avec `UnsupportedVersion` : il faut les recuire.
-- La bibliothèque de maths propre à Cyphys n'existe plus : plus de `cyphys::math::`, et les fonctions par lots publiques `cyphys::simd::` (`mulAddFloat`, `dotFloat`, `intersectRayAabb4/8`) sont retirées. Les traitements par lots utilisent les noyaux de CySkalyr ; Cyphys garde un noyau interne (le recouvrement de 8 boîtes d'un nœud BVH8, là où l'AVX2 tourne). La détection du processeur (`CpuBackend`, `resolveBackend`) reste.
 
 ## Changements antérieurs de comportement et d'API
 

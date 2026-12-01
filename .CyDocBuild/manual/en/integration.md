@@ -5,7 +5,7 @@ description: Choose CMake targets and connect engine services.
 section: Manual
 order: 20
 parent: quickstart
-revision: 3
+revision: 4
 ---
 
 ## Install and consume {#cmake}
@@ -21,7 +21,7 @@ Add the absolute installation prefix to the consumer's `CMAKE_PREFIX_PATH`, toge
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyGame LANGUAGES CXX)
-find_package(Cyphys 0.2 CONFIG REQUIRED)
+find_package(Cyphys 0.3 CONFIG REQUIRED)
 add_executable(MyGame main.cpp)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```

@@ -1,6 +1,6 @@
 # Cyphys Consumer Handoff (`Cyngine`, `CyECS`, `Cyveyl`, `CyDSP`, `CyphysUE`)
 
-Ready-to-consume CMake package reference for integrating **Cyphys v0.2.0** into **Cyngine**, **CyECS**, **Cyveyl**, **CyDSP**, and a future Unreal Engine plugin (**CyphysUE**).
+Ready-to-consume CMake package reference for integrating **Cyphys v0.3.0** into **Cyngine**, **CyECS**, **Cyveyl**, **CyDSP**, and a future Unreal Engine plugin (**CyphysUE**).
 
 ---
 
