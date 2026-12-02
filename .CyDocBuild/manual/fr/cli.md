@@ -5,7 +5,7 @@ description: Préparer, inspecter et exécuter des scènes avec cyphys_cli.
 section: Manuel
 order: 80
 parent: cooking
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Trouver l'exécutable {#run}
@@ -35,3 +35,13 @@ cyphys_cli verify-determinism --frames=300 --threads=4
 `bench` lance une scène générée et affiche le temps et un hash d'état. Comparez les temps dans des conditions contrôlées ; ils ne constituent pas des garanties de performance. `verify-determinism` compare les exécutions série et avec pool, puis signale si les hashes concordent.
 
 Utilisez des nombres de corps, frames et threads positifs. Lancez sans argument pour consulter l'usage exact du binaire. En cas de divergence, comparez réglages de compilation et entrées ; consultez le [dépannage](doc:troubleshooting#determinism).
+
+## Capturer une trace {#tracing}
+
+Avec un binaire construit en mode `CYPHYS_TRACE=ON`, placez l'option avant la commande :
+
+```sh
+cyphys_cli --trace=capture.cytrace bench --frames=120 --threads=4
+```
+
+La CLI possède la session, nomme son thread principal et encadre les pas simulés par des frames. La capture contient aussi les portées des travailleurs Cyphys. Les commandes `cook`, `inspect` et `verify-determinism` acceptent cette option. Si le démarrage du suivi échoue, l'erreur est affichée et la commande continue. Un binaire OFF refuse la demande explicite avec le code 2. Consultez l'[intégration](doc:integration#tracing) pour le runtime partagé.

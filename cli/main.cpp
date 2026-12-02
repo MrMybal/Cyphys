@@ -1,3 +1,7 @@
+#include <CyInsightLib/Macros.hpp>
+#if CYINSIGHTLIB_ENABLED
+#include <CyInsightLib/CyInsight.hpp>
+#endif
 #include "cyphys/Cyphys.h"
 
 #include <charconv>
@@ -20,6 +24,7 @@ void printUsage() {
         << "cyphys_cli v" << cyphys::versionString() << " (SIMD: "
         << cyphys::backendName(cyphys::resolveBackend()) << ")\n"
         << "Usage:\n"
+        << "  cyphys_cli [--trace=<file.cytrace>] <command> [options]\n"
         << "  cyphys_cli --version\n"
         << "  cyphys_cli cook <input.obj|demo-grid|demo-box> <output.cyphys> [--mode=mesh|convex]\n"
         << "  cyphys_cli inspect <file.cyphys>\n"
@@ -141,6 +146,7 @@ cyphys::cook::MeshInput makeDemoGrid(int n) {
 }
 
 int cmdCook(int argc, char** argv) {
+    CYI_SCOPE("Cyphys/CLI/cook");
     if (argc < 4) {
         printUsage();
         return 2;
@@ -230,6 +236,7 @@ const char* shapeTypeName(cyphys::ShapeType t) {
 }
 
 int cmdInspect(int argc, char** argv) {
+    CYI_SCOPE("Cyphys/CLI/inspect");
     if (argc < 3) {
         printUsage();
         return 2;
@@ -314,9 +321,17 @@ uint64_t runSceneHash(int bodiesCount, int frames, cyphys::IJobSystem* js, doubl
         (void)world.createBody(bd);
     }
 
+#if CYINSIGHTLIB_ENABLED
+    static uint64_t nextTraceFrame = 0;
+#endif
     const auto t0 = std::chrono::steady_clock::now();
     for (int f = 0; f < frames; ++f) {
+        CYI_FRAME_BEGIN(nextTraceFrame);
         world.step(1.0f / 60.0f);
+        CYI_FRAME_END();
+#if CYINSIGHTLIB_ENABLED
+        ++nextTraceFrame;
+#endif
     }
     const auto t1 = std::chrono::steady_clock::now();
     outMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -324,6 +339,7 @@ uint64_t runSceneHash(int bodiesCount, int frames, cyphys::IJobSystem* js, doubl
 }
 
 int cmdBench(int argc, char** argv) {
+    CYI_SCOPE("Cyphys/CLI/bench");
     int bodies = 200;
     int frames = 120;
     int threads = 4;
@@ -349,6 +365,7 @@ int cmdBench(int argc, char** argv) {
 }
 
 int cmdVerifyDeterminism(int argc, char** argv) {
+    CYI_SCOPE("Cyphys/CLI/verifyDeterminism");
     int frames = 300;
     int threads = 4;
     for (int i = 2; i < argc; ++i) {
@@ -378,6 +395,38 @@ int cmdVerifyDeterminism(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+    std::string traceFile;
+    if (argc > 1 && std::string(argv[1]).rfind("--trace=", 0) == 0) {
+        traceFile = std::string(argv[1]).substr(8);
+        if (traceFile.empty()) {
+            std::cerr << "--trace requires a nonempty output path\n";
+            return 2;
+        }
+#if !CYINSIGHTLIB_ENABLED
+        std::cerr << "Tracing is disabled; rebuild Cyphys with -DCYPHYS_TRACE=ON\n";
+        return 2;
+#endif
+        for (int i = 1; i + 1 < argc; ++i) argv[i] = argv[i + 1];
+        --argc;
+        argv[argc] = nullptr;
+    }
+#if CYINSIGHTLIB_ENABLED
+    // Session ownership belongs to the CLI. Libraries only emit into the host's session.
+    // Command-local worlds and worker pools are destroyed before this session stops.
+    cyi::Session traceSession;
+    if (!traceFile.empty()) {
+        cyi::Config config;
+        config.file = traceFile;
+        config.max_threads = kMaxThreads + 1;
+        config.events_per_thread = 8192;
+        std::string error;
+        if (!traceSession.Start(config, error)) {
+            std::cerr << "Cannot start tracing (command will continue): " << error << "\n";
+        }
+    }
+#endif
+    CYI_THREAD_NAME("Cyphys CLI");
+    CYI_SCOPE("Cyphys/CLI/command");
     if (argc < 2) {
         printUsage();
         return 0;

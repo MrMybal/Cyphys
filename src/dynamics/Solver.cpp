@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Solver.h"
 
 #include <algorithm>
@@ -162,6 +163,7 @@ void TgsSoftSolver::solveIslands(
     const SolverSettings& settings,
     IJobSystem& jobSystem,
     const SubstepConstraintHooks* constraintHooks) {
+    CYI_SCOPE("Cyphys/Solver/islands");
     if (dt <= 1e-12f || activeIslandCount == 0) {
         return;
     }
@@ -303,6 +305,7 @@ void TgsSoftSolver::solveSingleIsland(
     float dt,
     const SolverSettings& settings,
     const SubstepConstraintHooks* constraintHooks) {
+    CYI_SCOPE("Cyphys/Solver/island");
     if (island.bodyIndices.empty() || island.allSleeping) {
         return;
     }

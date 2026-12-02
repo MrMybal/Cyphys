@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/collision/BroadPhase.h"
 
 #include <cyskalyr/geom/Intersections.h>
@@ -458,6 +459,7 @@ void MultiLayerBroadPhase::queryRay(
 }
 
 void MultiLayerBroadPhase::computeOverlappingPairs(std::vector<BroadPhasePair>& outPairs) const {
+    CYI_SCOPE("Cyphys/World/broadPhase");
     outPairs.clear();
     const Dbvt& dynTree = trees_[static_cast<size_t>(BroadPhaseLayer::Dynamic)];
     const Dbvt& statTree = trees_[static_cast<size_t>(BroadPhaseLayer::Static)];

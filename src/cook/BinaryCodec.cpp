@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/cook/BinaryCodec.h"
 #include "cyphys/collision/CompoundShape.h"
 #include "cyphys/collision/ConvexHullShape.h"
@@ -583,6 +584,7 @@ ShapeResult deserializeShapeImpl(const uint8_t* data, size_t size) {
 } // namespace
 
 Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexcept {
+    CYI_SCOPE("Cyphys/Codec/serialize");
     try {
         outBytes.clear();
         ByteWriter w(outBytes);
@@ -590,6 +592,7 @@ Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexce
         w.writeU32(kCyphysFormatVersion);
         Status st = writeShapeBody(shape, w, 0u);
         if (!st.ok()) {
+            CYI_LOG(Error, "Cyphys/Codec", st.message.c_str());
             outBytes.clear();
             return st;
         }
@@ -606,9 +609,12 @@ Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexce
 }
 
 Result<std::shared_ptr<Shape>> deserializeShape(const uint8_t* data, size_t size) noexcept {
+    CYI_SCOPE("Cyphys/Codec/deserialize");
     // Error messages below fit in the small-string buffer so building them cannot throw again.
     try {
-        return deserializeShapeImpl(data, size);
+        auto result = deserializeShapeImpl(data, size);
+        if (!result.ok()) CYI_LOG(Error, "Cyphys/Codec", result.status.message.c_str());
+        return result;
     } catch (const std::bad_alloc&) {
         return ShapeResult::Error(StatusCode::OutOfMemory, "Out of memory");
     } catch (...) {

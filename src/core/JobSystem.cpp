@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/core/JobSystem.h"
 
 #include <algorithm>
@@ -44,6 +45,7 @@ void SerialJobSystem::parallelFor(
     size_t count,
     size_t grainSize,
     const std::function<void(size_t begin, size_t end, size_t workerIndex)>& fn) {
+    CYI_SCOPE("Cyphys/Jobs/serialFor");
     if (count == 0) {
         return;
     }
@@ -108,10 +110,12 @@ bool WorkStealingJobSystem::executeOneTask(size_t workerIndex) {
         return false;
     }
 
+    CYI_SCOPE("Cyphys/Jobs/chunk");
     try {
         const ActivePoolScope scope(this, workerIndex);
         (*activeFn_)(chunk.begin, chunk.end, workerIndex);
     } catch (...) {
+        CYI_LOG(Error, "Cyphys/Jobs", "Worker task threw an exception");
         // Keep draining the batch (remainingTasks_ must reach 0 or the caller waits forever);
         // the first exception is rethrown on the calling thread once the batch has completed.
         std::lock_guard<std::mutex> lock(errorMutex_);
@@ -146,6 +150,8 @@ void WorkStealingJobSystem::workerLoop(size_t workerIndex) {
             ++workersInBatch_;
         }
 
+        // Repeat per batch so sessions started after pool creation also receive thread names.
+        CYI_THREAD_NAME("Cyphys worker");
         while (executeOneTask(workerIndex)) {
         }
 
@@ -174,6 +180,7 @@ void WorkStealingJobSystem::parallelFor(
     size_t count,
     size_t grainSize,
     const std::function<void(size_t begin, size_t end, size_t workerIndex)>& fn) {
+    CYI_SCOPE("Cyphys/Jobs/parallelFor");
     if (count == 0) {
         return;
     }

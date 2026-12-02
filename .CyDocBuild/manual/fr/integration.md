@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 5
+sourceRevision: 6
 ---
 
 ## Installer et consommer {#cmake}
@@ -49,3 +49,13 @@ cmake --build --preset windows-x64-cyprisme --parallel
 ```
 
 Adaptez le chemin relatif à votre installation. Une configuration générique peut transmettre `-DCYPHYS_BUILD_CYPRISME_BRIDGE=ON` et `-DCMAKE_PREFIX_PATH=...`. Liez explicitement `Cyphys::CyprismeBridge` et incluez `cyphys/bridge/CyprismeBridge.h`. La page [cuisson](doc:cooking#bridge) décrit le stockage des ressources.
+
+## Traces de diagnostic {#tracing}
+
+Configurez Cyphys avec `-DCYPHYS_TRACE=ON` pour instrumenter ses propres bibliothèques et sa CLI. CySokl, CySkalyr et Cyprisme ne sont pas instrumentés par cette option. Le mode par défaut OFF compile les macros sans évaluer leurs arguments et ne lie aucun runtime de suivi.
+
+L'hôte doit posséder l'unique session CyInsightLib du processus et fournir le même runtime partagé à tous ses modules instrumentés. Cyphys réutilise les cibles de l'hôte ou un paquet CyInsightLib 0.1.0 installé ; sinon CMake récupère la révision fixée `fc67532b4e4d4a848820e537b594ccb003ef3895` du dépôt privé. La première configuration peut donc nécessiter le réseau, même en mode OFF. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepte une copie locale hors ligne.
+
+La bibliothèque n'ouvre aucun fichier et ne commence aucune frame applicative. Nommez vos threads et encadrez vos frames côté application ; rejoignez les producteurs avant d'arrêter la session. Consultez les données en direct hors du travail mesuré. Les portées commencent par `Cyphys/` ; les jauges indiquent les corps actifs, paires, manifolds et îlots.
+
+Pour le paquet installé en mode ON, fournissez également le paquet du runtime partagé compatible. Les exécutables Windows construits ici et la CLI installée reçoivent sa DLL ; une application consommatrice déploie son runtime commun. Le mode OFF installé n'impose pas de paquet CyInsightLib. La [CLI](doc:cli#tracing) peut créer une capture à la demande.

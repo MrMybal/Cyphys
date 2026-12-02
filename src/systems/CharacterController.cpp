@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/CharacterController.h"
 
 #include <algorithm>
@@ -262,6 +263,7 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const cyskalyr::Vec3&
 }
 
 void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt) {
+    CYI_SCOPE("Cyphys/Character/update");
     if (dt <= 1e-12f) {
         return;
     }

@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
 
 namespace cyphys {
@@ -13,6 +14,7 @@ LocalPhysicsGrid::LocalPhysicsGrid(const LocalGridConfig& config)
 }
 
 void LocalPhysicsGrid::step(float dt) {
+    CYI_SCOPE("Cyphys/Grid/step");
     if (dt <= 1e-12f) {
         return;
     }

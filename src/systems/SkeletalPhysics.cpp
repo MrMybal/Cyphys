@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/SkeletalPhysics.h"
 #include "cyphys/collision/Primitives.h"
 
@@ -157,6 +158,7 @@ void SkeletalPhysicsInstance::destroy() {
 void SkeletalPhysicsInstance::syncFromAnimationPose(
     const std::vector<cyskalyr::WorldRigidTransform>& boneWorldTransforms,
     float dt) {
+    CYI_SCOPE("Cyphys/Skeleton/fromAnimation");
     const size_t n = (boneWorldTransforms.size() < boneBodies_.size())
         ? boneWorldTransforms.size() : boneBodies_.size();
     const bool validDt = dt > 1e-12f;
@@ -283,6 +285,7 @@ void SkeletalPhysicsInstance::setBranchMode(size_t rootBoneIndex, SkeletalBodyMo
 }
 
 void SkeletalPhysicsInstance::readBackBoneTransforms(std::vector<cyskalyr::WorldRigidTransform>& outBoneWorldTransforms) const {
+    CYI_SCOPE("Cyphys/Skeleton/readBack");
     outBoneWorldTransforms.resize(boneBodies_.size());
     for (size_t i = 0; i < boneBodies_.size(); ++i) {
         outBoneWorldTransforms[i] = boneWorldTransform(i);

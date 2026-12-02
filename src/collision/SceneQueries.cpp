@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/collision/SceneQueries.h"
 #include "cyphys/collision/CompoundShape.h"
 #include "cyphys/collision/Gjk.h"
@@ -440,6 +441,7 @@ bool SceneQueries::raycast(
     float maxDistance,
     const QueryFilter& queryFilter,
     RaycastHit& outHit) const {
+    CYI_SCOPE("Cyphys/Queries/raycast");
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
     if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
         return false;
@@ -528,6 +530,7 @@ void SceneQueries::raycastAll(
     float maxDistance,
     const QueryFilter& queryFilter,
     std::vector<RaycastHit>& outHits) const {
+    CYI_SCOPE("Cyphys/Queries/raycastAll");
     outHits.clear();
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
     if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
@@ -601,6 +604,7 @@ bool SceneQueries::shapeCast(
     float maxDistance,
     const QueryFilter& queryFilter,
     ShapeCastHit& outHit) const {
+    CYI_SCOPE("Cyphys/Queries/shapeCast");
     const cyskalyr::Vec3 dirNorm = cyskalyr::normalizeOr(direction, cyskalyr::Vec3::zero(), 1e-6f);
     if (cyskalyr::lengthSquared(dirNorm) <= 1e-12f || maxDistance <= 0.0f) {
         return false;
@@ -672,6 +676,7 @@ void SceneQueries::overlap(
     const cyskalyr::WorldRigidTransform& transform,
     const QueryFilter& queryFilter,
     std::vector<OverlapHit>& outHits) const {
+    CYI_SCOPE("Cyphys/Queries/overlap");
     outHits.clear();
     std::shared_lock<std::shared_mutex> lock(mutex_);
     const cyskalyr::DAabb queryBox = cyskalyr::transformed(transform, queryShape.localBounds());

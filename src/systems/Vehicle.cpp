@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Vehicle.h"
 
 #include <cmath>
@@ -15,6 +16,7 @@ float VehicleController::forwardSpeed() const noexcept {
 }
 
 void VehicleController::update(const VehicleInput& input, float dt) {
+    CYI_SCOPE("Cyphys/Vehicle/update");
     if (dt <= 1e-12f || !world_.isBodyValid(desc_.chassisBody) || desc_.wheels.empty()) {
         return;
     }

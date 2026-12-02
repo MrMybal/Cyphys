@@ -8,6 +8,7 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(cmake/SimdTargets.cmake)
+include(cmake/CyphysTrace.cmake)
 
 option(CYPHYS_DETERMINISTIC "Enforce strict IEEE-754 deterministic floating-point behavior" ON)
 option(CYPHYS_ENABLE_SIMD "Build architecture-specific SIMD kernels" ON)
@@ -85,6 +86,7 @@ endif()
 
 # Executables linked to the shared CySkalyr on Windows need its DLL and CySokl's next to them.
 function(cyphys_copy_runtime_dlls target_name)
+    cyphys_copy_trace_runtime(${target_name})
     if(WIN32 AND CYPHYS_CYSKALYR_SHARED)
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -94,6 +96,7 @@ function(cyphys_copy_runtime_dlls target_name)
 endfunction()
 
 function(cyphys_apply_compiler_flags target_name)
+    cyphys_instrument_target(${target_name})
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /wd4324 /permissive- /utf-8)
         if(CYPHYS_DETERMINISTIC)
@@ -255,6 +258,16 @@ install(TARGETS ${CYPHYS_EXPORT_TARGETS}
 )
 if(CYPHYS_BUILD_CLI)
     install(TARGETS cyphys_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(CYPHYS_TRACE)
+        if(WIN32)
+            install(FILES $<TARGET_FILE:CyInsightLib::CyInsightLib> DESTINATION ${CMAKE_INSTALL_BINDIR})
+        else()
+            set_target_properties(cyphys_cli PROPERTIES INSTALL_RPATH_USE_LINK_PATH ON)
+            if(TARGET CyInsightLib)
+                set_property(TARGET cyphys_cli APPEND PROPERTY INSTALL_RPATH "$<TARGET_FILE_DIR:CyInsightLib::CyInsightLib>")
+            endif()
+        endif()
+    endif()
     if(CYPHYS_CYSKALYR_SHARED)
         if(WIN32)
             # Windows has no run path: an .exe loads its DLLs from its own folder or from the PATH. The installed
@@ -292,6 +305,9 @@ install(FILES
 install(FILES LICENSE third_party/manifest.json
     DESTINATION ${CMAKE_INSTALL_DATADIR}/Cyphys
 )
+install(FILES third_party/licenses/CyInsightLib.txt
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/Cyphys/licenses
+)
 install(DIRECTORY Documentation/
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/Documentation
 )
@@ -317,6 +333,11 @@ if(CYPHYS_BUILD_TESTS)
     target_compile_definitions(cyphys_cyskalyr_link PRIVATE
         CYPHYS_EXPECT_CYSKALYR_SHARED=$<BOOL:${CYPHYS_CYSKALYR_SHARED}>)
 
+    cyphys_add_test(cyphys_trace_integration tests/TraceIntegration.cpp)
+    set_tests_properties(cyphys_trace_integration PROPERTIES TIMEOUT 30)
+    if(CYPHYS_TRACE)
+        target_link_libraries(cyphys_trace_integration PRIVATE CyInsightLib::Trace)
+    endif()
     cyphys_add_test(cyphys_contracts tests/Contracts.cpp)
     cyphys_add_test(cyphys_math_lwc_regression tests/MathAndLwcRegression.cpp)
     cyphys_add_test(cyphys_queries_visibility_regression tests/QueriesVisibilityRegression.cpp)

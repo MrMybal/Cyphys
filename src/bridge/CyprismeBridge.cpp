@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/bridge/CyprismeBridge.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/cook/BinaryCodec.h"
@@ -274,6 +275,7 @@ Result<CookedCyprismePhysics> readShapesFromUserChunks(const cyprisme::CyprismeA
 Result<CookedCyprismePhysics> cookAssetPhysics(
     const cyprisme::CyprismeAsset& asset,
     const CyprismeAssetCookOptions& options) {
+    CYI_SCOPE("Cyphys/Bridge/cookAsset");
     CookedCyprismePhysics out{};
 
     if (options.preferEmbeddedUserChunks) {

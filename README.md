@@ -38,7 +38,7 @@ Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed tim
 
 ## Installation
 
-Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.7 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.2 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CMake configuration downloads nothing.
+Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.10 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.2 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CyInsightLib headers are reused from the host or an installed package, otherwise fetched from its private repository at a pinned revision (also when tracing is OFF).
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git
@@ -66,6 +66,10 @@ To build the four examples, add `-DCYPHYS_BUILD_EXAMPLES=ON` at configure time. 
 
 For the Cyprisme bridge, set `CYPRISME_PREFIX` to its installation prefix before using `windows-x64-cyprisme`, or pass `--with-cyprisme --cyprisme-prefix` to `scripts/build.py`.
 
+### Diagnostic traces
+
+Enable `-DCYPHYS_TRACE=ON`, then run `cyphys_cli --trace=capture.cytrace bench --frames=120`. The application owns the common CyInsightLib session; only Cyphys implementations are instrumented. OFF builds do not link the tracing runtime. See the [integration and deployment guide](docs/Tracing.md).
+
 ### Manual
 
 Download or clone the repository, then open [Documentation/Documentation.html](Documentation/Documentation.html#/en/overview) on your computer, keeping the entire `Documentation/` folder. The reader works directly from local files. GitHub displays the HTML source; it does not run the reader in its file view.
@@ -79,6 +83,7 @@ Download or clone the repository, then open [Documentation/Documentation.html](D
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
 | [Cyphys](https://github.com/MrMybal/Cyphys) | [MIT](LICENSE) | Runtime, Cook, CLI and examples. |
+| [CyInsightLib](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.txt) | Build-time macro headers; optional shared runtime with `CYPHYS_TRACE=ON`. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT and reader notices](Documentation/DocData/licenses/CyDoc-MIT.txt) | Manual generation and distributed reader; independent of the C++ engine. |
 | [marked](https://github.com/markedjs/marked), [PrismJS](https://github.com/PrismJS/prism), [esbuild](https://github.com/evanw/esbuild) | [Full license texts](Documentation/DocData/licenses/) | Build-time Markdown, highlighting and bundling; pinned by the documentation lockfile. |
 | [CySkalyr](https://github.com/MrMybal/CySkalyr), [CySokl](https://github.com/MrMybal/CySokl) | MIT in their packages | Required external dependencies of Runtime and Cook, not vendored. |

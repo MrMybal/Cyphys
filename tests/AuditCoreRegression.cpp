@@ -141,6 +141,10 @@ void testSnapshotTripleBuffer() {
         d.motionType = MotionType::Kinematic;
         ids.push_back(storage.allocate(d));
     }
+    // Give the reader an initial snapshot and wait for its first completed read. Without this
+    // handshake a busy host can finish all publications before the reader is scheduled at all.
+    storage.publishSnapshot(0);
+    std::atomic<bool> readerReady{false};
     std::atomic<bool> done{false};
     std::atomic<int> torn{0};
     std::atomic<int> reads{0};
@@ -156,9 +160,13 @@ void testSnapshotTripleBuffer() {
                     break;
                 }
             }
-            reads.fetch_add(1, std::memory_order_relaxed);
+            if (reads.fetch_add(1, std::memory_order_relaxed) == 0) {
+                readerReady.store(true, std::memory_order_release);
+                readerReady.notify_one();
+            }
         }
     });
+    readerReady.wait(false, std::memory_order_acquire);
     for (uint64_t step = 1; step <= 20000; ++step) {
         for (BodyId id : ids) {
             storage.setPositionAt(id.index, cyskalyr::DVec3{0.0, static_cast<double>(step), static_cast<double>(step)});

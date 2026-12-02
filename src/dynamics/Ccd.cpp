@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Ccd.h"
 
 #include <cmath>
@@ -39,6 +40,7 @@ void CcdSystem::resolveFastBodies(
     float dt,
     const CcdSettings& settings,
     std::vector<CcdImpact>* outImpacts) const {
+    CYI_SCOPE("Cyphys/World/CCD");
     if (dt <= 1e-12f) {
         return;
     }

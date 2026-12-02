@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/cook/BvhCooker.h"
 
 #include <algorithm>
@@ -446,6 +447,7 @@ Result<std::shared_ptr<TriangleMeshShape>> cookTriangleMeshImpl(
 Result<std::shared_ptr<TriangleMeshShape>> cookTriangleMesh(
     const MeshInput& input,
     const BvhCookParams& params) {
+    CYI_SCOPE("Cyphys/Cook/triangleMesh");
     try {
         return cookTriangleMeshImpl(input, params);
     } catch (const std::bad_alloc&) {

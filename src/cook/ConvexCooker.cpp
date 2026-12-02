@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/core/Types.h"
 
@@ -926,6 +927,7 @@ CompoundResult decomposeConvexImpl(
 Result<std::shared_ptr<ConvexHullShape>> cookConvexHull(
     const std::vector<cyskalyr::Vec3>& points,
     const ConvexCookParams& params) {
+    CYI_SCOPE("Cyphys/Cook/convexHull");
     try {
         return cookConvexHullImpl(points, params);
     } catch (const std::bad_alloc&) {
@@ -937,6 +939,7 @@ Result<std::shared_ptr<CompoundShape>> decomposeConvex(
     const std::vector<cyskalyr::Vec3>& vertices,
     const std::vector<uint32_t>& triangleIndices,
     const ConvexDecompositionParams& params) {
+    CYI_SCOPE("Cyphys/Cook/decompose");
     try {
         return decomposeConvexImpl(vertices, triangleIndices, params);
     } catch (const std::bad_alloc&) {

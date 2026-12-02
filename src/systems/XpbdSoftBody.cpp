@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/XpbdSoftBody.h"
 #include "cyphys/collision/ConvexHullShape.h"
 #include "cyphys/collision/HeightFieldShape.h"
@@ -556,6 +557,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
 }
 
 void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
+    CYI_SCOPE("Cyphys/XPBD/step");
     if (dt <= 1e-12f || particles_.empty()) {
         return;
     }
@@ -689,6 +691,7 @@ void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
 }
 
 bool XpbdSoftBody::refitSurfaceMesh(TriangleMeshShape& targetMesh) noexcept {
+    CYI_SCOPE("Cyphys/XPBD/refitMesh");
     if (particles_.empty() || targetMesh.vertices().size() != particles_.size()) {
         return false;
     }

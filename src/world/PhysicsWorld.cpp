@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/world/PhysicsWorld.h"
 #include "cyphys/core/Hash.h"
 
@@ -7,6 +8,11 @@
 namespace cyphys {
 
 namespace {
+
+CYI_VALUE_DEFINE(TraceBodies, "Cyphys bodies", "bodies", UInt64);
+CYI_VALUE_DEFINE(TracePairs, "Cyphys broad-phase pairs", "pairs", UInt64);
+CYI_VALUE_DEFINE(TraceContacts, "Cyphys contact manifolds", "manifolds", UInt64);
+CYI_VALUE_DEFINE(TraceIslands, "Cyphys active islands", "islands", UInt64);
 
 inline void orderedPair(BodyId a, BodyId b, uint64_t& lo, uint64_t& hi) noexcept {
     lo = (a.packed() < b.packed()) ? a.packed() : b.packed();
@@ -303,13 +309,16 @@ void PhysicsWorld::syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& pre
 }
 
 void PhysicsWorld::step(float dt) {
+    CYI_SCOPE("Cyphys/World/step");
     // Rejects zero, negative, NaN and infinite timesteps (NaN would poison the whole state).
     if (!(dt > 1e-12f) || !cyskalyr::isFinite(dt)) {
+        CYI_LOG(Warning, "Cyphys/World", "Ignored invalid timestep");
         return;
     }
 
     frameAllocator_.reset();
     ++stepCount_;
+    CYI_VALUE_SET(TraceBodies, bodies_.activeCount());
 
     if (preStepHook_) {
         preStepHook_(dt);
@@ -363,6 +372,7 @@ void PhysicsWorld::step(float dt) {
     //    so concatenating them in chunk order yields the same manifold order for any worker count: no sort,
     //    no shared per-worker buffers and no reliance on IJobSystem worker indices.
     const size_t pairCount = broadPhasePairs_.size();
+    CYI_VALUE_SET(TracePairs, pairCount);
     const size_t chunkCount = (pairCount + kNarrowPhaseGrain - 1) / kNarrowPhaseGrain;
     if (chunkManifolds_.size() < chunkCount) {
         chunkManifolds_.resize(chunkCount);
@@ -374,6 +384,7 @@ void PhysicsWorld::step(float dt) {
     // Parallelised over CHUNK indices: whatever ranges an IJobSystem hands out, each chunk (and its output
     // buffer) is owned by exactly one invocation.
     jobSystem_->parallelFor(chunkCount, 1, [this, pairCount](size_t chunkFirst, size_t chunkLast, size_t /*workerIdx*/) {
+        CYI_SCOPE("Cyphys/World/narrowPhase");
         for (size_t chunk = chunkFirst; chunk < chunkLast; ++chunk) {
             const size_t chunkBegin = chunk * kNarrowPhaseGrain;
             const size_t chunkEnd = (std::min)(pairCount, chunkBegin + kNarrowPhaseGrain);
@@ -430,12 +441,16 @@ void PhysicsWorld::step(float dt) {
         }
     });
 
-    // Merge chunks in order (deterministic for 1..N threads).
-    manifolds_.clear();
-    for (size_t c = 0; c < chunkCount; ++c) {
-        const auto& cm = chunkManifolds_[c];
-        manifolds_.insert(manifolds_.end(), cm.begin(), cm.end());
+    {
+        CYI_SCOPE("Cyphys/World/mergeContacts");
+        // Merge chunks in order (deterministic for 1..N threads).
+        manifolds_.clear();
+        for (size_t c = 0; c < chunkCount; ++c) {
+            const auto& cm = chunkManifolds_[c];
+            manifolds_.insert(manifolds_.end(), cm.begin(), cm.end());
+        }
     }
+    CYI_VALUE_SET(TraceContacts, manifolds_.size());
 
     // 4. Collect constraint pairs & build deterministic islands
     constraintPairs_.clear();
@@ -443,6 +458,7 @@ void PhysicsWorld::step(float dt) {
         collectConstraintPairs_(constraintPairs_);
     }
     const size_t activeIslandCount = islandBuilder_.build(bodies_, manifolds_, constraintPairs_, islands_);
+    CYI_VALUE_SET(TraceIslands, activeIslandCount);
 
     // 5. Solve all islands with TGS Soft (parallel across independent islands)
     solver_.solveIslands(
@@ -479,10 +495,14 @@ void PhysicsWorld::step(float dt) {
     }
 
     // 8. Publish lock-free read snapshot for Cyveyl
-    bodies_.publishSnapshot(stepCount_);
+    {
+        CYI_SCOPE("Cyphys/World/publishSnapshot");
+        bodies_.publishSnapshot(stepCount_);
+    }
 }
 
 void PhysicsWorld::dispatchContactEvents() {
+    CYI_SCOPE("Cyphys/World/contactEvents");
     // One event per body pair per step. Manifolds of the same pair are contiguous (chunk order follows the
     // sorted broad-phase pair list), so compound / mesh sub-manifolds are aggregated here.
     curContactPairKeys_.clear();

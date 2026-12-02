@@ -5,7 +5,7 @@ description: Cook, inspect and exercise scenes with cyphys_cli.
 section: Manual
 order: 80
 parent: cooking
-revision: 2
+revision: 3
 ---
 
 ## Locate the executable {#run}
@@ -35,3 +35,13 @@ cyphys_cli verify-determinism --frames=300 --threads=4
 `bench` runs a generated scene and prints timing and a state hash. Compare timings under controlled conditions; they are not published performance guarantees. `verify-determinism` compares serial and worker-pool runs and reports a matching or differing hash.
 
 Use positive body, frame and thread counts. Run without arguments for your binary's exact usage. For a determinism mismatch, compare build settings and inputs; see [troubleshooting](doc:troubleshooting#determinism).
+
+## Capture a trace {#tracing}
+
+With a binary built using `CYPHYS_TRACE=ON`, place the option before the command:
+
+```sh
+cyphys_cli --trace=capture.cytrace bench --frames=120 --threads=4
+```
+
+The CLI owns the session, names its main thread and brackets simulated steps with frames. The capture also includes Cyphys worker scopes. `cook`, `inspect` and `verify-determinism` accept the option. If tracing cannot start, the error is displayed and the command continues. An OFF binary rejects the explicit request with exit code 2. See [integration](doc:integration#tracing) for the shared runtime.

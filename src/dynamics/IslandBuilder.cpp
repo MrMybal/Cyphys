@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/IslandBuilder.h"
 
 #include <algorithm>
@@ -57,6 +58,7 @@ size_t IslandBuilder::build(
     const std::vector<ContactManifold>& manifolds,
     const std::vector<std::pair<uint32_t, uint32_t>>& constraintBodyPairs,
     std::vector<Island>& outIslands) {
+    CYI_SCOPE("Cyphys/World/buildIslands");
     const uint32_t n = bodies.slotCount();
     if (parent_.size() < n) {
         parent_.resize(n, 0u);

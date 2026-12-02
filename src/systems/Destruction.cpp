@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Destruction.h"
 #include "cyphys/collision/Primitives.h"
 
@@ -93,6 +94,7 @@ void FractureCluster::buildBoxGrid(
 }
 
 void FractureCluster::applyExplosion(const cyskalyr::DVec3& epicenter, float impulseStrength, float radius) {
+    CYI_SCOPE("Cyphys/Fracture/explosion");
     if (radius <= 1e-12f) return;
     for (BodyId id : chunks_) {
         if (!world_.isBodyValid(id)) continue;

@@ -5,7 +5,7 @@ description: Choose CMake targets and connect engine services.
 section: Manual
 order: 20
 parent: quickstart
-revision: 5
+revision: 6
 ---
 
 ## Install and consume {#cmake}
@@ -49,3 +49,13 @@ cmake --build --preset windows-x64-cyprisme --parallel
 ```
 
 Adapt the relative path to your installation. A generic configuration can instead pass `-DCYPHYS_BUILD_CYPRISME_BRIDGE=ON` and `-DCMAKE_PREFIX_PATH=...`. Link `Cyphys::CyprismeBridge` explicitly and include `cyphys/bridge/CyprismeBridge.h`. See [cooking](doc:cooking#bridge) for asset storage.
+
+## Diagnostic traces {#tracing}
+
+Configure Cyphys with `-DCYPHYS_TRACE=ON` to instrument its own libraries and CLI. CySokl, CySkalyr and Cyprisme are not instrumented by this option. Default OFF builds compile the macros out without evaluating their arguments and link no tracing runtime.
+
+The host owns the process's one CyInsightLib session and supplies the same shared runtime to all instrumented modules. Cyphys reuses host targets or an installed CyInsightLib 0.1.0 package; otherwise CMake retrieves pinned revision `fc67532b4e4d4a848820e537b594ccb003ef3895` from the private repository. First configuration can therefore need network access even in OFF mode. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepts an offline local checkout.
+
+The library opens no file and starts no application frame. Name threads and bracket frames in the application; join producers before stopping the session. Read live data outside measured work. Scope names start with `Cyphys/`; gauges report active bodies, pairs, manifolds and islands.
+
+An installed ON package also needs a compatible shared runtime package. Windows build executables and the installed CLI receive its DLL; consuming applications deploy their common runtime. An installed OFF package does not require CyInsightLib. The [CLI](doc:cli#tracing) can create a capture on request.

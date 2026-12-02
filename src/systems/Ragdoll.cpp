@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Ragdoll.h"
 
 namespace cyphys {
@@ -139,6 +140,7 @@ void Ragdoll::destroy() {
 }
 
 void Ragdoll::driveToPose(const std::vector<cyskalyr::Quat>& targetLocalRotations) {
+    CYI_SCOPE("Cyphys/Ragdoll/driveToPose");
     const size_t n = (targetLocalRotations.size() < boneJoints_.size())
         ? targetLocalRotations.size() : boneJoints_.size();
     for (size_t i = 0; i < n; ++i) {

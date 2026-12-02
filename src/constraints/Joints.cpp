@@ -1,3 +1,4 @@
+#include <CyInsightLib/Macros.hpp>
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/world/PhysicsWorld.h"
 
@@ -190,6 +191,7 @@ void JointManager::collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& 
 // Island hooks (all calls for one island run on the same thread; joints belong to exactly one island).
 
 void JointManager::prepareIsland(const IslandSolveContext& ctx) {
+    CYI_SCOPE("Cyphys/Joints/prepare");
     for (uint32_t ci : ctx.island->constraintIndices) {
         if (ci >= activePairToSlot_.size()) continue;
         const uint32_t si = activePairToSlot_[ci];
@@ -215,6 +217,7 @@ void JointManager::warmStartIsland(const IslandSolveContext& ctx) {
 }
 
 void JointManager::solveIslandVelocity(const IslandSolveContext& ctx, bool useBias) {
+    CYI_SCOPE("Cyphys/Joints/solve");
     for (uint32_t ci : ctx.island->constraintIndices) {
         if (ci >= activePairToSlot_.size()) continue;
         JointCache& cache = caches_[activePairToSlot_[ci]];
