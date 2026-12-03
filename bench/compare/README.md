@@ -49,7 +49,7 @@ Engine options (`--set=engine.key=value`):
 
 | Engine | Keys |
 | --- | --- |
-| `cyphys` | `substeps`, `velocityIterations`, `relaxationIterations`, `contactHertz`, `allowedPenetration`, `jointHertz`, `sleep`, `simd` (`auto`, `scalar`, `sse2`, `avx2`, `avx512`) |
+| `cyphys` | `substeps`, `velocityIterations`, `relaxationIterations`, `contactHertz`, `allowedPenetration`, `parallelIslandMinConstraints`, `jointHertz`, `sleep`, `simd` (`auto`, `scalar`, `sse2`, `avx2`, `avx512`) |
 | `jolt` | `velocitySteps`, `positionSteps`, `collisionSteps`, `sleep` |
 
 ### Cyphys phases (`--profile`)

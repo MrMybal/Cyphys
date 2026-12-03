@@ -68,7 +68,6 @@ private:
     return e.isTrigger || (s != nullptr && (s->flags() & ShapeFlag_Trigger) != 0u);
 }
 
-thread_local ScratchVector<std::pair<double, BodyId>> tlsRayCandidates;
 thread_local ScratchVector<BodyId> tlsBodyCandidates;
 
 // ----------------------------------------------------------------------------
@@ -363,12 +362,21 @@ bool sweepShapeLocal(
 } // namespace
 
 void SceneQueries::upsertBody(const QueryBodyEntry& entry) {
-    const uint64_t key = entry.bodyId.packed();
-    auto it = entries_.find(key);
-    if (it == entries_.end()) {
-        it = entries_.emplace(key, entry).first;
+    const BodyId id = entry.bodyId;
+    if (id.index == kInvalidIndex) {
+        return;
+    }
+    if (entries_.size() <= id.index) {
+        entries_.resize(static_cast<size_t>(id.index) + 1);
+    }
+    QueryBodyEntry& e = entries_[id.index];
+    if (e.bodyId != id) {
+        if (e.bodyId.valid()) {
+            // A stale generation of this slot (its removal was missed): drop it from the trees first.
+            broadPhase_.remove(e.layer, e.bodyId);
+        }
+        e = entry;
     } else {
-        QueryBodyEntry& e = it->second;
         e.transform = entry.transform;
         e.filter = entry.filter;
         e.layer = entry.layer;
@@ -378,16 +386,28 @@ void SceneQueries::upsertBody(const QueryBodyEntry& entry) {
         if (e.complexShape.get() != entry.complexShape.get()) e.complexShape = entry.complexShape;
         if (e.visibilityShape.get() != entry.visibilityShape.get()) e.visibilityShape = entry.visibilityShape;
     }
-    broadPhase_.update(it->second.layer, it->second.bodyId, computeEntryWorldBounds(it->second));
+    broadPhase_.update(e.layer, e.bodyId, computeEntryWorldBounds(e));
 }
 
-bool SceneQueries::updateBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform) {
-    const auto it = entries_.find(id.packed());
-    if (it == entries_.end()) {
+SceneQueries::StagedTransform SceneQueries::stageBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform) {
+    auto* const it = findEntry(id);
+    if (it == nullptr) {
+        return StagedTransform::UnknownBody;
+    }
+    it->transform = transform;
+    return broadPhase_.needsUpdate(it->layer, id, computeEntryWorldBounds(*it))
+        ? StagedTransform::NeedsTreeUpdate
+        : StagedTransform::Done;
+}
+
+bool SceneQueries::updateBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform, bool enlargeOnly,
+                                       const cyskalyr::DVec3& predictedDisplacement) {
+    auto* const it = findEntry(id);
+    if (it == nullptr) {
         return false;
     }
-    it->second.transform = transform;
-    broadPhase_.update(it->second.layer, id, computeEntryWorldBounds(it->second));
+    it->transform = transform;
+    broadPhase_.update(it->layer, id, computeEntryWorldBounds(*it), predictedDisplacement, enlargeOnly);
     return true;
 }
 
@@ -400,10 +420,10 @@ void SceneQueries::queryAabb(
 }
 
 void SceneQueries::removeBody(BodyId id) {
-    const auto it = entries_.find(id.packed());
-    if (it != entries_.end()) {
-        broadPhase_.remove(it->second.layer, id);
-        entries_.erase(it);
+    auto* const it = findEntry(id);
+    if (it != nullptr) {
+        broadPhase_.remove(it->layer, id);
+        *it = QueryBodyEntry{};
     }
 }
 
@@ -448,24 +468,6 @@ bool SceneQueries::raycast(
     }
     std::shared_lock<std::shared_mutex> lock(mutex_);
 
-    ScratchLease<std::pair<double, BodyId>> lease(tlsRayCandidates);
-    auto& candidates = lease.get();
-    broadPhase_.queryRay(
-        queryFilter.layerMask,
-        origin,
-        cyskalyr::DVec3(dirNorm),
-        static_cast<double>(maxDistance),
-        [&](BodyId id, double tMin) {
-            if (!isQueryIgnored(queryFilter, id)) {
-                candidates.emplace_back(tMin, id);
-            }
-        });
-
-    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-        if (a.first != b.first) return a.first < b.first;
-        return a.second < b.second;
-    });
-
     // One alpha adapter per call (captures by reference: fits std::function's small buffer, no allocation).
     BodyId currentId = BodyId::invalid();
     LocalAlphaTestFn localAlpha;
@@ -479,44 +481,52 @@ bool SceneQueries::raycast(
     float bestT = maxDistance;
     RaycastHit best{};
 
-    for (const auto& [candTMin, id] : candidates) {
-        if (candTMin > static_cast<double>(bestT)) {
-            break;
-        }
-        const auto it = entries_.find(id.packed());
-        if (it == entries_.end()) {
-            continue;
-        }
-        const QueryBodyEntry& entry = it->second;
-        if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) == CollisionResponse::Ignore) {
-            continue;
-        }
-        const Shape* shape = selectShape(entry, queryFilter.complexity);
-        if (!shape || (!queryFilter.includeTriggers && isTriggerTarget(entry, shape))) {
-            continue;
-        }
-
-        const cyskalyr::Vec3 localO = cyskalyr::inverseTransformPoint(entry.transform, origin);
-        const cyskalyr::Vec3 localD = cyskalyr::inverseRotate(entry.transform.rotation, dirNorm);
-        currentId = id;
-
-        LocalRayHit localHit{};
-        if (shape->raycastLocal(localO, localD, bestT, localHit, queryFilter.simdBackend, localAlpha)) {
-            if (!hit || localHit.t < bestT || (localHit.t == bestT && id < best.bodyId)) {
-                bestT = localHit.t;
-                best.bodyId = id;
-                best.distance = localHit.t;
-                best.position = origin + cyskalyr::DVec3(dirNorm) * static_cast<double>(localHit.t);
-                best.normal = cyskalyr::normalizeOr(cyskalyr::rotate(entry.transform.rotation, localHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
-                best.subIndex = localHit.subIndex;
-                best.childIndex = localHit.childIndex;
-                best.materialSlotId = localHit.materialSlotId;
-                best.uvU = localHit.uvU;
-                best.uvV = localHit.uvV;
-                hit = true;
+    // Closest-first walk: each leaf is tested as soon as it is reached, and every node entering beyond the
+    // best hit so far is skipped (no candidate list, no sort). Equal distances go to the lowest body id.
+    broadPhase_.queryRayClosest(
+        queryFilter.layerMask,
+        origin,
+        cyskalyr::DVec3(dirNorm),
+        static_cast<double>(maxDistance),
+        [&](BodyId id, double candTMin) -> double {
+            if (candTMin > static_cast<double>(bestT) || isQueryIgnored(queryFilter, id)) {
+                return static_cast<double>(bestT);
             }
-        }
-    }
+            auto* const it = findEntry(id);
+            if (it == nullptr) {
+                return static_cast<double>(bestT);
+            }
+            const QueryBodyEntry& entry = *it;
+            if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) == CollisionResponse::Ignore) {
+                return static_cast<double>(bestT);
+            }
+            const Shape* shape = selectShape(entry, queryFilter.complexity);
+            if (!shape || (!queryFilter.includeTriggers && isTriggerTarget(entry, shape))) {
+                return static_cast<double>(bestT);
+            }
+
+            const cyskalyr::Vec3 localO = cyskalyr::inverseTransformPoint(entry.transform, origin);
+            const cyskalyr::Vec3 localD = cyskalyr::inverseRotate(entry.transform.rotation, dirNorm);
+            currentId = id;
+
+            LocalRayHit localHit{};
+            if (shape->raycastLocal(localO, localD, bestT, localHit, queryFilter.simdBackend, localAlpha)) {
+                if (!hit || localHit.t < bestT || (localHit.t == bestT && id < best.bodyId)) {
+                    bestT = localHit.t;
+                    best.bodyId = id;
+                    best.distance = localHit.t;
+                    best.position = origin + cyskalyr::DVec3(dirNorm) * static_cast<double>(localHit.t);
+                    best.normal = cyskalyr::normalizeOr(cyskalyr::rotate(entry.transform.rotation, localHit.normal), cyskalyr::Vec3::unitZ(), 1e-6f);
+                    best.subIndex = localHit.subIndex;
+                    best.childIndex = localHit.childIndex;
+                    best.materialSlotId = localHit.materialSlotId;
+                    best.uvU = localHit.uvU;
+                    best.uvV = localHit.uvV;
+                    hit = true;
+                }
+            }
+            return static_cast<double>(bestT);
+        });
 
     if (hit) {
         outHit = best;
@@ -563,9 +573,9 @@ void SceneQueries::raycastAll(
     }
 
     for (BodyId id : candidates) {
-        const auto it = entries_.find(id.packed());
-        if (it == entries_.end()) continue;
-        const QueryBodyEntry& entry = it->second;
+        auto* const it = findEntry(id);
+        if (it == nullptr) continue;
+        const QueryBodyEntry& entry = *it;
         if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) == CollisionResponse::Ignore) {
             continue;
         }
@@ -635,9 +645,9 @@ bool SceneQueries::shapeCast(
     ShapeCastHit best{};
 
     for (BodyId id : candidates) {
-        const auto it = entries_.find(id.packed());
-        if (it == entries_.end()) continue;
-        const QueryBodyEntry& entry = it->second;
+        auto* const it = findEntry(id);
+        if (it == nullptr) continue;
+        const QueryBodyEntry& entry = *it;
         // Only blocking geometry stops a sweep (Overlap responses are sensors for this purpose).
         if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) != CollisionResponse::Block) {
             continue;
@@ -695,9 +705,9 @@ void SceneQueries::overlap(
     const cyskalyr::RigidTransform localQ = cyskalyr::toCameraRelative(transform, queryOrigin);
 
     for (BodyId id : candidates) {
-        const auto it = entries_.find(id.packed());
-        if (it == entries_.end()) continue;
-        const QueryBodyEntry& entry = it->second;
+        auto* const it = findEntry(id);
+        if (it == nullptr) continue;
+        const QueryBodyEntry& entry = *it;
         if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) == CollisionResponse::Ignore) {
             continue;
         }

@@ -2,7 +2,8 @@
 
 Investigation of the gap measured by `bench/compare` (Cyphys 0.3.1 against Jolt Physics v5.7.0), with
 measurements, the bottlenecks ranked by the time they cost, and proposed changes with the gain each
-should bring. No library code was changed for this report.
+should bring. No library code was changed for this report; section 7 measures the branch that
+applies the proposals.
 
 Machine: Ryzen 9 7900X (12 cores, 24 logical CPUs), Windows 10, MSVC 19.40. Cyphys builds as it
 ships (`/fp:strict`, deterministic, SIMD kernels chosen at run time, no LTO); Jolt builds with its
@@ -10,6 +11,11 @@ CMake defaults (`/fp:fast`, AVX2/FMA, LTO). 600 frames of 1/60 s unless stated.
 
 ## Summary
 
+- **After the changes (section 7)** the gap at 8 threads is 1.1× to 1.6× on stacks and piles
+  (pyramid 2.13 ms against 1.89, pile_10k 9.9 against 6.6), 1.6× to 2.7× on one thread. Joints
+  are coloured with the contacts and the trees are updated in parallel after the solve (joint_grid 8T
+  9.1 → 2.7 ms, now 2.6× Jolt); ragdolls (2.6×) and ray casts (2×) are what is left. The findings below
+  describe the code before those changes.
 - **At default settings Cyphys is 3 to 8 times slower than Jolt** (pile_10k 50.7 s against 6.3 s at
   8 threads, pyramid 18.0 s against 2.3 s, raycast 0.71 against 2.6 Mrays/s).
 - **About half of that is settings, not code.** Cyphys' defaults (4 substeps × (6 + 1) iterations,
@@ -221,12 +227,74 @@ Jolt's `/fp:fast`, AVX2 and LTO, which this report did not measure separately.
 - The solver per contact point: count contact points per scene in both engines (Jolt reduces box-box
   manifolds to 4 points; so does Cyphys, but this was not checked) before comparing per-sweep costs.
 
+## 7. After the changes
+
+Measured on the branch that applies the proposals of section 5 and the list that followed (1 velocity
+iteration, parallel broad phase with persistent pairs, static tree rebuilt when it changes, parallelism
+inside an island with a deterministic order, SIMD contact solver by batches of 4, separating-axis cache).
+Default settings (`substeps=4 velocityIterations=1 relaxationIterations=1 contactHertz=30
+allowedPenetration=0.02`), `--threads=1,8 --repeat=3 --high-priority --affinity=0xFFF`, 600 frames,
+median frame in ms. Jolt is measured in the same run. The "before" columns are section 2's
+equal-quality table (same iterations, `contactHertz=60`).
+
+| Scene | Cyphys 1T before | Cyphys 1T | Jolt 1T | ratio 1T | Cyphys 8T before | Cyphys 8T | Jolt 8T | ratio 8T |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pyramid | 15.8 | 9.5 | 6.0 | 1.6× | 12.8 | 2.13 | 1.89 | 1.13× |
+| many_pyramids | 30.6 | 18.9 | 9.2 | 2.1× | 9.7 | 3.72 | 2.29 | 1.6× |
+| pile_1k | 4.7 | 2.32 | 1.43 | 1.6× | 3.5 | 0.71 | 0.61 | 1.16× |
+| pile_10k | 78.8 | 39.0 | 21.2 | 1.8× | 63.1 | 9.9 | 6.6 | 1.5× |
+| ragdolls | 8.4 | 4.15 | 1.56 | 2.7× | 2.8 | 0.89 | 0.34 | 2.6× |
+| joint_grid | 11.3-19.2 | 8.55 | 2.87 | 3.0× | 13.9 | 2.7 | 1.0 | 2.6× |
+| raycast (Mrays/s) | 0.71 | 1.33 | 2.64 | 2.0× | | | | |
+
+Quality is unchanged against Jolt: pyramid drift 1.20 cm (Jolt 0.83), deepest penetration 0.33 cm
+(0.28), pile_10k 8.65 cm (7.52), joint_grid mean / max error 4.3 / 14.2 cm (7.8 / 20.9). The
+joint_grid 8T figure was measured in a later, noisier session, after the joint colouring and the tree
+update changes, with Jolt in the same run (1.03 ms); the 1T columns were not remeasured. Every
+scene is still identical across repeats and across 1 and 8 threads, and `tests/DeterminismRegression.cpp`
+gives the same hashes with `CYPHYS_ENABLE_SIMD=OFF`.
+
+What each change does, and its effect:
+
+| Change | Results | Effect |
+| --- | --- | --- |
+| Defaults: 1 velocity iteration, `allowedPenetration` 0.02 cm | change | pyramid drift 4.1 → 1.2 cm; about a third of the frame per iteration removed |
+| Parallel pair search in fixed chunks, merged runs | identical | pile_10k 8T broad phase 27.7 → 2.2 ms |
+| Dynamic tree rebuilt top-down after 1/8 of its leaves moved; static trees rebuilt when they changed | identical | pile_10k 1T pair queries 30.4 → 9.9 ms |
+| Closest-first ray walk with a shrinking `maxT`, dense query entries | identical | raycast 141.9 → 75.3 ms (0.71 → 1.33 Mrays/s) |
+| Persistent pairs: only proxies reinserted, inserted, removed or woken are queried again | identical | pile_10k 1T broad phase 11.6 → 1.2 ms per frame |
+| Parallel post-solve sync (boxes and flags in parallel, tree updates in body order) | identical | part of the 8T gains |
+| Large islands coloured (32 colours, greedy in constraint order), solved by stages on every worker | change (contact order) | pyramid 8T 11.1 → 2.4 ms; pile_10k 8T 24.8 → 13.1 ms before the later changes |
+| Wide contact solver: 4 contacts per call, SoA, `r × u` and `invI (r × u)` precomputed per step, lanes grouped by point count | change (with the colouring) | pyramid 1T island 9.5 → 5.5 ms; pile_10k 1T on a par with the sequential solve |
+| Warm-start write-back in parallel (last point of a shared slot wins), serial on one worker | identical | pile_10k 8T 0.99 → 0.54 ms, pyramid 0.34 → 0.23 ms |
+| Separating-axis cache for box-box pairs (one byte per persistent pair) | identical | small here: separated box-box pairs are rare in these scenes |
+| Joints coloured with the contacts (joints first, same body masks), run by subset hooks in the colour stages; the large-island threshold counts joints | change (joint order, large joint islands) | joint_grid 8T 9.1 → 3.9 ms, 1T unchanged (9.6-10.1 against 9.8-10.5 ms in the same session); joint error unchanged (max 14.2 cm) |
+| Tree updates after the solve: pair tree and query trees updated by two tasks; leaves enlarged in place and the tree rebuilt at once when one leaf in eight left its fat bounds; query fat bounds stretched along the predicted motion; top-down build over a contiguous leaf array | identical | joint_grid 8T `syncTrees` 1.66 → 0.5 ms, step 4.0 → 2.7 ms; pile_10k 8T `syncTrees` 1.3 → 1.1 ms; raycast unchanged (1.29 Mrays/s) |
+
+What remains, by cost:
+
+1. **Joints and trees.** joint_grid at 8 threads now spends 1.3 ms in the island solve and 0.5 ms in
+   tree updates of a 2.7 ms step (Jolt 1.0). The joint prepare (once per step, about 1.4 ms of work at
+   one thread) and the serial top-down rebuild (about 0.9 ms for 3600 leaves, 2.6 ms for 10,000; two trees
+   rebuild in parallel, most frames) are the largest pieces left; a parallel or binned build would cut the second. Ragdolls are small islands: colouring does not change them (0.9 ms at 8T, Jolt 0.36).
+2. **The narrow phase recomputes every touching pair every frame** (pile_10k 1T: 13.6 ms of a 35 ms
+   step; many_pyramids 6.3 ms). Jolt reuses the manifold of a pair whose relative transform barely
+   moved (#9, not done: results change, it needs a threshold chosen with the validation suite).
+3. **Per-step fixed costs on one thread**: contact preparation twice (scalar then packed), and the
+   warm-start hash table (#8 kept as a table: lookups 1.0 ms, write-back 0.9 ms on pile_10k 1T).
+4. **Ray casts** are still 2× slower than Jolt (float slabs per node and a wider tree are left).
+5. **convex_vs_mesh**: once settled the frames are as cheap as Jolt's, but the falling phase is
+   3 to 4 times slower (p95 19.6 ms against 6.0): hull-against-triangle tests.
+
 ## How to reproduce
 
 ```powershell
 cd bench/compare
 cmake --preset windows-x64; cmake --build --preset windows-x64
 cmake --preset windows-x64-profile; cmake --build --preset windows-x64-profile
+
+# After the changes (section 7, default settings)
+.\build\windows-x64\Release\cyphys_compare.exe --threads=1,8 --repeat=3 --high-priority --affinity=0xFFF
 
 # Equal quality
 .\build\windows-x64\Release\cyphys_compare.exe --scenes=pyramid,many_pyramids,pile_1k,pile_10k,ragdolls,joint_grid --threads=1,8 --repeat=3 --high-priority --affinity=0xFFF --set=cyphys.substeps=4 --set=cyphys.velocityIterations=1 --set=cyphys.contactHertz=60 --set=cyphys.allowedPenetration=0.02

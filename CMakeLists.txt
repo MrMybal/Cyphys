@@ -146,6 +146,7 @@ add_library(CyphysRuntime STATIC
     src/dynamics/BodyStorage.cpp
     src/dynamics/IslandBuilder.cpp
     src/dynamics/Solver.cpp
+    src/dynamics/SolverLargeIsland.cpp
     src/dynamics/Ccd.cpp
     src/dynamics/LocalPhysicsGrid.cpp
     src/constraints/Joints.cpp

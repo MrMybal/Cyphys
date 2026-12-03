@@ -5,16 +5,20 @@
 #include "cyphys/dynamics/BodyStorage.h"
 #include "cyphys/dynamics/IslandBuilder.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace cyphys {
 
 struct SolverSettings {
     uint32_t substeps = 4;
-    uint32_t velocityIterations = 6;
+    /// Per substep (Box2D v3 soft step). More iterations bought no measurable stacking, joint or penetration
+    /// quality in docs/PerformanceVsJolt.md and cost about a third of the frame per extra iteration.
+    uint32_t velocityIterations = 1;
     uint32_t relaxationIterations = 1;
     /// Soft constraint contact frequency (Hz), à la Box2D v3 / TGS Soft. Clamped to a quarter of the substep rate.
     float contactHertz = 30.0f;
@@ -22,12 +26,20 @@ struct SolverSettings {
     float contactDampingRatio = 1.0f;
     float maxPushOutVelocity = 400.0f; // cm/s
     /// Penetration slop (cm): penetration below this depth is not pushed out (reduces jitter on resting contacts).
-    float allowedPenetration = 0.2f; // cm
+    float allowedPenetration = 0.02f; // cm (0.2 let a 16-layer stack settle 3 cm: docs/PerformanceVsJolt.md)
     float speculativeDistance = 2.0f; // cm
     float sleepLinearThreshold = 4.0f; // cm/s
     float sleepAngularThreshold = 0.04f; // rad/s
     float sleepTimeThreshold = 0.5f;
     bool warmStarting = true;
+    /// Islands with at least this many constraints (contact manifolds plus joints) are solved with graph
+    /// colouring: the constraints of one colour touch disjoint bodies, so contacts are solved four at a time with
+    /// SIMD and, for an island too large to share the threads with the others, everything of a colour runs in
+    /// parallel (src/dynamics/SolverLargeIsland.cpp). Smaller islands are solved sequentially, one per thread.
+    /// The choice never depends on the thread count, so results stay identical for any thread count; changing
+    /// it changes the results (the colour order is not the sequential order). 0 solves every island
+    /// sequentially.
+    uint32_t parallelIslandMinConstraints = 128;
 };
 
 /// Soft constraint coefficients (Box2D v3 "soft step"): bias = biasRate * C, impulse is scaled by massScale and
@@ -85,7 +97,9 @@ struct IslandSolveContext {
     bool warmStarting = true;
 };
 
-/// Constraint callbacks invoked by the TGS Soft island solve (all of them for one island run on the same thread).
+/// Constraint callbacks invoked by the TGS Soft island solve. Calls for one island come in the order below; in a
+/// large island (SolverSettings::parallelIslandMinConstraints) successive calls may run on different threads, so
+/// hooks must not keep per-thread state.
 struct SubstepConstraintHooks {
     /// Once per step, after the island bodies were gathered (cache anchors, effective masses, scale warm start).
     std::function<void(const IslandSolveContext&)> prepare;
@@ -97,6 +111,22 @@ struct SubstepConstraintHooks {
     std::function<void(const IslandSolveContext&)> positionsUpdated;
     /// Once per step after the last substep (store impulses, evaluate break thresholds).
     std::function<void(const IslandSolveContext&)> finalize;
+
+    /// Optional: the same five calls for part of the island's constraints (`count` values of
+    /// Island::constraintIndices). When all five are set, a large island colours its constraints together with
+    /// its contacts and calls these per block: blocks of one stage may run at the same time on different threads
+    /// and touch disjoint dynamic bodies, each constraint is in exactly one block of each stage, and the stages
+    /// come in the order of the calls above. Without them, a large island calls the island hooks one at a time.
+    using SubsetHook = std::function<void(const IslandSolveContext&, const uint32_t* constraints, uint32_t count)>;
+    SubsetHook prepareSubset;
+    SubsetHook warmStartSubset;
+    std::function<void(const IslandSolveContext&, const uint32_t* constraints, uint32_t count, bool useBias)> solveVelocitySubset;
+    SubsetHook positionsUpdatedSubset;
+    SubsetHook finalizeSubset;
+
+    [[nodiscard]] bool subsetsSupported() const noexcept {
+        return prepareSubset && warmStartSubset && solveVelocitySubset && positionsUpdatedSubset && finalizeSubset;
+    }
 };
 
 /// TGS Soft (Temporal Gauss-Seidel with Substepping & Soft Constraints) rigid body solver.
@@ -115,7 +145,8 @@ public:
         uint64_t stepIndex,
         const SolverSettings& settings,
         IJobSystem& jobSystem,
-        const SubstepConstraintHooks* constraintHooks = nullptr);
+        const SubstepConstraintHooks* constraintHooks = nullptr,
+        const std::vector<std::pair<uint32_t, uint32_t>>* constraintPairs = nullptr);
 
     void clearWarmStartCache();
 
@@ -124,6 +155,7 @@ public:
     [[nodiscard]] size_t warmStartCapacity() const noexcept { return warmTable_.size(); }
 
     struct ContactConstraint;
+    struct LargeIslandState;
 
 private:
     struct WarmSlot {
@@ -162,11 +194,27 @@ private:
         const SolverSettings& settings,
         const SubstepConstraintHooks* constraintHooks);
 
+    void solveLargeIsland(
+        BodyStorage& bodies,
+        std::vector<ContactManifold>& manifolds,
+        const Island& island,
+        size_t islandIndex,
+        const cyskalyr::Vec3& gravity,
+        float dt,
+        const SolverSettings& settings,
+        const SubstepConstraintHooks* constraintHooks,
+        const std::vector<std::pair<uint32_t, uint32_t>>* constraintPairs,
+        LargeIslandState& state,
+        IJobSystem* jobSystem);
+
     std::vector<WarmSlot> warmTable_;
     std::vector<WarmSlot> warmScratch_;
     size_t warmOccupied_ = 0;
     /// Warm-table slot found for manifold point (4 * manifoldIndex + point), or kInvalidIndex.
     std::vector<uint32_t> warmRefs_;
+    /// Per warm-table slot: last manifold point (+1) writing it in the parallel write-back, 0 between steps.
+    std::unique_ptr<std::atomic<uint32_t>[]> warmOwner_;
+    size_t warmOwnerCapacity_ = 0;
 
     // Per-step scratch shared by all islands; each island owns a disjoint range (no worker-index ownership).
     std::vector<SolverBody> solverBodies_;
@@ -174,6 +222,11 @@ private:
     std::vector<uint32_t> bodyToLocal_;
     std::vector<size_t> islandBodyOffset_;
     std::vector<size_t> islandContactOffset_;
+    /// One scratch per coloured island of the step (in island order), so they can be solved concurrently.
+    std::vector<std::unique_ptr<LargeIslandState>> large_;
+    /// Per active island: 0 = sequential solve, 1 = coloured on one thread, 2 = coloured with every worker.
+    std::vector<uint8_t> islandMode_;
+    std::vector<uint32_t> islandLargeSlot_;
 };
 
 } // namespace cyphys

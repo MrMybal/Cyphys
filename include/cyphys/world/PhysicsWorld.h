@@ -90,6 +90,12 @@ public:
     [[nodiscard]] ReadSnapshotView readSnapshot() const noexcept { return bodies_.readSnapshot(); }
 
     [[nodiscard]] const SceneQueries& queries() const noexcept { return queries_; }
+
+    /// Rebuilds the broad-phase trees of static bodies now (step() also does it once a tree changed by
+    /// one leaf in eight since its last rebuild). Worth calling after loading a level, before ray casts:
+    /// incremental insertion shapes a tree by insertion order. Results do not change, only query speed.
+    void optimizeBroadPhase();
+
     [[nodiscard]] BodyStorage& bodies() noexcept { return bodies_; }
     [[nodiscard]] const BodyStorage& bodies() const noexcept { return bodies_; }
     [[nodiscard]] uint64_t stepCount() const noexcept { return stepCount_; }
@@ -108,6 +114,10 @@ private:
     /// Caller must hold queries_.lockForWrite().
     void syncBodyToBroadPhase(uint32_t idx, const cyskalyr::DVec3& predictedDisplacement = cyskalyr::DVec3::zero(),
                               bool shapesUnchanged = false);
+    /// The two halves of syncBodyToBroadPhase: they touch disjoint trees, so they may run on two threads.
+    void syncBodyToPairTree(uint32_t idx, const cyskalyr::DVec3& predictedDisplacement, bool enlargeOnly = false);
+    void syncBodyToQueries(uint32_t idx, bool shapesUnchanged, bool enlargeOnly = false,
+                           const cyskalyr::DVec3& predictedDisplacement = cyskalyr::DVec3::zero());
     [[nodiscard]] cyskalyr::Aabb bodyLocalBounds(uint32_t idx) const noexcept;
     [[nodiscard]] bool isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept;
     void dispatchContactEvents();
@@ -137,6 +147,12 @@ private:
     std::vector<std::vector<ContactManifold>> chunkManifolds_;
     std::vector<ContactManifold> manifolds_;
     std::vector<uint8_t> broadPhaseActive_; // last active flag pushed to broadPhase_ per slot
+    /// Post-solve sync: per slot, what the serial pass still has to do (kSync* bits).
+    std::vector<uint8_t> syncFlags_;
+    static constexpr uint8_t kSyncAwake = 1;
+    static constexpr uint8_t kSyncBroadPhase = 2;
+    static constexpr uint8_t kSyncQueryTree = 4;
+    static constexpr uint8_t kSyncQueryEntry = 8;
     std::vector<Island> islands_;
     std::vector<std::pair<uint32_t, uint32_t>> constraintPairs_;
 

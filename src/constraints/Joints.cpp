@@ -56,6 +56,13 @@ JointManager::JointManager(PhysicsWorld& world) : world_(world) {
     hooks.solveVelocity = [this](const IslandSolveContext& ctx, bool useBias) { solveIslandVelocity(ctx, useBias); };
     hooks.positionsUpdated = [this](const IslandSolveContext& ctx) { refreshIsland(ctx); };
     hooks.finalize = [this](const IslandSolveContext& ctx) { finalizeIsland(ctx); };
+    hooks.prepareSubset = [this](const IslandSolveContext& ctx, const uint32_t* c, uint32_t n) { prepareSubset(ctx, c, n); };
+    hooks.warmStartSubset = [this](const IslandSolveContext& ctx, const uint32_t* c, uint32_t n) { warmStartSubset(ctx, c, n); };
+    hooks.solveVelocitySubset = [this](const IslandSolveContext& ctx, const uint32_t* c, uint32_t n, bool useBias) {
+        solveVelocitySubset(ctx, c, n, useBias);
+    };
+    hooks.positionsUpdatedSubset = [this](const IslandSolveContext& ctx, const uint32_t* c, uint32_t n) { refreshSubset(ctx, c, n); };
+    hooks.finalizeSubset = [this](const IslandSolveContext& ctx, const uint32_t* c, uint32_t n) { finalizeSubset(ctx, c, n); };
     world_.setConstraintHooks(
         [this](std::vector<std::pair<uint32_t, uint32_t>>& pairs) { collectBodyPairs(pairs); },
         std::move(hooks));
@@ -188,11 +195,34 @@ void JointManager::collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Island hooks (all calls for one island run on the same thread; joints belong to exactly one island).
+// Island hooks. The island versions run every joint of the island in island order; the subset versions run the
+// listed joints only. A joint touches only its own slot, cache and two bodies, so the large-island solver runs
+// subsets of disjoint joints (one colour) concurrently; all calls for one joint stay ordered by the solver stages.
 
 void JointManager::prepareIsland(const IslandSolveContext& ctx) {
+    prepareSubset(ctx, ctx.island->constraintIndices.data(), static_cast<uint32_t>(ctx.island->constraintIndices.size()));
+}
+
+void JointManager::warmStartIsland(const IslandSolveContext& ctx) {
+    warmStartSubset(ctx, ctx.island->constraintIndices.data(), static_cast<uint32_t>(ctx.island->constraintIndices.size()));
+}
+
+void JointManager::solveIslandVelocity(const IslandSolveContext& ctx, bool useBias) {
+    solveVelocitySubset(ctx, ctx.island->constraintIndices.data(), static_cast<uint32_t>(ctx.island->constraintIndices.size()), useBias);
+}
+
+void JointManager::refreshIsland(const IslandSolveContext& ctx) {
+    refreshSubset(ctx, ctx.island->constraintIndices.data(), static_cast<uint32_t>(ctx.island->constraintIndices.size()));
+}
+
+void JointManager::finalizeIsland(const IslandSolveContext& ctx) {
+    finalizeSubset(ctx, ctx.island->constraintIndices.data(), static_cast<uint32_t>(ctx.island->constraintIndices.size()));
+}
+
+void JointManager::prepareSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count) {
     CYI_SCOPE("Cyphys/Joints/prepare");
-    for (uint32_t ci : ctx.island->constraintIndices) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t ci = constraints[k];
         if (ci >= activePairToSlot_.size()) continue;
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];
@@ -203,8 +233,9 @@ void JointManager::prepareIsland(const IslandSolveContext& ctx) {
     }
 }
 
-void JointManager::warmStartIsland(const IslandSolveContext& ctx) {
-    for (uint32_t ci : ctx.island->constraintIndices) {
+void JointManager::warmStartSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t ci = constraints[k];
         if (ci >= activePairToSlot_.size()) continue;
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];
@@ -216,9 +247,10 @@ void JointManager::warmStartIsland(const IslandSolveContext& ctx) {
     }
 }
 
-void JointManager::solveIslandVelocity(const IslandSolveContext& ctx, bool useBias) {
+void JointManager::solveVelocitySubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count, bool useBias) {
     CYI_SCOPE("Cyphys/Joints/solve");
-    for (uint32_t ci : ctx.island->constraintIndices) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t ci = constraints[k];
         if (ci >= activePairToSlot_.size()) continue;
         JointCache& cache = caches_[activePairToSlot_[ci]];
         if (!cache.prepared) continue;
@@ -226,8 +258,9 @@ void JointManager::solveIslandVelocity(const IslandSolveContext& ctx, bool useBi
     }
 }
 
-void JointManager::refreshIsland(const IslandSolveContext& ctx) {
-    for (uint32_t ci : ctx.island->constraintIndices) {
+void JointManager::refreshSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t ci = constraints[k];
         if (ci >= activePairToSlot_.size()) continue;
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];
@@ -254,8 +287,9 @@ void JointManager::accumulateJointLoad(JointCache& cache, float invH) noexcept {
     cache.maxTorque = (cyskalyr::max)(cache.maxTorque, cyskalyr::length(ang) * invH);
 }
 
-void JointManager::finalizeIsland(const IslandSolveContext& ctx) {
-    for (uint32_t ci : ctx.island->constraintIndices) {
+void JointManager::finalizeSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count) {
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t ci = constraints[k];
         if (ci >= activePairToSlot_.size()) continue;
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];

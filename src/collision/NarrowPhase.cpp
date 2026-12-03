@@ -1401,6 +1401,52 @@ bool collideBoxBox(
     return out.pointCount > 0;
 }
 
+/// Separation of two boxes along SAT axis k of collideBoxBox (0..2 faces of A, 3..5 faces of B, 6..14 edge
+/// pairs), computed with the very same operations, so `> specDist` here means collideBoxBox returns false.
+/// A degenerate edge axis (skipped by collideBoxBox) gives -max.
+float boxBoxAxisSeparation(
+    const BoxShape& boxA,
+    const cyskalyr::RigidTransform& tfA,
+    const BoxShape& boxB,
+    const cyskalyr::RigidTransform& tfB,
+    int k) noexcept {
+    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
+    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
+    const cyskalyr::Vec3 extA = boxA.halfExtents();
+    const cyskalyr::Vec3 extB = boxB.halfExtents();
+    const cyskalyr::Vec3 d = tfB.translation - tfA.translation;
+
+    auto projectExtent = [](const cyskalyr::Mat3& rot, const cyskalyr::Vec3& ext, const cyskalyr::Vec3& axis) noexcept -> float {
+        return cyskalyr::abs(cyskalyr::dot(rot.c0, axis)) * ext.x
+             + cyskalyr::abs(cyskalyr::dot(rot.c1, axis)) * ext.y
+             + cyskalyr::abs(cyskalyr::dot(rot.c2, axis)) * ext.z;
+    };
+
+    if (k < 3) {
+        const int i = k;
+        cyskalyr::Vec3 axis = rotA[i];
+        const float centerDist = cyskalyr::dot(d, axis);
+        if (centerDist < 0.0f) axis = -axis;
+        return cyskalyr::abs(centerDist) - (extA[i] + projectExtent(rotB, extB, axis));
+    }
+    if (k < 6) {
+        const int i = k - 3;
+        cyskalyr::Vec3 axis = rotB[i];
+        const float centerDist = cyskalyr::dot(d, axis);
+        if (centerDist < 0.0f) axis = -axis;
+        return cyskalyr::abs(centerDist) - (projectExtent(rotA, extA, axis) + extB[i]);
+    }
+    const int i = (k - 6) / 3;
+    const int j = (k - 6) % 3;
+    cyskalyr::Vec3 axis = cyskalyr::cross(rotA[i], rotB[j]);
+    const float lenSq = cyskalyr::lengthSquared(axis);
+    if (lenSq <= 1e-6f) return -std::numeric_limits<float>::max();
+    axis = axis * (1.0f / cyskalyr::sqrt(lenSq));
+    if (cyskalyr::dot(d, axis) < 0.0f) axis = -axis;
+    return cyskalyr::abs(cyskalyr::dot(d, axis))
+        - (projectExtent(rotA, extA, axis) + projectExtent(rotB, extB, axis));
+}
+
 // ============================================================================
 // General convex pairs (GJK distance / EPA + face clipping)
 // ============================================================================
@@ -2355,6 +2401,42 @@ void collideShapes(
     const size_t start = outManifolds.size();
     collideRecursive(shapeA, tfA, shapeB, tfB, specDist, 0u, outManifolds);
     makeFeatureIdsUnique(outManifolds, start);
+}
+
+void collideShapes(
+    const Shape& shapeA,
+    const cyskalyr::RigidTransform& tfA,
+    const Shape& shapeB,
+    const cyskalyr::RigidTransform& tfB,
+    float specDist,
+    std::vector<ContactManifold>& outManifolds,
+    uint8_t& separatingAxisCache) {
+    const bool boxes = shapeA.type() == ShapeType::Box && shapeB.type() == ShapeType::Box;
+    if (!boxes) {
+        collideShapes(shapeA, tfA, shapeB, tfB, specDist, outManifolds);
+        return;
+    }
+    const auto& boxA = static_cast<const BoxShape&>(shapeA);
+    const auto& boxB = static_cast<const BoxShape&>(shapeB);
+    // collideBoxBox rejects the pair as soon as one axis separates it by more than specDist, whatever the axis:
+    // the axis that did last time usually still does (Gregorius' SAT cache), and testing it first gives the same
+    // answer as the full test.
+    const uint8_t cached = separatingAxisCache;
+    if (cached >= 1u && cached <= 15u && boxBoxAxisSeparation(boxA, tfA, boxB, tfB, cached - 1) > specDist) {
+        return;
+    }
+    const size_t start = outManifolds.size();
+    collideShapes(shapeA, tfA, shapeB, tfB, specDist, outManifolds);
+    uint8_t axis = 0;
+    if (outManifolds.size() == start) {
+        for (int k = 0; k < 15; ++k) {
+            if (boxBoxAxisSeparation(boxA, tfA, boxB, tfB, k) > specDist) {
+                axis = static_cast<uint8_t>(k + 1);
+                break;
+            }
+        }
+    }
+    separatingAxisCache = axis;
 }
 
 } // namespace cyphys

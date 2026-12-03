@@ -4,8 +4,11 @@
 #include "cyphys/core/JobSystem.h"
 #include "cyphys/world/PhysicsWorld.h"
 
+#include <cmath>
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -82,11 +85,15 @@ RunHashes runDeterminismScene(cyphys::IJobSystem* jobSystem) {
 
 // Joints (soft, warm-started, motors, limits), off-centre COM bodies, a kinematic platform and CCD bodies spread over
 // several islands, stepped with a variable dt.
-uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
+// parallelIslandMinConstraints = 1 sends every island with a contact or a joint through the coloured large-island solve.
+/// maxJointGap: largest distance between the two anchors of a joint at the end (how well the joints hold).
+uint64_t runJointScene(cyphys::IJobSystem* jobSystem, uint32_t parallelIslandMinConstraints = 128,
+                       double* maxJointGap = nullptr) {
     cyphys::PhysicsWorldConfig cfg;
     cfg.jobSystem = jobSystem;
     cfg.solver.substeps = 4;
     cfg.solver.velocityIterations = 6;
+    cfg.solver.parallelIslandMinConstraints = parallelIslandMinConstraints;
     cyphys::PhysicsWorld world(cfg);
     cyphys::JointManager joints(world);
 
@@ -99,6 +106,7 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
     // Joint frames: the joint axis is the frame's local X; jointFrame takes it to world +Y (X->Y, Y->Z, Z->X).
     const cyskalyr::Quat jointFrame{0.5f, 0.5f, 0.5f, 0.5f};
     auto link = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{10.0f, 10.0f, 25.0f});
+    std::vector<std::pair<cyphys::BodyId, cyphys::BodyId>> jointBodies;
     for (int chain = 0; chain < 4; ++chain) {
         cyphys::BodyDesc anchor;
         anchor.motionType = (chain % 2 == 0) ? cyphys::MotionType::Static : cyphys::MotionType::Kinematic;
@@ -129,6 +137,7 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
             jd.targetRelativeRotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.4f);
             jd.maxDriveTorque = 2.0e5f;
             (void)joints.createJoint(jd);
+            jointBodies.emplace_back(prev, cur);
             prev = cur;
         }
     }
@@ -157,7 +166,73 @@ uint64_t runJointScene(cyphys::IJobSystem* jobSystem) {
     for (int frame = 0; frame < 400; ++frame) {
         world.step(dts[frame % 3]);
     }
+    if (maxJointGap != nullptr) {
+        *maxJointGap = 0.0;
+        for (const auto& [a, b] : jointBodies) {
+            const cyskalyr::WorldRigidTransform ta = world.getBodyTransform(a);
+            const cyskalyr::WorldRigidTransform tb = world.getBodyTransform(b);
+            const cyskalyr::DVec3 pa = ta.translation + cyskalyr::DVec3(cyskalyr::rotate(ta.rotation, cyskalyr::Vec3{0.0f, 0.0f, -30.0f}));
+            const cyskalyr::DVec3 pb = tb.translation + cyskalyr::DVec3(cyskalyr::rotate(tb.rotation, cyskalyr::Vec3{0.0f, 0.0f, 30.0f}));
+            *maxJointGap = (std::max)(*maxJointGap, cyskalyr::length(pa - pb));
+        }
+    }
     return world.stateHash64();
+}
+
+struct PileResult {
+    uint64_t hash = 0;
+    double lowestZ = 0.0;
+    bool finite = true;
+};
+
+// 480 mixed bodies dropped as one block: a single island of several hundred contacts, solved by the coloured
+// large-island path (SolverSettings::parallelIslandMinConstraints), bouncy bodies included.
+PileResult runPileScene(cyphys::IJobSystem* jobSystem, uint32_t parallelIslandMinConstraints) {
+    cyphys::PhysicsWorldConfig cfg;
+    cfg.jobSystem = jobSystem;
+    cfg.solver.parallelIslandMinConstraints = parallelIslandMinConstraints;
+    cyphys::PhysicsWorld world(cfg);
+
+    cyphys::BodyDesc floorDesc;
+    floorDesc.motionType = cyphys::MotionType::Static;
+    floorDesc.shape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{6000.0f, 6000.0f, 100.0f});
+    floorDesc.transform.translation = {0.0, 0.0, -100.0};
+    (void)world.createBody(floorDesc);
+
+    auto boxShape = std::make_shared<cyphys::BoxShape>(cyskalyr::Vec3{20.0f, 20.0f, 20.0f});
+    auto sphereShape = std::make_shared<cyphys::SphereShape>(20.0f);
+    auto capsuleShape = std::make_shared<cyphys::CapsuleShape>(10.0f, 8.0f);
+    std::vector<cyphys::BodyId> ids;
+    for (int z = 0; z < 6; ++z) {
+        for (int y = 0; y < 10; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                const int k = x + 8 * (y + 10 * z);
+                cyphys::BodyDesc bd;
+                if (k % 3 == 0) bd.shape = boxShape;
+                else if (k % 3 == 1) bd.shape = sphereShape;
+                else bd.shape = capsuleShape;
+                bd.transform.translation = {static_cast<double>(x) * 41.0 + 0.5 * static_cast<double>(z % 2),
+                                            static_cast<double>(y) * 41.0, 25.0 + static_cast<double>(z) * 42.0};
+                bd.transform.rotation = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), 0.1f * static_cast<float>(k % 7));
+                bd.material.friction = 0.6f;
+                bd.material.restitution = (k % 11 == 0) ? 0.4f : 0.0f;
+                ids.push_back(world.createBody(bd));
+            }
+        }
+    }
+    for (int frame = 0; frame < 240; ++frame) {
+        world.step(1.0f / 60.0f);
+    }
+    PileResult r;
+    r.hash = world.stateHash64();
+    r.lowestZ = 1.0e30;
+    for (cyphys::BodyId id : ids) {
+        const cyskalyr::WorldRigidTransform t = world.getBodyTransform(id);
+        r.finite = r.finite && std::isfinite(t.translation.x) && std::isfinite(t.translation.y)
+                   && std::isfinite(t.translation.z);
+        r.lowestZ = (std::min)(r.lowestZ, t.translation.z);
+    }
+    return r;
 }
 
 } // namespace
@@ -194,9 +269,34 @@ int main() {
     CHECK(j1a == j4);
     CHECK(j1a == j8);
 
+    // Every island through the coloured solve, joints coloured with the contacts.
+    double gapColoured = 0.0;
+    double gapSequential = 0.0;
+    const uint64_t c1 = runJointScene(&serial, 1, &gapColoured);
+    const uint64_t c4 = runJointScene(&pool4, 1);
+    const uint64_t c8 = runJointScene(&pool8, 1);
+    (void)runJointScene(&serial, 0, &gapSequential);
+    CHECK(c1 == c4);
+    CHECK(c1 == c8);
+    CHECK(gapColoured < 5.0); // the joints still hold (cm)
+    std::cout << "  joints: largest anchor gap " << gapColoured << " cm coloured, " << gapSequential << " cm sequential\n";
+
+    // One large island: 1T == 4T == 8T, stable, and really solved by the coloured path (the sequential solve
+    // applies the contacts in another order, so its final state differs).
+    const PileResult p1 = runPileScene(&serial, 128);
+    const PileResult p4 = runPileScene(&pool4, 128);
+    const PileResult p8 = runPileScene(&pool8, 128);
+    const PileResult pSeq = runPileScene(&serial, 0);
+    CHECK(p1.hash == p4.hash);
+    CHECK(p1.hash == p8.hash);
+    CHECK(p1.hash != pSeq.hash);
+    CHECK(p1.finite);
+    CHECK(p1.lowestZ > 5.0); // centres of 20 cm shapes resting on the floor (z = 0)
+    std::cout << "  pile: lowest centre " << p1.lowestZ << " cm (sequential " << pSeq.lowestZ << " cm)\n";
+
     if (gFailures == 0) {
         std::cout << "[PASS] DeterminismRegression (1T == 4T == 8T bit-exact over 1000 frames, hash=0x"
-                  << std::hex << r1a.h1000 << std::dec << ")\n";
+                  << std::hex << r1a.h1000 << ", coloured joints 0x" << c1 << ", pile 0x" << p1.hash << std::dec << ")\n";
         return 0;
     }
     std::cerr << "  1T: 0x" << std::hex << r1a.h1000

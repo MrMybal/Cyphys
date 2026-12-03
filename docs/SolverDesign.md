@@ -43,8 +43,9 @@ Inspired by Erin Catto / Box2D v3, `TgsSoftSolver` divides each frame `dt` into 
 2. **Scatter**: `origin += R0·c + dp − R1·c` (bodies rotate about their center of mass), velocities, rotation, world
    inertia (updated once per step).
 3. Impulses, `relativeVelocity`, `maxNormalImpulse` and `totalNormalImpulse` are written back to the manifolds (contact
-   events) and to the warm-start table (serial, deterministic order; the table grows instead of dropping impulses and
-   stale entries are evicted every 32 steps by a rebuild).
+   events) and to the warm-start table (deterministic: found slots are rewritten in parallel, the last point of a shared
+   slot in manifold order wins, new keys are inserted serially in manifold order; the table grows instead of dropping
+   impulses and stale entries are evicted every 32 steps by a rebuild).
 4. Sleep: islands touching or jointed to a moving kinematic body never sleep.
 
 ## Joint Integration
@@ -54,6 +55,11 @@ Inspired by Erin Catto / Box2D v3, `TgsSoftSolver` divides each frame `dt` into 
 per-joint proxy body). Each joint keeps a compact cache: lever arms and frames at the beginning of the step, then once per
 substep phase the current anchors (`r = dq·r0`), anchor separation, frame axes, relative angles, point-block `K⁻¹` and
 row Jacobians/masses — nothing is recomputed per iteration.
+
+Each island hook has a subset version (`prepareSubset`, `warmStartSubset`, `solveVelocitySubset`,
+`positionsUpdatedSubset`, `finalizeSubset`) that runs only the listed constraint indices. A joint writes only its own
+cache, its proxies and its two bodies, so the large-island solver runs the joints of one colour concurrently. A client
+that leaves the subset hooks empty is still run through the island hooks, one stage each.
 
 - **Soft joints**: `JointDesc::stiffnessHertz` / `dampingRatio` drive the same soft step as contacts (clamped to
   `0.25 / h`; `stiffnessHertz <= 0` selects that maximum).
@@ -74,7 +80,28 @@ row Jacobians/masses — nothing is recomputed per iteration.
 referenced by a contact or joint this step get an island. Contacts and joints to a moving kinematic body wake the island
 and flag it `touchesMovingKinematic` (no sleep).
 
-Large islands are still solved by a single task (no graph colouring yet).
+Islands of at least `SolverSettings::parallelIslandMinConstraints` constraints (contact manifolds plus joints, 128 by
+default, 0 = never) are
+solved by `src/dynamics/SolverLargeIsland.cpp` (Box2D v3's graph colouring and wide solver):
+
+- **Colouring**: a serial greedy pass gives each constraint the lowest of 32 colours not used by its dynamic bodies
+  (static and kinematic sides are proxies and take no colour): first the joints in island order, then the contacts,
+  sharing the same body colour masks. Constraints left without a colour are solved one by one ("overflow", joints then
+  contacts). A colour stage holds the colour's contact batches and its joints (blocks of 16), which touch disjoint
+  bodies. Prepare, separation update and write-back run the joints' prepare, refresh and finalize in the same stages as
+  the contacts. Joints keep their order relative to one another inside a colour; the joint and contact order changes, so
+  results differ from the sequential solve.
+- **Wide contacts**: inside a colour, contacts are grouped by point count and packed four by four (SoA). The angular
+  terms `r × u` and `invI (r × u)` of each axis are precomputed once per step (anchors and inertia are frozen), so the
+  normal velocity is `n·(vB − vA) + wB·(rB × n) − wA·(rA × n)` and the separation update
+  `n·(dpB − dpA) + θB·(rB × n) − θA·(rA × n)`. Restitution and the write-back use the scalar code.
+- **Stages**: gather, prepare, then per substep integrate velocities, warm start, the velocity iterations colour by
+  colour, integrate positions, update separations, relaxation colour by colour, accumulate; then restitution, write-back,
+  scatter, sleep. Every task walks the whole stage list, claims blocks of the current stage with an atomic counter and
+  waits for the blocks the others claimed; a task that has not started claimed nothing, so one task can finish alone.
+- **Scheduling**: an island holding more than a worker's share of the step's constraints is solved after the other islands
+  with every worker; smaller coloured islands are solved on one thread inside the island `parallelFor`. Either way the
+  result is the same.
 
 ## CCD
 

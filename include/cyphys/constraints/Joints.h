@@ -135,6 +135,11 @@ private:
     void solveIslandVelocity(const IslandSolveContext& ctx, bool useBias);
     void refreshIsland(const IslandSolveContext& ctx);
     void finalizeIsland(const IslandSolveContext& ctx);
+    void prepareSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count);
+    void warmStartSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count);
+    void solveVelocitySubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count, bool useBias);
+    void refreshSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count);
+    void finalizeSubset(const IslandSolveContext& ctx, const uint32_t* constraints, uint32_t count);
 
     void prepareJoint(const JointSlot& slot, JointCache& cache, const IslandSolveContext& ctx);
     void refreshJoint(const JointSlot& slot, JointCache& cache) const noexcept;

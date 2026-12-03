@@ -59,4 +59,16 @@ void collideShapes(
     float speculativeDistance,
     std::vector<ContactManifold>& outManifolds);
 
+/// Same as above, with a separating-axis cache for the pair: one byte the caller keeps between steps (0 for a
+/// new pair). When the axis that separated two boxes last time still separates them by more than the
+/// speculative distance, the pair is rejected without the full test; the result is the same as without it.
+void collideShapes(
+    const Shape& shapeA,
+    const cyskalyr::RigidTransform& tfA,
+    const Shape& shapeB,
+    const cyskalyr::RigidTransform& tfB,
+    float speculativeDistance,
+    std::vector<ContactManifold>& outManifolds,
+    uint8_t& separatingAxisCache);
+
 } // namespace cyphys

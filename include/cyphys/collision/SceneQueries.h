@@ -105,9 +105,26 @@ public:
     /// Inserts or updates a body. When the shapes are unchanged only transform / filter / layer / bounds are
     /// updated (no shared_ptr copies). Caller holds lockForWrite().
     void upsertBody(const QueryBodyEntry& entry);
+    /// MultiLayerBroadPhase::optimize on the query trees. Caller must hold lockForWrite().
+    bool optimizeBroadPhase(bool force) { return broadPhase_.optimize(force); }
     /// Fast path: moves an existing body (shapes, filter and layer unchanged). Returns false if unknown.
-    /// Caller holds lockForWrite().
-    bool updateBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform);
+    /// enlargeOnly: a dynamic body that left its fat bounds is enlarged in place instead of reinserted (see
+    /// MultiLayerBroadPhase::update), for a dynamic tree rebuilt right after. Caller holds lockForWrite().
+    /// predictedDisplacement stretches the fat bounds like the pair tree's (fewer reinsertions for moving bodies).
+    bool updateBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform, bool enlargeOnly = false,
+                             const cyskalyr::DVec3& predictedDisplacement = cyskalyr::DVec3::zero());
+    /// MultiLayerBroadPhase::dynamicRebuildDue / rebuildDynamicTree on the query trees (the dynamic layer is
+    /// otherwise only updated incrementally). Caller holds lockForWrite() to rebuild.
+    [[nodiscard]] bool dynamicRebuildDue(size_t pendingUpdates, size_t leavesPerChange = 8) const noexcept {
+        return broadPhase_.dynamicRebuildDue(pendingUpdates, leavesPerChange);
+    }
+    void rebuildDynamicTree() { broadPhase_.rebuildDynamicTree(); }
+
+    enum class StagedTransform : uint8_t { Done, NeedsTreeUpdate, UnknownBody };
+    /// First half of updateBodyTransform, safe from several threads for distinct bodies (caller holds
+    /// lockForWrite()): stores the transform and tells whether the query tree still has to be updated
+    /// (then call updateBodyTransform, from one thread) or the body is unknown (upsertBody).
+    [[nodiscard]] StagedTransform stageBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& transform);
     /// Caller holds lockForWrite().
     void removeBody(BodyId id);
     /// Caller holds lockForWrite().
@@ -146,7 +163,8 @@ public:
         std::vector<OverlapHit>& outHits) const;
 
     /// Broad-phase AABB candidate query under the shared (reader) lock, safe against a concurrent step().
-    /// The callback runs under the lock and must not call back into SceneQueries.
+    /// The callback runs under the lock and must not call back into SceneQueries. Candidates come in tree order,
+    /// which changes when the tree is rebuilt: sort them when the order matters.
     void queryAabb(BroadPhaseLayerMask layerMask, const cyskalyr::DAabb& box, FunctionRef<void(BodyId)> callback) const;
 
     /// Not synchronised: only use while no other thread mutates the scene (prefer queryAabb()).
@@ -155,9 +173,17 @@ public:
 private:
     [[nodiscard]] const Shape* selectShape(const QueryBodyEntry& entry, QueryComplexity complexity) const noexcept;
 
+    [[nodiscard]] QueryBodyEntry* findEntry(BodyId id) noexcept {
+        return (id.index < entries_.size() && entries_[id.index].bodyId == id) ? &entries_[id.index] : nullptr;
+    }
+    [[nodiscard]] const QueryBodyEntry* findEntry(BodyId id) const noexcept {
+        return (id.index < entries_.size() && entries_[id.index].bodyId == id) ? &entries_[id.index] : nullptr;
+    }
+
     mutable std::shared_mutex mutex_;
     MultiLayerBroadPhase broadPhase_;
-    std::unordered_map<uint64_t, QueryBodyEntry> entries_;
+    /// Indexed by body slot (BodyId::index); a slot holds an entry when its bodyId is the queried id.
+    std::vector<QueryBodyEntry> entries_;
 };
 
 } // namespace cyphys

@@ -39,6 +39,7 @@ public:
                 else if (key == "relaxationIterations") solver_.relaxationIterations = static_cast<uint32_t>(std::stoul(value));
                 else if (key == "contactHertz") solver_.contactHertz = std::stof(value);
                 else if (key == "allowedPenetration") solver_.allowedPenetration = std::stof(value);
+                else if (key == "parallelIslandMinConstraints") solver_.parallelIslandMinConstraints = static_cast<uint32_t>(std::stoul(value));
                 else if (key == "jointHertz") jointHertz_ = std::stof(value);
                 else if (key == "sleep") allowSleep_ = value != "0" && value != "false";
                 else if (key == "simd") {
@@ -48,7 +49,7 @@ public:
                     }
                 } else {
                     error = "unknown option cyphys." + key +
-                            " (substeps, velocityIterations, relaxationIterations, contactHertz, allowedPenetration, jointHertz, sleep, simd)";
+                            " (substeps, velocityIterations, relaxationIterations, contactHertz, allowedPenetration, parallelIslandMinConstraints, jointHertz, sleep, simd)";
                     return false;
                 }
             }
@@ -73,6 +74,7 @@ public:
         std::ostringstream s;
         s << "substeps=" << solver_.substeps << " velocityIterations=" << solver_.velocityIterations
           << " relaxationIterations=" << solver_.relaxationIterations << " contactHertz=" << solver_.contactHertz << " allowedPenetration=" << solver_.allowedPenetration
+          << " parallelIslandMinConstraints=" << solver_.parallelIslandMinConstraints
           << " jointHertz=" << (jointHertz_ >= 0.0f ? jointHertz_ : cyphys::JointDesc{}.stiffnessHertz) << " sleep=" << (allowSleep_ ? "on" : "off");
         return s.str();
     }

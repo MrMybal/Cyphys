@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Solver.h"
+#include "dynamics/SolverInternal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,64 +9,13 @@
 
 namespace cyphys {
 
-/// Per-manifold contact constraint prepared once per step (Box2D v3 layout: anchors relative to the centers of
-/// mass at the beginning of the step, effective masses with the frozen inertia, separation updated from the
-/// position deltas of the solver bodies).
-struct TgsSoftSolver::ContactConstraint {
-    struct Point {
-        cyskalyr::Vec3 anchorA = cyskalyr::Vec3::zero();
-        cyskalyr::Vec3 anchorB = cyskalyr::Vec3::zero();
-        /// Separation at the beginning of the step; current separation =
-        /// base + dot(dpB - dpA + dthetaB x rB - dthetaA x rA, n) (TGS linearised rotation, PhysX style).
-        float baseSeparation = 0.0f;
-        /// Current separation, refreshed once per substep phase (positions are constant during iterations).
-        float separation = 0.0f;
-        float normalMass = 0.0f;
-        float tangentMass1 = 0.0f;
-        float tangentMass2 = 0.0f;
-        float normalImpulse = 0.0f;
-        float tangentImpulse1 = 0.0f;
-        float tangentImpulse2 = 0.0f;
-        float maxNormalImpulse = 0.0f;
-        float totalNormalImpulse = 0.0f;
-        float relativeVelocity = 0.0f;
-    };
-
-    SolverBody* a = nullptr;
-    SolverBody* b = nullptr;
-    cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
-    cyskalyr::Vec3 tangent1 = cyskalyr::Vec3::unitY();
-    cyskalyr::Vec3 tangent2 = cyskalyr::Vec3::unitX();
-    float friction = 0.5f;
-    float restitution = 0.0f;
-    float restitutionThreshold = 1.0f;
-    uint32_t manifoldIdx = 0;
-    uint32_t pointCount = 0;
-    Point points[ContactManifold::kMaxPoints];
-};
-
 namespace {
 
 constexpr size_t kInitialWarmCapacity = 16384; // power of two
 constexpr uint64_t kWarmEvictionPeriod = 32;
 constexpr uint64_t kWarmMaxAge = 4;
 
-/// Grows a scratch buffer (never shrinks: steady state performs no allocation).
-template <typename T>
-void growWithHeadroom(std::vector<T>& v, size_t needed, const T& fill = T{}) {
-    if (v.size() >= needed) return;
-    v.resize((std::max)(needed, size_t{64}), fill);
-}
-
-inline void applyImpulsePair(
-    cyskalyr::Vec3& vA, cyskalyr::Vec3& wA, float mA, const cyskalyr::Mat3& iA,
-    cyskalyr::Vec3& vB, cyskalyr::Vec3& wB, float mB, const cyskalyr::Mat3& iB,
-    const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
-    vA -= P * mA;
-    wA -= iA * cyskalyr::cross(rA, P);
-    vB += P * mB;
-    wB += iB * cyskalyr::cross(rB, P);
-}
+using namespace solver_detail;
 
 } // namespace
 
@@ -162,7 +112,8 @@ void TgsSoftSolver::solveIslands(
     uint64_t stepIndex,
     const SolverSettings& settings,
     IJobSystem& jobSystem,
-    const SubstepConstraintHooks* constraintHooks) {
+    const SubstepConstraintHooks* constraintHooks,
+    const std::vector<std::pair<uint32_t, uint32_t>>* constraintPairs) {
     CYI_SCOPE("Cyphys/Solver/islands");
     if (dt <= 1e-12f || activeIslandCount == 0) {
         return;
@@ -178,6 +129,7 @@ void TgsSoftSolver::solveIslands(
     // Scratch sizes follow the capacity of the caller's containers, so they only grow when those grow.
     growWithHeadroom(warmRefs_, manifolds.capacity() * ContactManifold::kMaxPoints, kInvalidIndex);
     if (settings.warmStarting) {
+        CYI_SCOPE("Cyphys/Solver/warmLookup");
         struct LookupCtx {
             TgsSoftSolver* self;
             std::vector<ContactManifold>* manifolds;
@@ -243,19 +195,68 @@ void TgsSoftSolver::solveIslands(
         float dt;
         const SolverSettings* settings;
         const SubstepConstraintHooks* hooks;
-    } ctx{this, &bodies, &manifolds, &islands, gravity, dt, &settings, constraintHooks};
+        const std::vector<std::pair<uint32_t, uint32_t>>* constraintPairs;
+    } ctx{this, &bodies, &manifolds, &islands, gravity, dt, &settings, constraintHooks, constraintPairs};
+
+    //    Islands of at least parallelIslandMinConstraints constraints (manifolds, plus joints when hooks solve
+    //    them) are coloured (SolverLargeIsland.cpp). The choice depends on the island alone; whether a coloured
+    //    island runs on one thread inside this loop or afterwards on every worker only changes the speed (its
+    //    stages give the same bits for any number of tasks): an island holding more than a worker's share of the
+    //    step's constraints takes every worker.
+    growWithHeadroom(islandMode_, islands.size());
+    growWithHeadroom(islandLargeSlot_, islands.size());
+    const size_t largeMin = settings.parallelIslandMinConstraints;
+    const size_t workers = (std::max)(size_t{1}, jobSystem.workerCount());
+    auto constraintsOf = [constraintHooks](const Island& isl) noexcept {
+        return isl.manifoldIndices.size() + (constraintHooks != nullptr ? isl.constraintIndices.size() : 0);
+    };
+    size_t constraintTotal = 0;
+    for (size_t i = 0; i < activeIslandCount; ++i) {
+        const Island& isl = islands[i];
+        if (!isl.allSleeping && !isl.bodyIndices.empty()) constraintTotal += constraintsOf(isl);
+    }
+    uint32_t largeCount = 0;
+    bool anyWide = false;
+    for (size_t i = 0; i < activeIslandCount; ++i) {
+        const Island& isl = islands[i];
+        const size_t constraints = constraintsOf(isl);
+        uint8_t mode = 0;
+        if (largeMin > 0 && constraints >= largeMin && !isl.allSleeping && !isl.bodyIndices.empty()) {
+            mode = (workers > 1 && constraints * workers >= constraintTotal) ? 2 : 1;
+            islandLargeSlot_[i] = largeCount++;
+            anyWide = anyWide || mode == 2;
+        }
+        islandMode_[i] = mode;
+    }
+    while (large_.size() < largeCount) large_.push_back(std::make_unique<LargeIslandState>());
 
     jobSystem.parallelFor(activeIslandCount, 1, [&ctx](size_t begin, size_t end, size_t) {
+        TgsSoftSolver& self = *ctx.self;
         for (size_t i = begin; i < end; ++i) {
-            ctx.self->solveSingleIsland(
-                *ctx.bodies, *ctx.manifolds, (*ctx.islands)[i], i,
-                ctx.gravity, ctx.dt, *ctx.settings, ctx.hooks);
+            const Island& isl = (*ctx.islands)[i];
+            const uint8_t mode = self.islandMode_[i];
+            if (mode == 0) {
+                self.solveSingleIsland(
+                    *ctx.bodies, *ctx.manifolds, isl, i, ctx.gravity, ctx.dt, *ctx.settings, ctx.hooks);
+            } else if (mode == 1) {
+                self.solveLargeIsland(*ctx.bodies, *ctx.manifolds, isl, i, ctx.gravity, ctx.dt, *ctx.settings,
+                                      ctx.hooks, ctx.constraintPairs, *self.large_[self.islandLargeSlot_[i]],
+                                      nullptr);
+            }
         }
     });
+    if (anyWide) {
+        for (size_t i = 0; i < activeIslandCount; ++i) {
+            if (islandMode_[i] != 2) continue;
+            solveLargeIsland(bodies, manifolds, islands[i], i, gravity, dt, settings, constraintHooks,
+                             constraintPairs, *large_[islandLargeSlot_[i]], &jobSystem);
+        }
+    }
 
     // 4. Deterministic warm-start cache write-back (serial, manifold order). Found slots are updated in place;
     //    the table grows (rehash) instead of silently dropping impulses.
     if (settings.warmStarting) {
+        CYI_SCOPE("Cyphys/Solver/warmWriteBack");
         size_t misses = 0;
         for (size_t mi = 0; mi < manifoldCount; ++mi) {
             const ContactManifold& m = manifolds[mi];
@@ -272,20 +273,79 @@ void TgsSoftSolver::solveIslands(
             rebuildWarmTable(cap, stepIndex, false);
             refsValid = false;
         }
-        for (size_t mi = 0; mi < manifoldCount; ++mi) {
-            const ContactManifold& m = manifolds[mi];
-            if (m.isTrigger) continue;
-            const uint32_t* refs = warmRefs_.data() + mi * ContactManifold::kMaxPoints;
-            const uint64_t a = m.bodyA.packed();
-            const uint64_t b = m.bodyB.packed();
-            for (uint8_t p = 0; p < m.pointCount; ++p) {
-                const ContactPoint& cp = m.points[p];
-                const WarmSlot value{a, b, cp.featureId, 1u, cp.normalImpulse, cp.tangentImpulse1,
-                                     cp.tangentImpulse2, h, stepIndex};
-                if (refsValid && refs[p] != kInvalidIndex) {
-                    warmTable_[refs[p]] = value;
-                } else {
-                    upsertWarmSlot(value);
+        auto valueOf = [h, stepIndex](const ContactManifold& m, uint8_t p) noexcept {
+            const ContactPoint& cp = m.points[p];
+            return WarmSlot{m.bodyA.packed(), m.bodyB.packed(), cp.featureId, 1u, cp.normalImpulse,
+                            cp.tangentImpulse1, cp.tangentImpulse2, h, stepIndex};
+        };
+        if (refsValid && jobSystem.workerCount() > 1) {
+            // Points found in the table rewrite their slot in parallel. Points sharing a key share the slot:
+            // the last one in manifold order writes it, as the serial loop would (owner = highest point + 1).
+            if (warmOwnerCapacity_ < warmTable_.size()) {
+                warmOwnerCapacity_ = warmTable_.size();
+                warmOwner_ = std::make_unique<std::atomic<uint32_t>[]>(warmOwnerCapacity_);
+            }
+            struct HitCtx {
+                TgsSoftSolver* self;
+                const std::vector<ContactManifold>* manifolds;
+                const decltype(valueOf)* valueOf;
+            } hctx{this, &manifolds, &valueOf};
+            jobSystem.parallelFor(manifoldCount, 256, [&hctx](size_t begin, size_t end, size_t) {
+                for (size_t mi = begin; mi < end; ++mi) {
+                    const ContactManifold& m = (*hctx.manifolds)[mi];
+                    if (m.isTrigger) continue;
+                    const uint32_t* refs = hctx.self->warmRefs_.data() + mi * ContactManifold::kMaxPoints;
+                    for (uint8_t p = 0; p < m.pointCount; ++p) {
+                        if (refs[p] == kInvalidIndex) continue;
+                        const uint32_t mine = static_cast<uint32_t>(mi * ContactManifold::kMaxPoints + p) + 1u;
+                        std::atomic<uint32_t>& owner = hctx.self->warmOwner_[refs[p]];
+                        uint32_t cur = owner.load(std::memory_order_relaxed);
+                        while (cur < mine && !owner.compare_exchange_weak(cur, mine, std::memory_order_relaxed)) {
+                        }
+                    }
+                }
+            });
+            jobSystem.parallelFor(manifoldCount, 256, [&hctx](size_t begin, size_t end, size_t) {
+                for (size_t mi = begin; mi < end; ++mi) {
+                    const ContactManifold& m = (*hctx.manifolds)[mi];
+                    if (m.isTrigger) continue;
+                    const uint32_t* refs = hctx.self->warmRefs_.data() + mi * ContactManifold::kMaxPoints;
+                    for (uint8_t p = 0; p < m.pointCount; ++p) {
+                        if (refs[p] == kInvalidIndex) continue;
+                        const uint32_t mine = static_cast<uint32_t>(mi * ContactManifold::kMaxPoints + p) + 1u;
+                        std::atomic<uint32_t>& owner = hctx.self->warmOwner_[refs[p]];
+                        // Only the owner writes, then clears the mark for the next step (the others only
+                        // compare, and never match 0).
+                        if (owner.load(std::memory_order_relaxed) != mine) continue;
+                        hctx.self->warmTable_[refs[p]] = (*hctx.valueOf)(m, p);
+                        owner.store(0u, std::memory_order_relaxed);
+                    }
+                }
+            });
+            // Points not found are inserted serially, in manifold order. They share no key with a found point
+            // and a found point's write changes no key or occupancy, so the table ends as the serial loop leaves it.
+            if (misses > 0) {
+                for (size_t mi = 0; mi < manifoldCount; ++mi) {
+                    const ContactManifold& m = manifolds[mi];
+                    if (m.isTrigger) continue;
+                    const uint32_t* refs = warmRefs_.data() + mi * ContactManifold::kMaxPoints;
+                    for (uint8_t p = 0; p < m.pointCount; ++p) {
+                        if (refs[p] == kInvalidIndex) upsertWarmSlot(valueOf(m, p));
+                    }
+                }
+            }
+        } else {
+            // One thread, or the table was rehashed (the slots found are stale): serial, in manifold order.
+            for (size_t mi = 0; mi < manifoldCount; ++mi) {
+                const ContactManifold& m = manifolds[mi];
+                if (m.isTrigger) continue;
+                const uint32_t* refs = warmRefs_.data() + mi * ContactManifold::kMaxPoints;
+                for (uint8_t p = 0; p < m.pointCount; ++p) {
+                    if (refsValid && refs[p] != kInvalidIndex) {
+                        warmTable_[refs[p]] = valueOf(m, p);
+                    } else {
+                        upsertWarmSlot(valueOf(m, p));
+                    }
                 }
             }
         }
@@ -318,12 +378,7 @@ void TgsSoftSolver::solveSingleIsland(
     const uint32_t substeps = (std::max)(1u, settings.substeps);
     const float h = dt / static_cast<float>(substeps);
     const float invH = 1.0f / h;
-
-    // TGS Soft contact softness (Box2D v3), stiffness clamped to a quarter of the substep rate.
-    const float contactHertz = (cyskalyr::min)((cyskalyr::max)(settings.contactHertz, 1.0f), 0.25f * invH);
-    const Softness soft = makeSoftness(contactHertz, (cyskalyr::max)(settings.contactDampingRatio, 0.1f), h);
-    const float slop = (cyskalyr::max)(settings.allowedPenetration, 0.0f);
-    const float maxPush = settings.maxPushOutVelocity;
+    const ContactSolveParams prm = contactSolveParams(settings, h);
 
     // 1. Gather island bodies into the compact solver array (inertia frozen for the step).
     SolverBody* const sb = solverBodies_.data() + islandBodyOffset_[islandIndex];
@@ -331,21 +386,7 @@ void TgsSoftSolver::solveSingleIsland(
     for (uint32_t k = 0; k < nb; ++k) {
         const uint32_t idx = island.bodyIndices[k];
         bodyToLocal_[idx] = k;
-        SolverBody& b = sb[k];
-        const float im = bodies.invMass[idx];
-        b.v = bodies.linearVelocityAt(idx);
-        b.w = bodies.angularVelocityAt(idx);
-        b.invMass = im;
-        b.invI = bodies.worldInvInertia[idx];
-        b.dp = cyskalyr::Vec3::zero();
-        b.dq = cyskalyr::Quat::identity();
-        b.dtheta = cyskalyr::Vec3::zero();
-        const cyskalyr::Vec3 f{bodies.forceX[idx], bodies.forceY[idx], bodies.forceZ[idx]};
-        const cyskalyr::Vec3 t{bodies.torqueX[idx], bodies.torqueY[idx], bodies.torqueZ[idx]};
-        b.dv = (gravity * bodies.gravityFactor[idx] + f * im) * h;
-        b.dw = (b.invI * t) * h;
-        b.linearDampingFactor = 1.0f / (1.0f + h * bodies.linearDamping[idx]);
-        b.angularDampingFactor = 1.0f / (1.0f + h * bodies.angularDamping[idx]);
+        gatherSolverBody(sb[k], bodies, idx, gravity, h);
     }
 
     // 2. Prepare contact constraints once per step.
@@ -354,70 +395,10 @@ void TgsSoftSolver::solveSingleIsland(
     uint32_t consCount = 0;
     for (uint32_t mi : island.manifoldIndices) {
         const ContactManifold& m = manifolds[mi];
-        if (m.pointCount == 0 || m.isTrigger) continue;
-        const bool dynA = bodies.motionType[m.indexA] == MotionType::Dynamic;
-        const bool dynB = bodies.motionType[m.indexB] == MotionType::Dynamic;
-        if (!dynA && !dynB) continue;
-
-        ContactConstraint& cc = cons[consCount];
-        auto bind = [&](uint32_t idx, bool dyn) -> SolverBody* {
-            if (dyn) return sb + bodyToLocal_[idx];
-            SolverBody& p = proxies[consCount];
-            p = SolverBody{};
-            p.v = bodies.linearVelocityAt(idx); // kinematic velocity (zero for static bodies)
-            p.w = bodies.angularVelocityAt(idx);
-            return &p;
-        };
-        cc.a = bind(m.indexA, dynA);
-        cc.b = bind(m.indexB, dynB);
+        if (!isSolvedContact(m, bodies)) continue;
+        prepareContactConstraint(cons[consCount], m, mi, bodies, sb, bodyToLocal_.data(), proxies + consCount,
+                                 settings.warmStarting);
         ++consCount;
-
-        cc.manifoldIdx = mi;
-        cc.normal = m.normal;
-        const cyskalyr::OrthonormalBasis basis = cyskalyr::stableOrthonormalBasis(cc.normal);
-        cc.tangent1 = basis.tangent;
-        cc.tangent2 = basis.bitangent;
-        cc.friction = m.friction;
-        cc.restitution = m.restitution;
-        cc.restitutionThreshold = m.restitutionThreshold;
-        cc.pointCount = m.pointCount;
-
-        const cyskalyr::Quat qA = bodies.rotationAt(m.indexA);
-        const cyskalyr::Quat qB = bodies.rotationAt(m.indexB);
-        const cyskalyr::Vec3 comA = dynA ? bodies.localCom[m.indexA] : cyskalyr::Vec3::zero();
-        const cyskalyr::Vec3 comB = dynB ? bodies.localCom[m.indexB] : cyskalyr::Vec3::zero();
-        const SolverBody& A = *cc.a;
-        const SolverBody& B = *cc.b;
-
-        for (uint8_t p = 0; p < m.pointCount; ++p) {
-            const ContactPoint& cp = m.points[p];
-            ContactConstraint::Point& pt = cc.points[p];
-            // Lever arms relative to the centers of mass (local points are relative to the body origins).
-            pt.anchorA = cyskalyr::rotate(qA, cp.localPointA - comA);
-            pt.anchorB = cyskalyr::rotate(qB, cp.localPointB - comB);
-            pt.baseSeparation = cp.separation;
-            pt.separation = cp.separation;
-
-            auto effMass = [&](const cyskalyr::Vec3& axis) noexcept -> float {
-                const cyskalyr::Vec3 rnA = cyskalyr::cross(pt.anchorA, axis);
-                const cyskalyr::Vec3 rnB = cyskalyr::cross(pt.anchorB, axis);
-                const float k = A.invMass + B.invMass + cyskalyr::dot(rnA, A.invI * rnA) + cyskalyr::dot(rnB, B.invI * rnB);
-                return (k > 1e-12f) ? (1.0f / k) : 0.0f;
-            };
-            pt.normalMass = effMass(cc.normal);
-            pt.tangentMass1 = effMass(cc.tangent1);
-            pt.tangentMass2 = effMass(cc.tangent2);
-
-            // Pre-solve normal relative velocity (restitution input and contact events).
-            const cyskalyr::Vec3 vRel = (B.v + cyskalyr::cross(B.w, pt.anchorB)) - (A.v + cyskalyr::cross(A.w, pt.anchorA));
-            pt.relativeVelocity = cyskalyr::dot(vRel, cc.normal);
-
-            pt.normalImpulse = settings.warmStarting ? cp.normalImpulse : 0.0f;
-            pt.tangentImpulse1 = settings.warmStarting ? cp.tangentImpulse1 : 0.0f;
-            pt.tangentImpulse2 = settings.warmStarting ? cp.tangentImpulse2 : 0.0f;
-            pt.maxNormalImpulse = 0.0f;
-            pt.totalNormalImpulse = 0.0f;
-        }
     }
 
     const IslandSolveContext hookCtx{
@@ -427,111 +408,10 @@ void TgsSoftSolver::solveSingleIsland(
         constraintHooks->prepare(hookCtx);
     }
 
-    auto updateSeparations = [&]() noexcept {
-        for (uint32_t c = 0; c < consCount; ++c) {
-            ContactConstraint& cc = cons[c];
-            const SolverBody& A = *cc.a;
-            const SolverBody& B = *cc.b;
-            const cyskalyr::Vec3 dp = B.dp - A.dp;
-            for (uint32_t p = 0; p < cc.pointCount; ++p) {
-                ContactConstraint::Point& pt = cc.points[p];
-                // Linearised rotation: a contact point of a rolling sphere is not a material point, an exact
-                // rotation of the anchor would open a fake gap of r (1 - cos(w dt)) and let the ball sink.
-                const cyskalyr::Vec3 d = dp + (cyskalyr::cross(B.dtheta, pt.anchorB) - cyskalyr::cross(A.dtheta, pt.anchorA));
-                pt.separation = pt.baseSeparation + cyskalyr::dot(d, cc.normal);
-            }
-        }
-    };
-
-    auto warmStartContacts = [&]() noexcept {
-        for (uint32_t c = 0; c < consCount; ++c) {
-            ContactConstraint& cc = cons[c];
-            SolverBody& A = *cc.a;
-            SolverBody& B = *cc.b;
-            cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
-            for (uint32_t p = 0; p < cc.pointCount; ++p) {
-                const ContactConstraint::Point& pt = cc.points[p];
-                const cyskalyr::Vec3 P = cc.normal * pt.normalImpulse + cc.tangent1 * pt.tangentImpulse1
-                             + cc.tangent2 * pt.tangentImpulse2;
-                applyImpulsePair(vA, wA, A.invMass, A.invI, vB, wB, B.invMass, B.invI, pt.anchorA, pt.anchorB, P);
-            }
-            A.v = vA; A.w = wA; B.v = vB; B.w = wB;
-        }
-    };
-
-    auto solveContacts = [&](bool useBias) noexcept {
-        for (uint32_t c = 0; c < consCount; ++c) {
-            ContactConstraint& cc = cons[c];
-            SolverBody& A = *cc.a;
-            SolverBody& B = *cc.b;
-            const float mA = A.invMass;
-            const float mB = B.invMass;
-            const cyskalyr::Mat3& iA = A.invI;
-            const cyskalyr::Mat3& iB = B.invI;
-            cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
-            const cyskalyr::Vec3 n = cc.normal;
-
-            // 1. Non-penetration (TGS Soft, Box2D v3).
-            for (uint32_t p = 0; p < cc.pointCount; ++p) {
-                ContactConstraint::Point& pt = cc.points[p];
-                const float s = pt.separation;
-                float bias = 0.0f;
-                float mScale = 1.0f;
-                float iScale = 0.0f;
-                if (s > 0.0f) {
-                    // Speculative: allow the gap to close within this substep (also during relaxation).
-                    bias = s * invH;
-                } else if (useBias) {
-                    bias = (cyskalyr::max)(soft.biasRate * (cyskalyr::min)(s + slop, 0.0f), -maxPush);
-                    mScale = soft.massScale;
-                    iScale = soft.impulseScale;
-                }
-                const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
-                const float vn = cyskalyr::dot(dv, n);
-                const float impulse = -pt.normalMass * mScale * (vn + bias) - iScale * pt.normalImpulse;
-                const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
-                const float applied = newImpulse - pt.normalImpulse;
-                pt.normalImpulse = newImpulse;
-                pt.maxNormalImpulse = (cyskalyr::max)(pt.maxNormalImpulse, newImpulse);
-                if (applied != 0.0f) {
-                    applyImpulsePair(vA, wA, mA, iA, vB, wB, mB, iB, pt.anchorA, pt.anchorB, n * applied);
-                }
-            }
-
-            // 2. Coupled 2D Coulomb friction, always clamped (|jT| <= mu * jN, so it vanishes with jN).
-            for (uint32_t p = 0; p < cc.pointCount; ++p) {
-                ContactConstraint::Point& pt = cc.points[p];
-                const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
-                const float vt1 = cyskalyr::dot(dv, cc.tangent1);
-                const float vt2 = cyskalyr::dot(dv, cc.tangent2);
-                float newT1 = pt.tangentImpulse1 - pt.tangentMass1 * vt1;
-                float newT2 = pt.tangentImpulse2 - pt.tangentMass2 * vt2;
-                const float maxF = cc.friction * pt.normalImpulse;
-                const float magSq = newT1 * newT1 + newT2 * newT2;
-                if (magSq > maxF * maxF) {
-                    const float scale = (magSq > 0.0f) ? (maxF / cyskalyr::sqrt(magSq)) : 0.0f;
-                    newT1 *= scale;
-                    newT2 *= scale;
-                }
-                const float dT1 = newT1 - pt.tangentImpulse1;
-                const float dT2 = newT2 - pt.tangentImpulse2;
-                pt.tangentImpulse1 = newT1;
-                pt.tangentImpulse2 = newT2;
-                if (dT1 != 0.0f || dT2 != 0.0f) {
-                    applyImpulsePair(vA, wA, mA, iA, vB, wB, mB, iB, pt.anchorA, pt.anchorB,
-                                     cc.tangent1 * dT1 + cc.tangent2 * dT2);
-                }
-            }
-            A.v = vA; A.w = wA; B.v = vB; B.w = wB;
-        }
-    };
-
     for (uint32_t sub = 0; sub < substeps; ++sub) {
         // 1. Integrate gravity, forces and damping into velocities (increments precomputed once per step).
         for (uint32_t k = 0; k < nb; ++k) {
-            SolverBody& b = sb[k];
-            b.v = (b.v + b.dv) * b.linearDampingFactor;
-            b.w = (b.w + b.dw) * b.angularDampingFactor;
+            integrateVelocity(sb[k]);
         }
 
         // 2. Warm start joints then contacts with the accumulated impulses (TGS Soft).
@@ -539,7 +419,7 @@ void TgsSoftSolver::solveSingleIsland(
             constraintHooks->warmStart(hookCtx);
         }
         if (settings.warmStarting) {
-            warmStartContacts();
+            for (uint32_t c = 0; c < consCount; ++c) warmStartContact(cons[c]);
         }
         // Separations are current: they were refreshed after the previous position integration.
 
@@ -548,17 +428,14 @@ void TgsSoftSolver::solveSingleIsland(
             if (hasJoints && constraintHooks->solveVelocity) {
                 constraintHooks->solveVelocity(hookCtx, true);
             }
-            solveContacts(true);
+            for (uint32_t c = 0; c < consCount; ++c) solveContact(cons[c], true, prm);
         }
 
         // 4. Integrate COM positions and rotations (deltas relative to the beginning of the step).
         for (uint32_t k = 0; k < nb; ++k) {
-            SolverBody& b = sb[k];
-            b.dp += b.v * h;
-            b.dtheta += b.w * h;
-            b.dq = cyskalyr::integrateRotation(b.dq, b.w, h);
+            integratePosition(sb[k], h);
         }
-        updateSeparations();
+        for (uint32_t c = 0; c < consCount; ++c) updateContactSeparation(cons[c]);
         if (hasJoints && constraintHooks->positionsUpdated) {
             constraintHooks->positionsUpdated(hookCtx);
         }
@@ -568,118 +445,29 @@ void TgsSoftSolver::solveSingleIsland(
             if (hasJoints && constraintHooks->solveVelocity) {
                 constraintHooks->solveVelocity(hookCtx, false);
             }
-            solveContacts(false);
+            for (uint32_t c = 0; c < consCount; ++c) solveContact(cons[c], false, prm);
         }
 
-        // Impulse delivered during this substep = final accumulated impulse of the substep.
-        for (uint32_t c = 0; c < consCount; ++c) {
-            ContactConstraint& cc = cons[c];
-            for (uint32_t p = 0; p < cc.pointCount; ++p) {
-                cc.points[p].totalNormalImpulse += cc.points[p].normalImpulse;
-            }
-        }
+        for (uint32_t c = 0; c < consCount; ++c) accumulateContactImpulse(cons[c]);
     }
 
-    // 6. Restitution pass after all substeps (Box2D v3): only for points that were approaching faster than the
-    //    threshold before the solve and actually received a normal impulse (no bounce from speculative points).
-    for (uint32_t c = 0; c < consCount; ++c) {
-        ContactConstraint& cc = cons[c];
-        if (cc.restitution <= 0.0f) continue;
-        SolverBody& A = *cc.a;
-        SolverBody& B = *cc.b;
-        cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
-        for (uint32_t p = 0; p < cc.pointCount; ++p) {
-            ContactConstraint::Point& pt = cc.points[p];
-            if (pt.relativeVelocity > -cc.restitutionThreshold || pt.maxNormalImpulse == 0.0f) continue;
-            const cyskalyr::Vec3 dv = (vB + cyskalyr::cross(wB, pt.anchorB)) - (vA + cyskalyr::cross(wA, pt.anchorA));
-            const float vn = cyskalyr::dot(dv, cc.normal);
-            const float impulse = -pt.normalMass * (vn + cc.restitution * pt.relativeVelocity);
-            const float newImpulse = (cyskalyr::max)(pt.normalImpulse + impulse, 0.0f);
-            const float applied = newImpulse - pt.normalImpulse;
-            pt.normalImpulse = newImpulse;
-            pt.maxNormalImpulse = (cyskalyr::max)(pt.maxNormalImpulse, newImpulse);
-            pt.totalNormalImpulse += applied;
-            if (applied != 0.0f) {
-                applyImpulsePair(vA, wA, A.invMass, A.invI, vB, wB, B.invMass, B.invI,
-                                 pt.anchorA, pt.anchorB, cc.normal * applied);
-            }
-        }
-        A.v = vA; A.w = wA; B.v = vB; B.w = wB;
-    }
+    // 6. Restitution pass after all substeps (Box2D v3).
+    for (uint32_t c = 0; c < consCount; ++c) restituteContact(cons[c]);
 
     if (hasJoints && constraintHooks->finalize) {
         constraintHooks->finalize(hookCtx);
     }
 
-    // 7. Scatter: COM-correct pose update (origin += R0*c + dp - R1*c), velocities, world inertia.
+    // 7. Scatter: COM-correct pose update, velocities, world inertia.
     for (uint32_t k = 0; k < nb; ++k) {
-        const uint32_t idx = island.bodyIndices[k];
-        const SolverBody& b = sb[k];
-        const cyskalyr::Quat q0 = bodies.rotationAt(idx);
-        const cyskalyr::Quat q1 = cyskalyr::normalizeOr(b.dq * q0, cyskalyr::Quat::identity(), 1e-6f);
-        const cyskalyr::Vec3& c = bodies.localCom[idx];
-        cyskalyr::Vec3 shift = cyskalyr::Vec3::zero();
-        if (c.x != 0.0f || c.y != 0.0f || c.z != 0.0f) {
-            shift = cyskalyr::rotate(q0, c) - cyskalyr::rotate(q1, c);
-        }
-        bodies.posX[idx] += static_cast<double>(b.dp.x) + static_cast<double>(shift.x);
-        bodies.posY[idx] += static_cast<double>(b.dp.y) + static_cast<double>(shift.y);
-        bodies.posZ[idx] += static_cast<double>(b.dp.z) + static_cast<double>(shift.z);
-        bodies.setRotationAt(idx, q1);
-        bodies.setLinearVelocityAt(idx, b.v);
-        bodies.setAngularVelocityAt(idx, b.w);
-        bodies.updateWorldInertia(idx);
+        scatterSolverBody(sb[k], bodies, island.bodyIndices[k]);
     }
 
     // Write back accumulated impulses for warm starting & contact events.
-    for (uint32_t c = 0; c < consCount; ++c) {
-        const ContactConstraint& cc = cons[c];
-        ContactManifold& m = manifolds[cc.manifoldIdx];
-        for (uint32_t p = 0; p < cc.pointCount; ++p) {
-            const ContactConstraint::Point& pt = cc.points[p];
-            ContactPoint& cp = m.points[p];
-            cp.normalImpulse = pt.normalImpulse;
-            cp.tangentImpulse1 = pt.tangentImpulse1;
-            cp.tangentImpulse2 = pt.tangentImpulse2;
-            cp.relativeVelocity = pt.relativeVelocity;
-            cp.maxNormalImpulse = pt.maxNormalImpulse;
-            cp.totalNormalImpulse = pt.totalNormalImpulse;
-        }
-    }
+    for (uint32_t c = 0; c < consCount; ++c) writeBackContact(cons[c], manifolds);
 
     // Clear forces/torques and evaluate island sleep
-    const float linThreshSq = settings.sleepLinearThreshold * settings.sleepLinearThreshold;
-    const float angThreshSq = settings.sleepAngularThreshold * settings.sleepAngularThreshold;
-    float minSleepTime = (std::numeric_limits<float>::max)();
-    bool canSleepIsland = !island.touchesMovingKinematic;
-
-    for (uint32_t idx : island.bodyIndices) {
-        bodies.forceX[idx] = bodies.forceY[idx] = bodies.forceZ[idx] = 0.0f;
-        bodies.torqueX[idx] = bodies.torqueY[idx] = bodies.torqueZ[idx] = 0.0f;
-
-        if (!bodies.allowSleep[idx] || island.touchesMovingKinematic) {
-            canSleepIsland = false;
-            bodies.sleepTimer[idx] = 0.0f;
-            continue;
-        }
-
-        const float vSq = cyskalyr::lengthSquared(bodies.linearVelocityAt(idx));
-        const float wSq = cyskalyr::lengthSquared(bodies.angularVelocityAt(idx));
-        if (vSq <= linThreshSq && wSq <= angThreshSq) {
-            bodies.sleepTimer[idx] += dt;
-        } else {
-            bodies.sleepTimer[idx] = 0.0f;
-        }
-        minSleepTime = (cyskalyr::min)(minSleepTime, bodies.sleepTimer[idx]);
-    }
-
-    if (canSleepIsland && minSleepTime >= settings.sleepTimeThreshold) {
-        for (uint32_t idx : island.bodyIndices) {
-            bodies.sleeping[idx] = 1;
-            bodies.setLinearVelocityAt(idx, cyskalyr::Vec3::zero());
-            bodies.setAngularVelocityAt(idx, cyskalyr::Vec3::zero());
-        }
-    }
+    evaluateIslandSleep(island, bodies, settings, dt);
 }
 
 } // namespace cyphys

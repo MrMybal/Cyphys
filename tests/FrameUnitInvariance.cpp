@@ -100,6 +100,11 @@ struct Deviation {
 cyphys::PhysicsWorldConfig serialConfig(cyphys::SerialJobSystem& jobs) {
     cyphys::PhysicsWorldConfig cfg;
     cfg.jobSystem = &jobs;
+    // The references were recorded with the solver defaults of 9255bd1 (6 velocity iterations, 0.2 cm of
+    // allowed penetration, every island solved sequentially).
+    cfg.solver.velocityIterations = 6;
+    cfg.solver.allowedPenetration = 0.2f;
+    cfg.solver.parallelIslandMinConstraints = 0;
     return cfg;
 }
 
