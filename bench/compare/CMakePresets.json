@@ -1,0 +1,41 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "displayName": "Cyphys + Jolt (f32), MSVC",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-x64",
+      "cacheVariables": { "COMPARE_WITH_JOLT": "ON", "COMPARE_JOLT_DOUBLE_PRECISION": "OFF" }
+    },
+    {
+      "name": "windows-x64-jolt-dp",
+      "displayName": "Cyphys + Jolt (f64 positions, large worlds), MSVC",
+      "inherits": "windows-x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-jolt-dp",
+      "cacheVariables": { "COMPARE_JOLT_DOUBLE_PRECISION": "ON" }
+    },
+    {
+      "name": "windows-x64-profile",
+      "displayName": "Cyphys traced (--profile) + Jolt (f32), MSVC",
+      "inherits": "windows-x64",
+      "binaryDir": "${sourceDir}/build/windows-x64-profile",
+      "cacheVariables": { "COMPARE_TRACE": "ON" }
+    },
+    {
+      "name": "portable",
+      "displayName": "Cyphys + Jolt (f32), Ninja",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/portable",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "COMPARE_WITH_JOLT": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-x64", "configurePreset": "windows-x64", "configuration": "Release" },
+    { "name": "windows-x64-jolt-dp", "configurePreset": "windows-x64-jolt-dp", "configuration": "Release" },
+    { "name": "windows-x64-profile", "configurePreset": "windows-x64-profile", "configuration": "Release" },
+    { "name": "portable", "configurePreset": "portable" }
+  ]
+}

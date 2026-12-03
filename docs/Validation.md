@@ -20,3 +20,11 @@ Enable with `-DCYPHYS_BUILD_MEASUREMENTS=ON` to measure:
 - BVH4 / BVH8 raycast throughput across `Scalar`, `SSE2`, `AVX2`, and `AVX-512`.
 - Multi-core scaling (`1 → 8` threads) with bit-exact hash confirmation.
 - 10,000 rigid bodies scene throughput and SoA memory per body.
+
+## Cross-engine comparison (`bench/compare`)
+
+`bench/compare` is a separate CMake project that runs the same scenes on Cyphys and on Jolt Physics
+(fetched at a fixed tag) and reports step times next to quality measurements computed by the
+harness (penetration, joint error, pyramid drift, tunnelling, determinism across repeats and
+thread counts). Scenes can be exported as JSON for harnesses that cannot link it (Chaos, Box3D).
+See [bench/compare/README.md](../bench/compare/README.md).
