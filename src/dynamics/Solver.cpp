@@ -288,7 +288,7 @@ void TgsSoftSolver::solveIslands(
             struct HitCtx {
                 TgsSoftSolver* self;
                 const std::vector<ContactManifold>* manifolds;
-                const decltype(valueOf)* valueOf;
+                const decltype(valueOf)* value;
             } hctx{this, &manifolds, &valueOf};
             jobSystem.parallelFor(manifoldCount, 256, [&hctx](size_t begin, size_t end, size_t) {
                 for (size_t mi = begin; mi < end; ++mi) {
@@ -317,7 +317,7 @@ void TgsSoftSolver::solveIslands(
                         // Only the owner writes, then clears the mark for the next step (the others only
                         // compare, and never match 0).
                         if (owner.load(std::memory_order_relaxed) != mine) continue;
-                        hctx.self->warmTable_[refs[p]] = (*hctx.valueOf)(m, p);
+                        hctx.self->warmTable_[refs[p]] = (*hctx.value)(m, p);
                         owner.store(0u, std::memory_order_relaxed);
                     }
                 }

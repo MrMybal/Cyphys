@@ -407,12 +407,14 @@ void PhysicsWorld::step(float dt) {
     // buffer) is owned by exactly one invocation.
     // One separating-axis cache byte per pair, kept by the broad phase with the pair (each pair is owned by the
     // single invocation that handles its chunk).
-    uint8_t* const pairCache = broadPhase_.pairCacheData();
-    jobSystem_->parallelFor(chunkCount, 1, [this, pairCount, pairCache](size_t chunkFirst, size_t chunkLast, size_t /*workerIdx*/) {
+    // The captures sit in one struct taken by reference: std::function then keeps the lambda in place on every
+    // standard library (libstdc++ allocates beyond 16 bytes), and a step allocates nothing.
+    const struct { size_t pairCount; uint8_t* pairCache; } narrow{pairCount, broadPhase_.pairCacheData()};
+    jobSystem_->parallelFor(chunkCount, 1, [this, &narrow](size_t chunkFirst, size_t chunkLast, size_t /*workerIdx*/) {
         CYI_SCOPE("Cyphys/World/narrowPhase");
         for (size_t chunk = chunkFirst; chunk < chunkLast; ++chunk) {
             const size_t chunkBegin = chunk * kNarrowPhaseGrain;
-            const size_t chunkEnd = (std::min)(pairCount, chunkBegin + kNarrowPhaseGrain);
+            const size_t chunkEnd = (std::min)(narrow.pairCount, chunkBegin + kNarrowPhaseGrain);
             auto& out = chunkManifolds_[chunk];
             for (size_t p = chunkBegin; p < chunkEnd; ++p) {
                 const BodyId idA = broadPhasePairs_[p].a;
@@ -440,7 +442,7 @@ void PhysicsWorld::step(float dt) {
                 const cyskalyr::RigidTransform tfB{cyskalyr::toCameraRelative(bodies_.positionAt(iB), pairOrigin), bodies_.rotationAt(iB)};
 
                 const size_t startIdx = out.size();
-                collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out, pairCache[p]);
+                collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out, narrow.pairCache[p]);
 
                 const auto& matA = bodies_.materials[iA];
                 const auto& matB = bodies_.materials[iB];
@@ -556,26 +558,27 @@ void PhysicsWorld::step(float dt) {
         const bool rebuildQueries = leavingQueries != 0 && queries_.dynamicRebuildDue(leavingQueries);
         // The pair tree and the query trees share nothing: each is updated in body order by its own task, so
         // both see the same sequence of updates as a single loop would give them.
-        jobSystem_->parallelFor(2, 1, [this, n, dt, rebuildPairs, rebuildQueries](size_t first, size_t last, size_t) {
+        const struct { uint32_t n; float dt; bool rebuildPairs; bool rebuildQueries; } trees{n, dt, rebuildPairs, rebuildQueries};
+        jobSystem_->parallelFor(2, 1, [this, &trees](size_t first, size_t last, size_t) {
             for (size_t task = first; task < last; ++task) {
                 const bool pairTree = task == 0;
                 const uint8_t mask = pairTree ? (kSyncBroadPhase | kSyncQueryEntry) : (kSyncQueryTree | kSyncQueryEntry);
-                for (uint32_t i = 0; i < n; ++i) {
+                for (uint32_t i = 0; i < trees.n; ++i) {
                     const uint8_t flags = syncFlags_[i];
                     if ((flags & mask) == 0) continue;
                     if (pairTree) {
                         // A body unknown to the queries gets a plain update here (no enlargement), as before.
-                        const bool enlarge = rebuildPairs && (flags & kSyncQueryEntry) == 0;
-                        syncBodyToPairTree(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), enlarge);
+                        const bool enlarge = trees.rebuildPairs && (flags & kSyncQueryEntry) == 0;
+                        syncBodyToPairTree(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(trees.dt), enlarge);
                     } else {
                         // Fat bounds stretched along the predicted motion, as in the pair tree.
-                        syncBodyToQueries(i, (flags & kSyncQueryEntry) == 0, rebuildQueries,
-                                          cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt));
+                        syncBodyToQueries(i, (flags & kSyncQueryEntry) == 0, trees.rebuildQueries,
+                                          cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(trees.dt));
                     }
                 }
-                if (pairTree && rebuildPairs) {
+                if (pairTree && trees.rebuildPairs) {
                     broadPhase_.rebuildDynamicTree();
-                } else if (!pairTree && rebuildQueries) {
+                } else if (!pairTree && trees.rebuildQueries) {
                     queries_.rebuildDynamicTree();
                 }
             }
