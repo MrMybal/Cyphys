@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>Cyphys</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.1</strong></a><br><sub>C++20 sources</sub></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.4.0</strong></a><br><sub>C++20 sources</sub></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 **Standalone C++20 3D physics engine** for game, engine and tool developers. Cyphys separates simulation, shape cooking and optional integrations, with no graphics dependency.
 
-> **0.3.1** — Read the [version notes and limitations](VERSION.md). No Alpha, Beta or Stable designation is currently established.
+> **0.4.0** — Read the [version notes and limitations](VERSION.md). No Alpha, Beta or Stable designation is currently established.
 
 ## Using Cyphys
 
@@ -38,7 +38,7 @@ Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed tim
 
 ## Installation
 
-Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.10 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.2 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CyInsightLib headers are reused from the host or an installed package, otherwise fetched from its private repository at a pinned revision (also when tracing is OFF).
+Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.11.1 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CyInsightLib headers are reused from the host or an installed package, otherwise fetched from its [public repository](https://github.com/MrMybal/CyInsightLib) at a pinned revision (0.1.1) (also when tracing is OFF).
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git

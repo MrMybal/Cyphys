@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 6
+sourceRevision: 7
 ---
 
 ## Installer et consommer {#cmake}
@@ -54,7 +54,7 @@ Adaptez le chemin relatif à votre installation. Une configuration générique p
 
 Configurez Cyphys avec `-DCYPHYS_TRACE=ON` pour instrumenter ses propres bibliothèques et sa CLI. CySokl, CySkalyr et Cyprisme ne sont pas instrumentés par cette option. Le mode par défaut OFF compile les macros sans évaluer leurs arguments et ne lie aucun runtime de suivi.
 
-L'hôte doit posséder l'unique session CyInsightLib du processus et fournir le même runtime partagé à tous ses modules instrumentés. Cyphys réutilise les cibles de l'hôte ou un paquet CyInsightLib 0.1.0 installé ; sinon CMake récupère la révision fixée `fc67532b4e4d4a848820e537b594ccb003ef3895` du dépôt privé. La première configuration peut donc nécessiter le réseau, même en mode OFF. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepte une copie locale hors ligne.
+L'hôte doit posséder l'unique session CyInsightLib du processus et fournir le même runtime partagé à tous ses modules instrumentés. Cyphys réutilise les cibles de l'hôte ou un paquet CyInsightLib 0.1.1 installé ; sinon CMake récupère la révision fixée `bc844721f2c1be0d037cc506be4f7d0d921329a4` (étiquette `v0.1.1`) du dépôt public. La première configuration peut donc nécessiter le réseau, même en mode OFF. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepte une copie locale hors ligne.
 
 La bibliothèque n'ouvre aucun fichier et ne commence aucune frame applicative. Nommez vos threads et encadrez vos frames côté application ; rejoignez les producteurs avant d'arrêter la session. Consultez les données en direct hors du travail mesuré. Les portées commencent par `Cyphys/` ; les jauges indiquent les corps actifs, paires, manifolds et îlots.
 

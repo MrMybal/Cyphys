@@ -29,7 +29,7 @@ inline constexpr uint32_t kCyphysSimpleChunkFourCC = cyprisme::makeFourCC('C', '
 inline constexpr uint32_t kCyphysComplexChunkFourCC = cyprisme::makeFourCC('C', 'P', 'H', 'C');
 inline constexpr uint32_t kCyphysVisibilityChunkFourCC = cyprisme::makeFourCC('C', 'P', 'H', 'V');
 
-/// Cyprisme 0.4 and Cyphys share Cyngine's frame and unit (+X forward, +Y right, +Z up, cm): nothing is
+/// Cyprisme (since 0.4) and Cyphys share Cyngine's frame and unit (+X forward, +Y right, +Z up, cm): nothing is
 /// converted. These only change the type (CySkalyr's DVec3 <-> Cyphys' cyskalyr::DVec3) until Cyphys' public API
 /// uses CySkalyr's types.
 [[nodiscard]] inline cyskalyr::DVec3 toCyphysWorldPos(const cyskalyr::DVec3& p) noexcept {

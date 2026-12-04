@@ -1,6 +1,6 @@
-# Cyphys 0.3.1
+# Cyphys 0.4.0
 
-Version des sources : **0.3.1**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
+Version des sources : **0.4.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
 
 ## Disponible dans les sources
 
@@ -9,6 +9,17 @@ Version des sources : **0.3.1**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Coordonnées de grands mondes, grilles locales mobiles et sélection SIMD à l'exécution.
 - Systèmes de personnage, ragdoll, véhicule, tissus/cordes XPBD et fragmentation.
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
+- Suivi CyInsightLib optionnel du code de Cyphys (`CYPHYS_TRACE`, OFF par défaut).
+
+## Changements de la 0.4.0 : solveur et phase large plus rapides, suivi, dépendances Cyngine à jour
+
+- **Nécessite CySkalyr 0.11.1** (`find_package(CySkalyr 0.11.1)`) et par lui **CySokl 0.3.1**, en version statique ou partagée ; le pont Cyprisme est construit et testé avec **Cyprisme 0.6.1**. Avec un CySkalyr partagé, les bibliothèques chargées sont désormais `cyskalyr` 0.11 et `cysokl` 0.3 (leur SOVERSION a changé) : reconstruisez contre les nouveaux préfixes.
+- **Les résultats changent avec les réglages par défaut.** `SolverSettings::velocityIterations` vaut désormais 1 (au lieu de 6) et `allowedPenetration` 0,02 cm (au lieu de 0,2) : une pile de 16 couches ne s'enfonce plus de 3 cm, et chaque itération retirée économise environ un tiers de l'image (`docs/PerformanceVsJolt.md`). Pour garder les résultats de la 0.3.x, reprenez les anciennes valeurs ; les empreintes de régression sont calculées ainsi et ne changent pas.
+- **Solveur.** Les îlots d'au moins `SolverSettings::parallelIslandMinConstraints` contraintes (variétés de contact et articulations, 128 par défaut, nouveau champ) sont résolus par coloration de graphe, sur tous les workers ou sur un seul fil pour les îlots moyens ; le résultat est le même quel que soit le nombre de fils. Les contacts sont résolus quatre par quatre (SSE2, NEON ou scalaire, au bit près identique au build scalaire). `SubstepConstraintHooks` accepte des points d'entrée par sous-ensemble optionnels (`prepareSubset`, `warmStartSubset`, `solveVelocitySubset`, `positionsUpdatedSubset`, `finalizeSubset`) pour que les articulations d'une même couleur s'exécutent en parallèle.
+- **Collision.** Les paires de la phase large sont conservées d'un pas à l'autre et seuls les proxys qui ont bougé sont réinterrogés (même ensemble de paires) ; les arbres statiques sont reconstruits quand ils ont changé, les arbres dynamiques quand une feuille sur huit est sortie de sa boîte élargie ; l'arbre des paires et ceux des requêtes sont mis à jour en deux tâches ; les paires boîte-boîte mémorisent leur axe séparateur. `joint_grid` sur 8 fils : 13,9 → 2,7 ms ; `pyramid` : 12,8 → 2,2 ms.
+- **Suivi (optionnel).** `-DCYPHYS_TRACE=ON` instrumente le Runtime, le Cook, le pont et la CLI de Cyphys avec CyInsightLib 0.1.1 (dépôt public, fixé sur l'étiquette `v0.1.1`, commit `bc84472`) ; `cyphys_cli --trace=<fichier.cytrace> <commande>` écrit une capture. En mode OFF, par défaut, les macros disparaissent et aucun runtime n'est lié. Voir `docs/Tracing.md`.
+- **Banc de comparaison.** `bench/compare` mesure Cyphys face à Jolt Physics sur les mêmes scènes ; `docs/PerformanceVsJolt.md` montre où passe le temps.
+- Corrections trouvées en validant cette version : GCC refusait de compiler `src/dynamics/Solver.cpp` (un membre portant le nom de la lambda dont il prenait le type), et avec libstdc++ chaque pas faisait deux allocations sur le tas (deux lambdas passées à `parallelFor` capturaient 24 octets, plus que ce que `std::function` garde en place). Les deux sont corrigés ; `cyphys_zero_alloc_audit` passe à nouveau sous Linux.
 
 ## Changements de la 0.3.1 : correctif d'installation
 

@@ -1,6 +1,6 @@
-# Cyphys 0.3.1
+# Cyphys 0.4.0
 
-Source version: **0.3.1**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.4.0**. No Alpha, Beta or Stable designation is established for this version.
 
 ## Available in the source tree
 
@@ -9,6 +9,17 @@ Source version: **0.3.1**. No Alpha, Beta or Stable designation is established f
 - Large World Coordinates, moving local grids and runtime SIMD dispatch.
 - Character, ragdoll, vehicle, XPBD cloth/rope and fracture systems.
 - Optional integration with Cyprisme and a bilingual offline manual generated with CyDoc 0.2.0.
+- Optional CyInsightLib tracing of Cyphys' own code (`CYPHYS_TRACE`, OFF by default).
+
+## Changes in 0.4.0: faster solver and broad phase, tracing, Cyngine dependency update
+
+- **Requires CySkalyr 0.11.1** (`find_package(CySkalyr 0.11.1)`) and through it **CySokl 0.3.1**, in static or shared form; the Cyprisme bridge is built and tested with **Cyprisme 0.6.1**. With a shared CySkalyr, the libraries loaded are now `cyskalyr` 0.11 and `cysokl` 0.3 (their SOVERSION changed): rebuild against the new prefixes.
+- **Results change at default settings.** `SolverSettings::velocityIterations` is now 1 (was 6) and `allowedPenetration` 0.02 cm (was 0.2): a 16-layer stack no longer settles 3 cm, for about a third of the frame less per iteration removed (`docs/PerformanceVsJolt.md`). To keep the results of 0.3.x, set the former values; the regression fingerprints are computed that way and are unchanged.
+- **Solver.** Islands of at least `SolverSettings::parallelIslandMinConstraints` constraints (contact manifolds plus joints, 128 by default, new field) are solved with graph colouring, on every worker or on one thread for medium islands; the result is the same for any thread count. Contacts are solved four at a time (SSE2, NEON or scalar, bit-exact with the scalar build). `SubstepConstraintHooks` accepts optional subset hooks (`prepareSubset`, `warmStartSubset`, `solveVelocitySubset`, `positionsUpdatedSubset`, `finalizeSubset`) so that the joints of one colour run concurrently.
+- **Collision.** Broad-phase pairs are kept between steps and only the proxies that moved are queried again (same pair set); static trees are rebuilt when they changed, dynamic trees when one leaf in eight left its fat bounds; the pair and query trees are updated in two tasks; box-box pairs cache their separating axis. `joint_grid` at 8 threads: 13.9 → 2.7 ms; `pyramid`: 12.8 → 2.2 ms.
+- **Tracing (optional).** `-DCYPHYS_TRACE=ON` instruments Cyphys' own Runtime, Cook, bridge and CLI with CyInsightLib 0.1.1 (public repository, pinned to tag `v0.1.1`, commit `bc84472`); `cyphys_cli --trace=<file.cytrace> <command>` writes a capture. OFF, the default, compiles the macros out and links no runtime. See `docs/Tracing.md`.
+- **Comparison benchmark.** `bench/compare` measures Cyphys against Jolt Physics on the same scenes; `docs/PerformanceVsJolt.md` reports where the time goes.
+- Fixes found while validating this release: GCC refused to compile `src/dynamics/Solver.cpp` (a member named like the lambda whose type it held), and with libstdc++ each step made two heap allocations (two `parallelFor` lambdas captured 24 bytes, more than `std::function` keeps in place). Both are fixed; `cyphys_zero_alloc_audit` passes on Linux again.
 
 ## Changes in 0.3.1: installation fix
 

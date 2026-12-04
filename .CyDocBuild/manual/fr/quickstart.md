@@ -5,12 +5,12 @@ description: Compiler la bibliothèque et lancer une première simulation.
 section: Manuel
 order: 10
 parent: overview
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Prérequis {#requirements}
 
-Utilisez CMake 3.24 ou ultérieur et un compilateur C++20. Les préréglages Windows nécessitent Visual Studio 2022 avec les outils C++. Exécutez les commandes à la racine du dépôt avec CMake dans le PATH. Runtime et Cook ne téléchargent aucune dépendance tierce à la configuration ; ils trouvent CySokl 0.2 et CySkalyr 0.10 par `CMAKE_PREFIX_PATH`, par défaut dans les dépôts voisins `CySokl/build/install` et `CySkalyr/build/install`.
+Utilisez CMake 3.24 ou ultérieur et un compilateur C++20. Les préréglages Windows nécessitent Visual Studio 2022 avec les outils C++. Exécutez les commandes à la racine du dépôt avec CMake dans le PATH. Runtime et Cook ne téléchargent aucune dépendance tierce à la configuration ; ils trouvent CySokl 0.3.1 et CySkalyr 0.11.1 par `CMAKE_PREFIX_PATH`, par défaut dans les dépôts voisins `CySokl/build/install` et `CySkalyr/build/install`.
 
 ## Compiler sous Windows {#build}
 

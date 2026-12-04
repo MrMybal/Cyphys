@@ -5,7 +5,7 @@ description: Choose CMake targets and connect engine services.
 section: Manual
 order: 20
 parent: quickstart
-revision: 6
+revision: 7
 ---
 
 ## Install and consume {#cmake}
@@ -54,7 +54,7 @@ Adapt the relative path to your installation. A generic configuration can instea
 
 Configure Cyphys with `-DCYPHYS_TRACE=ON` to instrument its own libraries and CLI. CySokl, CySkalyr and Cyprisme are not instrumented by this option. Default OFF builds compile the macros out without evaluating their arguments and link no tracing runtime.
 
-The host owns the process's one CyInsightLib session and supplies the same shared runtime to all instrumented modules. Cyphys reuses host targets or an installed CyInsightLib 0.1.0 package; otherwise CMake retrieves pinned revision `fc67532b4e4d4a848820e537b594ccb003ef3895` from the private repository. First configuration can therefore need network access even in OFF mode. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepts an offline local checkout.
+The host owns the process's one CyInsightLib session and supplies the same shared runtime to all instrumented modules. Cyphys reuses host targets or an installed CyInsightLib 0.1.1 package; otherwise CMake retrieves pinned revision `bc844721f2c1be0d037cc506be4f7d0d921329a4` (tag `v0.1.1`) from the public repository. First configuration can therefore need network access even in OFF mode. `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` accepts an offline local checkout.
 
 The library opens no file and starts no application frame. Name threads and bracket frames in the application; join producers before stopping the session. Read live data outside measured work. Scope names start with `Cyphys/`; gauges report active bodies, pairs, manifolds and islands.
 

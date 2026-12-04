@@ -29,7 +29,7 @@ void check(bool cond, const char* expr, int line) {
 
 int main() {
     // 1. Version & handle ABI contracts
-    CHECK(std::strcmp(cyphys::versionString(), "0.3.1") == 0);
+    CHECK(std::strcmp(cyphys::versionString(), "0.4.0") == 0);
     CHECK(sizeof(cyphys::BodyId) == 8);
     CHECK(sizeof(cyphys::ShapeId) == 8);
     CHECK(sizeof(cyphys::ConstraintId) == 8);

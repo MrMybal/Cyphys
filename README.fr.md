@@ -9,7 +9,7 @@
     <td width="400" align="center" valign="middle"><strong>Cyphys</strong></td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.3.1</strong></a><br><sub>Sources C++20</sub></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.4.0</strong></a><br><sub>Sources C++20</sub></p>
     </td>
   </tr>
 </table>
@@ -18,7 +18,7 @@
 
 **Moteur physique 3D autonome en C++20** pour les développeurs de jeux, de moteurs et d’outils. Cyphys sépare la simulation, la préparation des formes et les intégrations optionnelles, sans dépendance graphique.
 
-> **0.3.1** — Consultez les [notes de version et limites](VERSION.fr.md). Aucun statut Alpha, Beta ou Stable n’est actuellement établi.
+> **0.4.0** — Consultez les [notes de version et limites](VERSION.fr.md). Aucun statut Alpha, Beta ou Stable n’est actuellement établi.
 
 ## Utiliser Cyphys
 
@@ -38,7 +38,7 @@ Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques e
 
 ## Installation
 
-Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook reposent sur [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.10 (les mathématiques de Cyngine) et [CySokl](https://github.com/MrMybal/CySokl) 0.2 (sa bibliothèque de fondation). CMake les trouve, dans cet ordre, dans `CYPHYS_CYSKALYR_PREFIX` (un préfixe qui contient les deux), dans `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, ou dans les préfixes d'installation des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `install-shared`, `install-linux`...). Les en-têtes CyInsightLib proviennent de l'hôte ou d'un paquet installé, sinon ils sont récupérés depuis son dépôt privé à une révision fixée (même lorsque le suivi est OFF).
+Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook reposent sur [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.11.1 (les mathématiques de Cyngine) et [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (sa bibliothèque de fondation). CMake les trouve, dans cet ordre, dans `CYPHYS_CYSKALYR_PREFIX` (un préfixe qui contient les deux), dans `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, ou dans les préfixes d'installation des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `install-shared`, `install-linux`...). Les en-têtes CyInsightLib proviennent de l'hôte ou d'un paquet installé, sinon ils sont récupérés depuis son [dépôt public](https://github.com/MrMybal/CyInsightLib) à une révision fixée (0.1.1) (même lorsque le suivi est OFF).
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git

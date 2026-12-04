@@ -10,7 +10,7 @@ endif()
 
 if(@CYPHYS_TRACE@)
     if(NOT TARGET CyInsightLib::CyInsightLib)
-        find_dependency(CyInsightLib 0.1.0 CONFIG)
+        find_dependency(CyInsightLib 0.1.1 CONFIG)
     endif()
     get_target_property(_cyphys_trace_type CyInsightLib::CyInsightLib TYPE)
     if(NOT _cyphys_trace_type STREQUAL "SHARED_LIBRARY")

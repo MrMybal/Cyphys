@@ -14,7 +14,7 @@ Place `--trace=...` immediately before the command. It also works with `cook`, `
 
 The default is `CYPHYS_TRACE=OFF`. Only the SDK headers are linked in that mode, macros and their arguments disappear, and Cyphys binaries have no dependency on the tracing runtime. Rebuild the library to change its mode; enabling tracing in a host cannot instrument a prebuilt OFF library.
 
-The integration first reuses the host's `CyInsightLib::Headers` and `CyInsightLib::CyInsightLib` targets, then tries an installed `CyInsightLib 0.1.0` package. Otherwise FetchContent retrieves the official private repository at revision `fc67532b4e4d4a848820e537b594ccb003ef3895`, as specified by the [integration guide](https://github.com/MrMybal/CyInsightLib/blob/main/docs/Integration.md). Use Git's credential manager, never credentials in URLs or CMake files. The first configuration can require network access even with tracing OFF.
+The integration first reuses the host's `CyInsightLib::Headers` and `CyInsightLib::CyInsightLib` targets, then tries an installed `CyInsightLib 0.1.1` package. Otherwise FetchContent retrieves the official public repository at revision `bc844721f2c1be0d037cc506be4f7d0d921329a4` (tag `v0.1.1`), as specified by the [integration guide](https://github.com/MrMybal/CyInsightLib/blob/main/docs/Integration.md). The first configuration can require network access even with tracing OFF.
 
 For an offline source checkout, set `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` to its absolute path. No dependency source is patched. FetchContent options are scoped to a function so they do not change the host's `BUILD_SHARED_LIBS` or instrument its other libraries.
 
@@ -52,7 +52,7 @@ Scope names start with `Cyphys/`. They cover world stepping, CCD, broad/narrow p
 
 ## Install and deploy
 
-The installed CMake package exposes `Cyphys_TRACE_ENABLED`. OFF packages require no CyInsightLib package at consumption time. ON packages resolve `CyInsightLib 0.1.0` with `find_dependency` unless the host already supplies its runtime target. Install the SDK separately with the same revision and compatible configuration; its exported targets are not bundled into Cyphys' package.
+The installed CMake package exposes `Cyphys_TRACE_ENABLED`. OFF packages require no CyInsightLib package at consumption time. ON packages resolve `CyInsightLib 0.1.1` with `find_dependency` unless the host already supplies its runtime target. Install the SDK separately with the same revision and compatible configuration; its exported targets are not bundled into Cyphys' package.
 
 Windows build executables and the installed CLI receive a copy of the shared tracing DLL beside them. A consuming application owns deployment of its one common DLL. Linux uses the SDK's shared library and application run path; Android packages one compatible shared runtime per ABI. Cross-platform tracing deployment must be exercised on each target.
 
