@@ -32,13 +32,29 @@
 
 namespace cmp {
 
+namespace {
+std::vector<BackendFactory>& extraBackends() {
+    static std::vector<BackendFactory> extras;
+    return extras;
+}
+} // namespace
+
+BackendRegistrar::BackendRegistrar(std::string name,
+                                   std::unique_ptr<Backend> (*make)(const EngineOptions&, std::string&)) {
+    extraBackends().push_back({std::move(name), make});
+}
+
 const std::vector<BackendFactory>& backendRegistry() {
-    static const std::vector<BackendFactory> factories = {
-        {"cyphys", makeCyphysBackend},
+    static const std::vector<BackendFactory> factories = [] {
+        std::vector<BackendFactory> f = {
+            {"cyphys", makeCyphysBackend},
 #if COMPARE_WITH_JOLT
-        {"jolt", makeJoltBackend},
+            {"jolt", makeJoltBackend},
 #endif
-    };
+        };
+        f.insert(f.end(), extraBackends().begin(), extraBackends().end());
+        return f;
+    }();
     return factories;
 }
 

@@ -121,7 +121,9 @@ constexpr size_t kVec3Bytes = 12;
 constexpr size_t kConvexFaceBytes = 12 + 4 + 4 + 4;
 constexpr size_t kMeshTriangleBytes = 4 + 4 + 4 + 1 + 1 + 2;
 constexpr size_t kUvBytes = 8;
-constexpr size_t kBvh8NodeBytes = 4 + 8 * (6 * 4 + 4);
+constexpr size_t kBvh8NodeBytes = 4 + 8 * (6 * 4 + 4); // version 2
+constexpr size_t kQuantizedBvh8NodeBytes = 2 * 3 * 8 * 2 + 8 * 4; // version 3
+static_assert(kQuantizedBvh8NodeBytes == sizeof(QuantizedBvh8Node));
 constexpr size_t kBvh4NodeBytes = 4 + 4 * (6 * 4 + 4);
 // Child transform (12 + 16) + userTag (4) + smallest child shape (5 B header + 4 B body).
 constexpr size_t kCompoundChildMinBytes = 12 + 16 + 4 + 5 + 4;
@@ -225,18 +227,19 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
             w.writeFloat(uv.u);
             w.writeFloat(uv.v);
         }
+        // BVH8: node count, grid (origin, exponents, one zero byte), then the quantised nodes.
         w.writeU32(static_cast<uint32_t>(s.bvh8Nodes().size()));
+        for (int a = 0; a < 3; ++a) w.writeFloat(s.bvh8Grid().origin[a]);
+        for (int a = 0; a < 3; ++a) w.writeU8(static_cast<uint8_t>(s.bvh8Grid().exponent[a]));
+        w.writeU8(0u);
         for (const auto& n : s.bvh8Nodes()) {
-            w.writeU32(n.childCount);
-            for (int k = 0; k < 8; ++k) {
-                w.writeFloat(n.minX[k]);
-                w.writeFloat(n.minY[k]);
-                w.writeFloat(n.minZ[k]);
-                w.writeFloat(n.maxX[k]);
-                w.writeFloat(n.maxY[k]);
-                w.writeFloat(n.maxZ[k]);
-                w.writeU32(n.childRef[k]);
+            for (int a = 0; a < 3; ++a) {
+                for (int k = 0; k < 8; ++k) w.writeU16(n.lower[a][k]);
             }
+            for (int a = 0; a < 3; ++a) {
+                for (int k = 0; k < 8; ++k) w.writeU16(n.upper[a][k]);
+            }
+            for (int k = 0; k < 8; ++k) w.writeU32(n.childRef[k]);
         }
         w.writeU32(static_cast<uint32_t>(s.bvh4Nodes().size()));
         for (const auto& n : s.bvh4Nodes()) {
@@ -285,6 +288,14 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
 /// Validates a BVH stored in pre-order (every internal child index is strictly greater than its
 /// parent's), with each internal node referenced exactly once, leaf ranges inside the triangle
 /// array and a depth that the fixed 128-entry traversal stacks of TriangleMeshShape can hold.
+inline uint32_t childCountOf(const QuantizedBvh8Node& n) noexcept {
+    return n.childCount();
+}
+template <typename Node>
+inline uint32_t childCountOf(const Node& n) noexcept {
+    return n.childCount;
+}
+
 template <typename Node, uint32_t Arity>
 [[nodiscard]] bool validateWideBvh(const std::vector<Node>& nodes, uint32_t triCount, uint32_t maxDepth, const char*& err) {
     if (nodes.empty()) {
@@ -304,15 +315,25 @@ template <typename Node, uint32_t Arity>
             err = "Unreachable BVH node";
             return false;
         }
-        if (n.childCount == 0 || n.childCount > Arity) {
+        const uint32_t childCount = childCountOf(n);
+        if (childCount == 0 || childCount > Arity) {
             err = "BVH node childCount out of range";
             return false;
         }
-        for (uint32_t c = 0; c < n.childCount; ++c) {
-            if (!cyskalyr::isFinite(n.minX[c]) || !cyskalyr::isFinite(n.minY[c]) || !cyskalyr::isFinite(n.minZ[c])
-                || !cyskalyr::isFinite(n.maxX[c]) || !cyskalyr::isFinite(n.maxY[c]) || !cyskalyr::isFinite(n.maxZ[c])) {
-                err = "Non-finite BVH bounds";
+        if constexpr (requires { n.slotsWellFormed(); }) {
+            if (!n.slotsWellFormed()) { // quantised node: any stored box is valid, the slots must be in order
+                err = "BVH node with a child after an unused slot";
                 return false;
+            }
+        }
+        for (uint32_t c = 0; c < childCount; ++c) {
+            if constexpr (requires { n.minX[c]; }) {
+                if (!cyskalyr::isFinite(n.minX[c]) || !cyskalyr::isFinite(n.minY[c]) || !cyskalyr::isFinite(n.minZ[c])
+                    || !cyskalyr::isFinite(n.maxX[c]) || !cyskalyr::isFinite(n.maxY[c])
+                    || !cyskalyr::isFinite(n.maxZ[c])) {
+                    err = "Non-finite BVH bounds";
+                    return false;
+                }
             }
             const uint32_t ref = n.childRef[c];
             if (Bvh8Node::isLeaf(ref)) {
@@ -343,7 +364,7 @@ template <typename Node, uint32_t Arity>
     return true;
 }
 
-ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
+ShapeResult readShapeBody(ByteReader& r, uint32_t depth, uint32_t version) {
     if (depth > kCyphysMaxCompoundDepth) {
         return corrupt("CompoundShape nesting too deep");
     }
@@ -447,7 +468,7 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
                 || !(qLenSq > 0.9f && qLenSq < 1.1f)) {
                 return corrupt("Invalid Compound child transform");
             }
-            auto childRes = readShapeBody(r, depth + 1u);
+            auto childRes = readShapeBody(r, depth + 1u, version);
             if (!childRes.ok()) return childRes;
             children[i].shape = std::move(childRes.value);
         }
@@ -483,10 +504,25 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
         for (uint32_t i = 0; i < uvCount; ++i) {
             if (!r.readFloat(uvs[i].u) || !r.readFloat(uvs[i].v)) return corrupt("Truncated TriangleMesh UVs");
         }
+        // Version 2 stores the BVH8 with float bounds, version 3 quantised.
+        const bool floatBvh8 = version < 3u;
         uint32_t n8Count = 0;
-        if (!r.readCount(n8Count, kBvh8NodeBytes)) return corrupt("Truncated/oversized BVH8 node count");
-        std::vector<Bvh8Node> bvh8(n8Count);
-        for (uint32_t i = 0; i < n8Count; ++i) {
+        if (!r.readCount(n8Count, floatBvh8 ? kBvh8NodeBytes : kQuantizedBvh8NodeBytes)) {
+            return corrupt("Truncated/oversized BVH8 node count");
+        }
+        std::vector<Bvh8Node> bvh8(floatBvh8 ? n8Count : 0u);
+        std::vector<QuantizedBvh8Node> quantized8(floatBvh8 ? 0u : n8Count);
+        Bvh8Grid grid8{};
+        if (!floatBvh8) {
+            uint8_t e[3] = {}, pad = 0;
+            if (!r.readFloat(grid8.origin[0]) || !r.readFloat(grid8.origin[1]) || !r.readFloat(grid8.origin[2])
+                || !r.readU8(e[0]) || !r.readU8(e[1]) || !r.readU8(e[2]) || !r.readU8(pad)) {
+                return corrupt("Truncated BVH8 grid");
+            }
+            for (int a = 0; a < 3; ++a) grid8.exponent[a] = static_cast<int8_t>(e[a]);
+            if (!grid8.valid() || pad != 0u) return corrupt("Invalid BVH8 grid");
+        }
+        for (uint32_t i = 0; floatBvh8 && i < n8Count; ++i) {
             if (!r.readU32(bvh8[i].childCount)) return corrupt("Truncated BVH8 nodes");
             for (int k = 0; k < 8; ++k) {
                 if (!r.readFloat(bvh8[i].minX[k]) || !r.readFloat(bvh8[i].minY[k]) || !r.readFloat(bvh8[i].minZ[k])
@@ -495,6 +531,18 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
                     return corrupt("Truncated BVH8 nodes");
                 }
             }
+        }
+        for (uint32_t i = 0; !floatBvh8 && i < n8Count; ++i) {
+            QuantizedBvh8Node& n = quantized8[i];
+            bool read = true;
+            for (int a = 0; a < 3; ++a) {
+                for (int k = 0; read && k < 8; ++k) read = r.readU16(n.lower[a][k]);
+            }
+            for (int a = 0; a < 3; ++a) {
+                for (int k = 0; read && k < 8; ++k) read = r.readU16(n.upper[a][k]);
+            }
+            for (int k = 0; read && k < 8; ++k) read = r.readU32(n.childRef[k]);
+            if (!read) return corrupt("Truncated BVH8 nodes");
         }
         uint32_t n4Count = 0;
         if (!r.readCount(n4Count, kBvh4NodeBytes)) return corrupt("Truncated/oversized BVH4 node count");
@@ -510,10 +558,19 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth) {
             }
         }
         const char* err = nullptr;
-        if (!validateWideBvh<Bvh8Node, 8>(bvh8, tCount, kMaxBvh8Depth, err)) return corrupt(err);
+        if (floatBvh8) {
+            if (!validateWideBvh<Bvh8Node, 8>(bvh8, tCount, kMaxBvh8Depth, err)) return corrupt(err);
+        } else if (!validateWideBvh<QuantizedBvh8Node, 8>(quantized8, tCount, kMaxBvh8Depth, err)) {
+            return corrupt(err);
+        }
         if (!validateWideBvh<Bvh4Node, 4>(bvh4, tCount, kMaxBvh4Depth, err)) return corrupt(err);
-        out = std::make_shared<TriangleMeshShape>(
-            std::move(verts), std::move(tris), std::move(uvs), std::move(bvh8), std::move(bvh4), bounds);
+        if (floatBvh8) {
+            out = std::make_shared<TriangleMeshShape>(
+                std::move(verts), std::move(tris), std::move(uvs), std::move(bvh8), std::move(bvh4), bounds);
+        } else {
+            out = std::make_shared<TriangleMeshShape>(
+                std::move(verts), std::move(tris), std::move(uvs), std::move(quantized8), grid8, std::move(bvh4), bounds);
+        }
         break;
     }
     case ShapeType::HeightField: {
@@ -565,16 +622,16 @@ ShapeResult deserializeShapeImpl(const uint8_t* data, size_t size) {
     if (magic != kCyphysMagic) {
         return corrupt("Invalid .cyphys magic");
     }
-    if (version != kCyphysFormatVersion) {
+    if (version < kCyphysOldestReadableVersion || version > kCyphysFormatVersion) {
         if (version == 1u) {
             return ShapeResult::Error(StatusCode::UnsupportedVersion,
                 ".cyphys version 1 (Y up, metres, Cyphys 0.1) is no longer read: cook the asset again for "
-                "version 2 (+X forward, +Z up, centimetres)");
+                "the current version (+X forward, +Z up, centimetres)");
         }
         return ShapeResult::Error(StatusCode::UnsupportedVersion,
-            "Unsupported .cyphys version " + std::to_string(version) + " (this build reads version 2)");
+            "Unsupported .cyphys version " + std::to_string(version) + " (this build reads versions 2 and 3)");
     }
-    auto res = readShapeBody(r, 0u);
+    auto res = readShapeBody(r, 0u, version);
     if (res.ok() && r.remaining() != 0) {
         return corrupt("Trailing bytes after .cyphys shape payload");
     }

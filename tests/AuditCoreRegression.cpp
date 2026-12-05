@@ -6,11 +6,13 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -179,6 +181,292 @@ void testSnapshotTripleBuffer() {
     CHECK(reads.load() > 0);
     const ReadSnapshotView last = storage.readSnapshot();
     CHECK(last.stepIndex == 20000 && last.count == ids.size());
+}
+
+// ---------------------------------------------------------------------------------------------
+// 4b. A step goes through the bodies that can move, not through every slot: the list of moving bodies, the
+//     islands, the CCD and the snapshot must be what a walk over every slot gives.
+// ---------------------------------------------------------------------------------------------
+uint32_t nextRandom(uint64_t& state) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return static_cast<uint32_t>(state >> 33);
+}
+
+template <typename T>
+bool sameBits(const T& a, const T& b) {
+    return std::memcmp(&a, &b, sizeof(T)) == 0;
+}
+
+/// Entries of a snapshot that differ from the storage, plus one when the count or the order is wrong.
+size_t snapshotErrors(const ReadSnapshotView& view, const BodyStorage& storage) {
+    size_t errors = view.count != storage.activeCount() ? 1u : 0u;
+    uint32_t previousSlot = 0;
+    for (size_t k = 0; k < view.count; ++k) {
+        const BodyTransformSnapshot& e = view.data[k];
+        bool same = storage.isValid(e.id) && (k == 0 || e.id.index > previousSlot);
+        previousSlot = e.id.index;
+        if (same) {
+            const uint32_t i = e.id.index;
+            same = sameBits(storage.positionAt(i), e.position) && sameBits(storage.rotationAt(i), e.rotation)
+                && sameBits(storage.linearVelocityAt(i), e.linearVelocity) && (storage.sleeping[i] != 0) == e.sleeping;
+        }
+        errors += same ? 0u : 1u;
+    }
+    return errors;
+}
+
+void testMovingBodyList() {
+    BodyStorage storage(16);
+    uint64_t rng = 0x1234567ull;
+    std::vector<BodyId> ids;
+    for (int i = 0; i < 517; ++i) { // not a multiple of the 64 slots scanned at a time
+        BodyDesc d;
+        const uint32_t r = nextRandom(rng) % 10;
+        d.motionType = r == 0 ? MotionType::Static : (r == 1 ? MotionType::Kinematic : MotionType::Dynamic);
+        ids.push_back(storage.allocate(d));
+    }
+    std::vector<uint32_t> moving;
+    std::vector<uint32_t> expected;
+    std::vector<ContactManifold> manifolds;
+    std::vector<std::pair<uint32_t, uint32_t>> joints;
+    std::vector<Island> islandsEverySlot;
+    std::vector<Island> islandsMoving;
+    IslandBuilder everySlot;
+    IslandBuilder movingOnly;
+    for (int round = 0; round < 6; ++round) {
+        // From every dynamic body awake to every one asleep; a few bodies destroyed on the way.
+        if (round == 2) {
+            for (int k = 0; k < 40; ++k) (void)storage.destroy(ids[nextRandom(rng) % ids.size()]);
+        }
+        for (uint32_t i = 0; i < storage.slotCount(); ++i) {
+            if (storage.alive[i] != 0 && storage.motionType[i] == MotionType::Dynamic) {
+                storage.sleeping[i] = nextRandom(rng) % 100 < static_cast<uint32_t>(round * 20) ? 1 : 0;
+            }
+        }
+        expected.clear();
+        std::vector<uint32_t> aliveSlots;
+        for (uint32_t i = 0; i < storage.slotCount(); ++i) {
+            if (storage.alive[i] == 0) continue;
+            aliveSlots.push_back(i);
+            if (storage.motionType[i] == MotionType::Kinematic
+                || (storage.motionType[i] == MotionType::Dynamic && storage.sleeping[i] == 0)) {
+                expected.push_back(i);
+            }
+        }
+        storage.collectMoving(moving);
+        CHECK(moving == expected);
+
+        // Islands: a few contacts and joints (the sleeping bodies they touch are merged in slot order with the
+        // moving ones), then many (every slot is visited, as without the list).
+        const size_t contactCount = round % 2 == 0 ? 8 : 150;
+        const size_t jointCount = round % 2 == 0 ? 2 : 40;
+        manifolds.clear();
+        joints.clear();
+        for (size_t k = 0; k < contactCount; ++k) {
+            ContactManifold m;
+            m.indexA = aliveSlots[nextRandom(rng) % aliveSlots.size()];
+            m.indexB = aliveSlots[nextRandom(rng) % aliveSlots.size()];
+            if (m.indexA == m.indexB) continue;
+            m.bodyA = storage.idAt(m.indexA);
+            m.bodyB = storage.idAt(m.indexB);
+            m.pointCount = 1;
+            m.isTrigger = nextRandom(rng) % 8 == 0;
+            manifolds.push_back(m);
+        }
+        for (size_t k = 0; k < jointCount; ++k) {
+            const uint32_t a = aliveSlots[nextRandom(rng) % aliveSlots.size()];
+            const uint32_t b = aliveSlots[nextRandom(rng) % aliveSlots.size()];
+            if (a != b) joints.emplace_back(a, b);
+        }
+        const size_t countEverySlot = everySlot.build(storage, manifolds, joints, islandsEverySlot);
+        const size_t countMoving = movingOnly.build(storage, manifolds, joints, islandsMoving, &moving);
+        CHECK(countEverySlot == countMoving);
+        bool sameIslands = countEverySlot == countMoving;
+        for (size_t i = 0; sameIslands && i < countEverySlot; ++i) {
+            const Island& a = islandsEverySlot[i];
+            const Island& b = islandsMoving[i];
+            sameIslands = a.bodyIndices == b.bodyIndices && a.manifoldIndices == b.manifoldIndices
+                && a.constraintIndices == b.constraintIndices && a.allSleeping == b.allSleeping
+                && a.touchesMovingKinematic == b.touchesMovingKinematic && sameBits(a.origin, b.origin);
+        }
+        CHECK(sameIslands);
+    }
+}
+
+void testSnapshotOfChangedBodies() {
+    // The storage alone: the slots changed are listed, bodies come and go, and the reader takes a snapshot every
+    // step, then every few steps, then after longer than the lists kept for the buffers that lag behind.
+    BodyStorage storage(16);
+    uint64_t rng = 0x777ull;
+    std::vector<BodyId> ids;
+    for (int i = 0; i < 300; ++i) {
+        BodyDesc d;
+        d.transform.translation = {static_cast<double>(i), 0.0, 0.0};
+        ids.push_back(storage.allocate(d));
+    }
+    std::vector<uint32_t> changed;
+    size_t errors = 0;
+    size_t reads = 0;
+    for (uint64_t step = 1; step <= 600; ++step) {
+        changed.clear();
+        const uint32_t touched = step % 50 == 0 ? 200u : nextRandom(rng) % 6;
+        for (uint32_t k = 0; k < touched; ++k) {
+            const BodyId id = ids[nextRandom(rng) % ids.size()];
+            if (!storage.isValid(id)) continue;
+            storage.setPositionAt(id.index, {static_cast<double>(step), static_cast<double>(k), 1.0});
+            storage.setLinearVelocityAt(id.index, {static_cast<float>(step), 0.0f, 0.0f});
+            storage.sleeping[id.index] = static_cast<uint8_t>(step & 1u);
+            changed.push_back(id.index);
+        }
+        if (step % 37 == 0) {
+            const size_t pick = nextRandom(rng) % ids.size();
+            (void)storage.destroy(ids[pick]);
+            if (step % 74 == 0) ids[pick] = storage.allocate(BodyDesc{});
+        }
+        storage.publishSnapshot(step, changed);
+        const uint64_t phase = (step / 100) % 3;
+        const uint64_t every = phase == 0 ? 1u : (phase == 1 ? 3u : 11u);
+        if (step % every == 0) {
+            const ReadSnapshotView view = storage.readSnapshot();
+            errors += snapshotErrors(view, storage) + (view.stepIndex != step ? 1u : 0u);
+            ++reads;
+        }
+    }
+    CHECK(errors == 0);
+    CHECK(reads > 100);
+
+    // The world: bodies at rest and asleep, then moved, woken, retyped, created and destroyed through the API,
+    // pushed by a kinematic body, or written behind the world's back through bodies().
+    SerialJobSystem serial;
+    PhysicsWorldConfig cfg;
+    cfg.jobSystem = &serial;
+    PhysicsWorld world(cfg);
+    BodyDesc ground;
+    ground.motionType = MotionType::Static;
+    ground.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{3000.0f, 3000.0f, 100.0f});
+    ground.transform.translation = {0.0, 0.0, -100.0};
+    (void)world.createBody(ground);
+    auto box = std::make_shared<BoxShape>(cyskalyr::Vec3{25.0f, 25.0f, 25.0f});
+    std::vector<BodyId> boxes;
+    for (int i = 0; i < 144; ++i) {
+        BodyDesc d;
+        d.shape = box;
+        d.transform.translation = {(i % 12 - 6) * 120.0, (i / 12 - 6) * 120.0, 25.2};
+        boxes.push_back(world.createBody(d));
+    }
+    BodyDesc pusher;
+    pusher.motionType = MotionType::Kinematic;
+    pusher.shape = box;
+    pusher.transform.translation = {-900.0, 0.0, 25.0};
+    pusher.linearVelocity = {200.0f, 0.0f, 0.0f};
+    (void)world.createBody(pusher);
+
+    const PhysicsWorld& constWorld = world;
+    size_t worldErrors = 0;
+    size_t asleepSeen = 0;
+    for (int frame = 0; frame < 420; ++frame) {
+        if (frame >= 90 && frame % 5 == 0) {
+            const size_t pick = nextRandom(rng) % boxes.size();
+            const BodyId id = boxes[pick];
+            switch (nextRandom(rng) % 7) {
+            case 0: world.applyImpulse(id, {0.0f, 0.0f, 4.0f}); break;
+            case 1: {
+                cyskalyr::WorldRigidTransform tf = world.getBodyTransform(id);
+                tf.translation.z += 40.0;
+                world.setBodyTransform(id, tf);
+                break;
+            }
+            case 2: world.setBodyMotionType(id, (nextRandom(rng) & 1u) != 0 ? MotionType::Static : MotionType::Dynamic); break;
+            case 3: {
+                const cyskalyr::WorldRigidTransform tf = world.getBodyTransform(id);
+                (void)world.destroyBody(id);
+                BodyDesc d;
+                d.shape = box;
+                d.transform.translation = tf.translation + cyskalyr::DVec3{0.0, 0.0, 60.0};
+                boxes[pick] = world.createBody(d);
+                break;
+            }
+            case 4: world.wakeBody(id); break;
+            case 5: world.setBodyLinearVelocity(id, {90.0f, 0.0f, 0.0f}); break;
+            default: world.bodies().sleeping[id.index] = world.isBodySleeping(id) ? 0 : 1; break;
+            }
+        }
+        world.step(1.0f / 60.0f);
+        if ((frame / 40) % 2 == 0 || frame % 3 == 0) {
+            const ReadSnapshotView view = world.readSnapshot();
+            worldErrors += snapshotErrors(view, constWorld.bodies()) + (view.stepIndex != world.stepCount() ? 1u : 0u);
+        }
+        if (frame == 89) {
+            for (const BodyId id : boxes) asleepSeen += world.isBodySleeping(id) ? 1u : 0u;
+        }
+    }
+    CHECK(worldErrors == 0);
+    CHECK(asleepSeen >= boxes.size() - 12); // all asleep when the changes began, but the row the pusher goes through
+}
+
+void testCcdThroughMovingBodies() {
+    // Heavy bullets wake light sleeping slabs, which carry on and hit other sleeping slabs within the same call.
+    // In the first world, the CCD visits every slot; in the second, the moving bodies only, plus those it wakes.
+    SerialJobSystem serial;
+    PhysicsWorldConfig cfg;
+    cfg.jobSystem = &serial;
+    PhysicsWorld worlds[2] = {PhysicsWorld(cfg), PhysicsWorld(cfg)};
+    std::vector<BodyId> bullets;
+    std::vector<BodyId> nearSlabs;
+    std::vector<BodyId> farSlabs;
+    auto slab = std::make_shared<BoxShape>(cyskalyr::Vec3{2.0f, 30.0f, 30.0f});
+    auto ball = std::make_shared<SphereShape>(5.0f);
+    for (PhysicsWorld& world : worlds) {
+        bullets.clear();
+        nearSlabs.clear();
+        farSlabs.clear();
+        for (int row = 0; row < 6; ++row) {
+            const double y = row * 200.0;
+            BodyDesc target;
+            target.shape = slab;
+            target.enableCcd = true;
+            target.transform.translation = {260.0, y, 0.0};
+            farSlabs.push_back(world.createBody(target)); // a slot before the bullet's
+            BodyDesc bullet;
+            bullet.shape = ball;
+            bullet.enableCcd = true;
+            bullet.massOverride = 50.0f;
+            bullet.linearVelocity = {30000.0f, 0.0f, 0.0f};
+            bullet.transform.translation = {0.0, y, 0.0};
+            bullets.push_back(world.createBody(bullet));
+            target.transform.translation = {100.0, y, 0.0};
+            nearSlabs.push_back(world.createBody(target)); // a slot after the bullet's: visited once woken
+        }
+        for (const BodyId id : nearSlabs) world.bodies().sleeping[id.index] = 1;
+        for (const BodyId id : farSlabs) world.bodies().sleeping[id.index] = 1;
+    }
+    const CcdSystem ccd;
+    const CcdSettings settings;
+    std::vector<CcdImpact> impacts[2];
+    std::vector<uint32_t> moving;
+    std::vector<uint32_t> woken;
+    ccd.resolveFastBodies(worlds[0].bodies(), worlds[0].queries(), 1.0f / 60.0f, settings, &impacts[0]);
+    worlds[1].bodies().collectMoving(moving);
+    CHECK(moving.size() == bullets.size());
+    ccd.resolveFastBodies(worlds[1].bodies(), worlds[1].queries(), 1.0f / 60.0f, settings, &impacts[1], &moving, &woken);
+
+    const BodyStorage& a = std::as_const(worlds[0]).bodies();
+    const BodyStorage& b = std::as_const(worlds[1]).bodies();
+    bool same = a.slotCount() == b.slotCount() && impacts[0].size() == impacts[1].size();
+    for (uint32_t i = 0; same && i < a.slotCount(); ++i) {
+        same = sameBits(a.positionAt(i), b.positionAt(i)) && sameBits(a.linearVelocityAt(i), b.linearVelocityAt(i))
+            && a.sleeping[i] == b.sleeping[i];
+    }
+    for (size_t k = 0; same && k < impacts[0].size(); ++k) {
+        same = impacts[0][k].movingBody == impacts[1][k].movingBody && impacts[0][k].hitBody == impacts[1][k].hitBody
+            && impacts[0][k].toi == impacts[1][k].toi;
+    }
+    CHECK(same);
+    // The chain did happen: the near slabs were woken by the bullets, the far ones by the near slabs.
+    size_t farAwake = 0;
+    for (const BodyId id : farSlabs) farAwake += a.sleeping[id.index] == 0 ? 1u : 0u;
+    CHECK(farAwake == farSlabs.size());
+    CHECK(woken.size() == nearSlabs.size() + farSlabs.size());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -495,6 +783,9 @@ int main() {
     testMat3Inverse();
     testSmallBodyRotatesAndCom();
     testSnapshotTripleBuffer();
+    testMovingBodyList();
+    testSnapshotOfChangedBodies();
+    testCcdThroughMovingBodies();
     testInvalidDt();
     testContactEvents();
     testCollisionExclusion();

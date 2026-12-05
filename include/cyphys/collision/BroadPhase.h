@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstdint>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -183,7 +182,7 @@ public:
 
     /// One byte per pair of the last computeOverlappingPairs result (same order), kept with the pair from step
     /// to step while it lasts and 0 for a new pair: the narrow phase stores its separating-axis cache there.
-    [[nodiscard]] uint8_t* pairCacheData() noexcept { return pairCache_.data(); }
+    [[nodiscard]] uint32_t* pairCacheData() noexcept { return pairCache_.data(); }
 
     /// Rebuilds the trees of the non-dynamic layers (Static, QueryOnly, Visibility) that changed enough
     /// since their last rebuild: one insertion or removal in eight leaves, or any change with `force`.
@@ -229,7 +228,20 @@ private:
     std::array<Dbvt, static_cast<size_t>(BroadPhaseLayer::Count)> trees_;
     /// Insertions and removals since the tree was last rebuilt, per layer.
     std::array<size_t, static_cast<size_t>(BroadPhaseLayer::Count)> changesSinceRebuild_{};
-    std::unordered_map<uint64_t, ProxyEntry> proxyMap_;
+    /// Indexed by body slot (BodyId::index); a slot holds the proxy of the id with its generation (0: none).
+    struct ProxySlot {
+        ProxyEntry entry{};
+        uint32_t generation = 0;
+    };
+    std::vector<ProxySlot> proxies_;
+    [[nodiscard]] ProxyEntry* findProxy(BodyId id) noexcept {
+        return (id.index < proxies_.size() && id.generation != 0 && proxies_[id.index].generation == id.generation)
+            ? &proxies_[id.index].entry : nullptr;
+    }
+    [[nodiscard]] const ProxyEntry* findProxy(BodyId id) const noexcept {
+        return (id.index < proxies_.size() && id.generation != 0 && proxies_[id.index].generation == id.generation)
+            ? &proxies_[id.index].entry : nullptr;
+    }
     std::vector<DynamicProxy> dynamicProxies_;
     uint32_t inactiveDynamicCount_ = 0;
 
@@ -240,11 +252,11 @@ private:
 
     // Persistent pairs: the last result, and the proxies changed since (by BodyId index).
     std::vector<BroadPhasePair> pairs_;
-    std::vector<uint8_t> pairCache_;
+    std::vector<uint32_t> pairCache_;
     std::vector<BroadPhasePair> freshPairs_;
     std::vector<BroadPhasePair> oldPairs_;
-    std::vector<uint8_t> oldCache_;
-    std::vector<uint8_t> cacheScratch_;
+    std::vector<uint32_t> oldCache_;
+    std::vector<uint32_t> cacheScratch_;
     std::vector<uint8_t> pairDirty_;
     std::vector<BodyId> pairDirtyList_;
     /// Set by the first computeOverlappingPairs: a broad phase that never searches pairs tracks nothing.

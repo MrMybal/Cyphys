@@ -101,11 +101,14 @@ struct ConvexDistanceResult {
 
 /// Signed distance between two convex proxies built with fromShapeCore / fromPoints. Uses GJK on cores and
 /// falls back to EPA on full supports when the cores intersect. Returns false when separated by more than
-/// maxDistance (maxDistance >= 0) or on fully degenerate input.
+/// maxDistance (maxDistance >= 0) or on fully degenerate input. When the cores do not intersect,
+/// `separatingDirection` (optional) receives the unit direction from a to b that GJK ended on: the supports of
+/// the two cores along it are at least as far apart as the distance GJK measured or bounded.
 [[nodiscard]] bool convexSignedDistance(
     const GjkConvex& a,
     const GjkConvex& b,
     float maxDistance,
-    ConvexDistanceResult& out) noexcept;
+    ConvexDistanceResult& out,
+    cyskalyr::Vec3* separatingDirection = nullptr) noexcept;
 
 } // namespace cyphys

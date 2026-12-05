@@ -3,6 +3,7 @@
 #include "cyphys/collision/NarrowPhase.h"
 #include "cyphys/core/JobSystem.h"
 #include "cyphys/dynamics/BodyStorage.h"
+#include "cyphys/dynamics/InertiaTensor.h"
 #include "cyphys/dynamics/IslandBuilder.h"
 
 #include <atomic>
@@ -62,32 +63,42 @@ struct Softness {
     return Softness{omega / a1, a2 * a3, a3};
 }
 
-/// Compact per-step solver state of one body (gathered from BodyStorage once per step, scattered back at the end).
-/// Velocities are those of the center of mass; dp / dq are the COM displacement and rotation accumulated since the
-/// beginning of the step. The world inverse inertia is frozen for the whole step.
-struct SolverBody {
+/// Per-step solver state of one body that every constraint sweep reads and writes (gathered from BodyStorage once
+/// per step, scattered back at the end): the velocities of the center of mass, the inverse mass and the world
+/// inverse inertia, frozen for the whole step, on one cache line. What only the integrations and the position
+/// updates touch is in SolverBodyMotion, at the same index of a second array.
+struct alignas(64) SolverBody {
     cyskalyr::Vec3 v = cyskalyr::Vec3::zero();
     float invMass = 0.0f;
     cyskalyr::Vec3 w = cyskalyr::Vec3::zero();
     float linearDampingFactor = 1.0f;
-    cyskalyr::Mat3 invI = cyskalyr::Mat3::zero();
+    SymMat3 invI = SymMat3::zero();
     float angularDampingFactor = 1.0f;
+    float reserved = 0.0f;
+};
+static_assert(sizeof(SolverBody) == 64, "a solver body is one cache line");
+
+/// The rest of the solver state of a body: dp / dq are the COM displacement and rotation accumulated since the
+/// beginning of the step.
+struct SolverBodyMotion {
     cyskalyr::Vec3 dp = cyskalyr::Vec3::zero();
-    cyskalyr::Quat dq = cyskalyr::Quat::identity();
     /// Accumulated rotation vector sum(w * h) since the start of the step (linearised contact separation update:
     /// exact for rolling round shapes, whose contact point is not a material point).
     cyskalyr::Vec3 dtheta = cyskalyr::Vec3::zero();
     /// Per-substep velocity increments from gravity and external forces / torques.
     cyskalyr::Vec3 dv = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 dw = cyskalyr::Vec3::zero();
+    cyskalyr::Quat dq = cyskalyr::Quat::identity();
 };
 
-/// Per-island context handed to constraint hooks (joints). `bodies[k]` is the solver state of island.bodyIndices[k];
-/// `bodyToLocal[slot]` maps a body slot to k for every dynamic body of this island (undefined for other slots).
+/// Per-island context handed to constraint hooks (joints). `bodies[k]` and `motions[k]` are the solver state of
+/// island.bodyIndices[k]; `bodyToLocal[slot]` maps a body slot to k for every dynamic body of this island
+/// (undefined for other slots).
 struct IslandSolveContext {
     const Island* island = nullptr;
     BodyStorage* storage = nullptr;
     SolverBody* bodies = nullptr;
+    SolverBodyMotion* motions = nullptr;
     const uint32_t* bodyToLocal = nullptr;
     const SolverSettings* settings = nullptr;
     float dt = 0.0f;
@@ -151,38 +162,51 @@ public:
     void clearWarmStartCache();
 
     /// Number of contact points currently cached for warm starting (diagnostics / tests).
-    [[nodiscard]] size_t warmStartEntryCount() const noexcept { return warmOccupied_; }
-    [[nodiscard]] size_t warmStartCapacity() const noexcept { return warmTable_.size(); }
+    [[nodiscard]] size_t warmStartEntryCount() const noexcept { return warm_.pointCount; }
+    /// Number of contact points the cache holds without allocating.
+    [[nodiscard]] size_t warmStartCapacity() const noexcept { return warm_.points.size(); }
 
     struct ContactConstraint;
     struct LargeIslandState;
 
 private:
-    struct WarmSlot {
+    // Warm-start cache: the impulses of the contact points of the last steps, kept per body pair. Pairs are
+    // sorted by (bodyA, bodyB) and the points of a pair by feature id, so a step reads and writes the cache in
+    // the order of its manifolds (the broad phase sorts the pairs the same way) instead of hashing every point.
+    struct WarmPair {
         uint64_t bodyA = 0;
         uint64_t bodyB = 0;
+        uint32_t begin = 0; // first point
+        uint32_t count = 0;
+    };
+    struct WarmPoint {
+        uint64_t lastStep = 0;
         uint32_t featureId = 0;
-        uint32_t state = 0; // 0 = empty, 1 = occupied
         float normalImpulse = 0.0f;
         float tangentImpulse1 = 0.0f;
         float tangentImpulse2 = 0.0f;
         /// Substep length the impulses were computed with (impulses are rescaled when it changes).
         float substepDt = 0.0f;
-        uint64_t lastStep = 0;
+    };
+    struct WarmStore {
+        std::vector<WarmPair> pairs;
+        std::vector<WarmPoint> points;
+        size_t pairCount = 0;
+        size_t pointCount = 0;
+    };
+    /// A slice of the manifold list and the cached pairs with the same keys, merged by one task.
+    struct WarmChunk {
+        uint32_t seqBegin = 0, seqEnd = 0; // manifolds
+        uint32_t oldBegin = 0, oldEnd = 0; // pairs of the cache
+        uint32_t pairOffset = 0, pointOffset = 0; // where the chunk writes
+        uint32_t pairsOut = 0, pointsOut = 0;
+        uint32_t pairFinal = 0, pointFinal = 0; // where its output ends up
     };
 
-    [[nodiscard]] static size_t hashWarmKey(uint64_t bodyA, uint64_t bodyB, uint32_t featureId) noexcept {
-        uint64_t h = bodyA ^ (bodyB * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(featureId) * 0xBF58476D1CE4E5B9ull);
-        h ^= h >> 31;
-        h *= 0x94D049BB133111EBull;
-        h ^= h >> 29;
-        return static_cast<size_t>(h);
-    }
-
-    [[nodiscard]] uint32_t findWarmSlot(uint64_t bodyA, uint64_t bodyB, uint32_t featureId) const noexcept;
-    void insertWarmSlot(std::vector<WarmSlot>& table, const WarmSlot& value) noexcept;
-    void upsertWarmSlot(const WarmSlot& value) noexcept;
-    void rebuildWarmTable(size_t newCapacity, uint64_t stepIndex, bool evictStale);
+    void warmLookup(std::vector<ContactManifold>& manifolds, float h, uint64_t stepIndex, IJobSystem& jobSystem);
+    void warmWriteBack(const std::vector<ContactManifold>& manifolds, uint64_t stepIndex, IJobSystem& jobSystem);
+    [[nodiscard]] bool warmMergeChunk(ContactManifold* manifolds, const uint32_t* order, WarmChunk& chunk,
+                                      WarmPair* outPairs, WarmPoint* outPoints, float h, uint64_t stepIndex) noexcept;
 
     void solveSingleIsland(
         BodyStorage& bodies,
@@ -207,17 +231,22 @@ private:
         LargeIslandState& state,
         IJobSystem* jobSystem);
 
-    std::vector<WarmSlot> warmTable_;
-    std::vector<WarmSlot> warmScratch_;
-    size_t warmOccupied_ = 0;
-    /// Warm-table slot found for manifold point (4 * manifoldIndex + point), or kInvalidIndex.
+    WarmStore warm_;
+    /// The cache of the step being prepared, then the previous one.
+    WarmStore warmNext_;
+    /// Output of the chunks before they are packed (several tasks only).
+    WarmStore warmStage_;
+    std::vector<WarmChunk> warmChunks_;
+    /// Cache point of manifold point (4 * manifoldIndex + point), or kInvalidIndex.
     std::vector<uint32_t> warmRefs_;
-    /// Per warm-table slot: last manifold point (+1) writing it in the parallel write-back, 0 between steps.
-    std::unique_ptr<std::atomic<uint32_t>[]> warmOwner_;
-    size_t warmOwnerCapacity_ = 0;
+    /// Sort keys of the points of one pair: 4 per manifold.
+    std::vector<uint64_t> warmSort_;
+    /// Manifolds sorted by pair, only for a manifold list that is not.
+    std::vector<uint32_t> warmOrder_;
 
     // Per-step scratch shared by all islands; each island owns a disjoint range (no worker-index ownership).
     std::vector<SolverBody> solverBodies_;
+    std::vector<SolverBodyMotion> solverMotions_;
     std::vector<ContactConstraint> contactConstraints_;
     std::vector<uint32_t> bodyToLocal_;
     std::vector<size_t> islandBodyOffset_;

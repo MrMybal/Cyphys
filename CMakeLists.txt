@@ -10,7 +10,7 @@ include(CMakePackageConfigHelpers)
 include(cmake/SimdTargets.cmake)
 include(cmake/CyphysTrace.cmake)
 
-option(CYPHYS_DETERMINISTIC "Enforce strict IEEE-754 deterministic floating-point behavior" ON)
+option(CYPHYS_DETERMINISTIC "Bit-exact results (ON) or the hot paths on CySkalyr's cyskalyr::fast functions (OFF)" ON)
 option(CYPHYS_ENABLE_SIMD "Build architecture-specific SIMD kernels" ON)
 option(CYPHYS_ENABLE_AVX512 "Build optional x64 AVX-512 kernels" ON)
 option(CYPHYS_BUILD_CLI "Build cyphys_cli command-line tool" ON)
@@ -67,7 +67,7 @@ if(CYPHYS_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCHES
         endif()
     endforeach()
 endif()
-find_package(CySkalyr 0.11.1 CONFIG REQUIRED)
+find_package(CySkalyr 0.12.0 CONFIG REQUIRED)
 get_target_property(_cyphys_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(CYPHYS_CYSKALYR_SHARED AND NOT _cyphys_cyskalyr_type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "CYPHYS_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyphys_cyskalyr_type} "
@@ -95,18 +95,28 @@ function(cyphys_copy_runtime_dlls target_name)
     endif()
 endfunction()
 
+# Floating-point options, the same in both modes: IEEE operations in source order, never contracted (MSVC
+# /fp:strict; Clang and GCC -fno-fast-math -ffp-contract=off, which is also what CySkalyr asks; clang-cl takes them
+# through /clang:, since its /fp:strict would also make every operation honour the floating-point environment,
+# which determinism does not need and which costs a lot under Clang). CYPHYS_DETERMINISTIC=OFF changes no compiler
+# option: it routes the hot paths to CySkalyr's cyskalyr::fast functions (src/core/FpMode.h). Cyphys sets no
+# instruction set: wider SIMD is chosen at run time; the baseline is the one of the project that builds it.
 function(cyphys_apply_compiler_flags target_name)
     cyphys_instrument_target(${target_name})
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set(_cyphys_fp_prefix "/clang:")
+    else()
+        set(_cyphys_fp_prefix "")
+    endif()
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /wd4324 /permissive- /utf-8)
-        if(CYPHYS_DETERMINISTIC)
-            target_compile_options(${target_name} PRIVATE /fp:strict)
-        endif()
     else()
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
-        if(CYPHYS_DETERMINISTIC)
-            target_compile_options(${target_name} PRIVATE -fno-fast-math -ffp-contract=off)
-        endif()
+    endif()
+    if(MSVC AND NOT _cyphys_fp_prefix)
+        target_compile_options(${target_name} PRIVATE /fp:strict)
+    else()
+        target_compile_options(${target_name} PRIVATE ${_cyphys_fp_prefix}-fno-fast-math ${_cyphys_fp_prefix}-ffp-contract=off)
     endif()
     if(CYPHYS_DETERMINISTIC)
         target_compile_definitions(${target_name} PUBLIC CYPHYS_DETERMINISTIC=1)

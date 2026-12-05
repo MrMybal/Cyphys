@@ -70,53 +70,62 @@ private:
     static constexpr uint32_t kRowSwing = 18;    // cone swing limit
     static constexpr uint32_t kRowCount = 19;
 
-    /// Compact per-joint solver cache, prepared once per step and refreshed once per substep phase.
-    struct JointCache {
+    /// Per-joint solver cache, prepared once per step and refreshed once per substep phase. What every stage reads
+    /// of every joint comes first (four cache lines: a point joint touches nothing else), then the angular blocks,
+    /// the rows and the proxies of static or kinematic sides.
+    struct alignas(64) JointCache {
         SolverBody* a = nullptr;
         SolverBody* b = nullptr;
-        SolverBody proxyA{};
-        SolverBody proxyB{};
+        /// Motions of the two bodies (a motion at rest for a static or kinematic side).
+        const SolverBodyMotion* motionA = nullptr;
+        const SolverBodyMotion* motionB = nullptr;
+        uint32_t rowMask = 0;
+        JointType type = JointType::Point;
+        uint8_t angBlock = 0;
+        bool usePoint = false;
+        bool useDrive = false;
+        bool prepared = false;
+        /// The pose dependent data below match the current poses of the two bodies: set by the refresh that
+        /// follows the position integration, so the warm start of the next substep does not compute them again.
+        bool poseFresh = false;
+        Softness soft{};
         cyskalyr::Vec3 r0A = cyskalyr::Vec3::zero();
         cyskalyr::Vec3 r0B = cyskalyr::Vec3::zero();
         cyskalyr::Vec3 deltaCenter = cyskalyr::Vec3::zero();
-        cyskalyr::Quat qFA0 = cyskalyr::Quat::identity();
-        cyskalyr::Quat qFB0 = cyskalyr::Quat::identity();
-        Softness soft{};
-        cyskalyr::Mat3 sumInvI = cyskalyr::Mat3::zero();
-
         // Pose dependent data (constant during the iterations of a substep phase).
         cyskalyr::Vec3 rA = cyskalyr::Vec3::zero();
         cyskalyr::Vec3 rB = cyskalyr::Vec3::zero();
         cyskalyr::Vec3 d = cyskalyr::Vec3::zero();
-        cyskalyr::Mat3 frameA = cyskalyr::Mat3::identity();
-
         // Point (ball-socket) block.
         cyskalyr::Mat3 pointKinv = cyskalyr::Mat3::zero();
         cyskalyr::Vec3 pointImpulse = cyskalyr::Vec3::zero();
+        /// Largest constraint force / torque over the substeps of the current step (break evaluation).
+        float maxForce = 0.0f;
+        float maxTorque = 0.0f;
+        float prevH = 0.0f;
+        // Impulses of the angular lock and of the drive (read by the load of every joint).
+        cyskalyr::Vec3 angImpulse = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 driveImpulse = cyskalyr::Vec3::zero();
+        cyskalyr::Mat3 driveFrame = cyskalyr::Mat3::identity();
+
         // Angular lock block: 3 = full (Fixed / Slider), 2 = hinge perpendicular axes.
         cyskalyr::Mat3 angKinv = cyskalyr::Mat3::zero();
         cyskalyr::Vec3 angC = cyskalyr::Vec3::zero();
-        cyskalyr::Vec3 angImpulse = cyskalyr::Vec3::zero();
         float hingeK[3] = {0.0f, 0.0f, 0.0f}; // inverse 2x2: [k11 k12; k12 k22]
+        cyskalyr::Mat3 frameA = cyskalyr::Mat3::identity();
+        cyskalyr::Quat qFA0 = cyskalyr::Quat::identity();
+        cyskalyr::Quat qFB0 = cyskalyr::Quat::identity();
+        cyskalyr::Mat3 sumInvI = cyskalyr::Mat3::zero();
         // ConeTwist angular drive (spring-damper, implicit soft constraint).
-        cyskalyr::Mat3 driveFrame = cyskalyr::Mat3::identity();
         cyskalyr::Vec3 driveBias = cyskalyr::Vec3::zero();
         cyskalyr::Vec3 driveMass = cyskalyr::Vec3::zero();
-        cyskalyr::Vec3 driveImpulse = cyskalyr::Vec3::zero();
         float driveGamma = 0.0f;
         float driveBiasCoeff = 0.0f;
         float driveMaxImpulse = 0.0f;
 
         Row rows[kRowCount]{};
-        uint32_t rowMask = 0;
-        uint8_t angBlock = 0;
-        bool usePoint = false;
-        bool useDrive = false;
-        bool prepared = false;
-        float prevH = 0.0f;
-        /// Largest constraint force / torque over the substeps of the current step (break evaluation).
-        float maxForce = 0.0f;
-        float maxTorque = 0.0f;
+        SolverBody proxyA{};
+        SolverBody proxyB{};
     };
 
     struct JointSlot {

@@ -1,6 +1,10 @@
 {
   "version": 5,
-  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "windows-x64",
@@ -8,34 +12,93 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/windows-x64",
-      "cacheVariables": { "COMPARE_WITH_JOLT": "ON", "COMPARE_JOLT_DOUBLE_PRECISION": "OFF" }
+      "cacheVariables": {
+        "COMPARE_WITH_JOLT": "ON",
+        "COMPARE_JOLT_DOUBLE_PRECISION": "OFF"
+      }
     },
     {
       "name": "windows-x64-jolt-dp",
       "displayName": "Cyphys + Jolt (f64 positions, large worlds), MSVC",
       "inherits": "windows-x64",
       "binaryDir": "${sourceDir}/build/windows-x64-jolt-dp",
-      "cacheVariables": { "COMPARE_JOLT_DOUBLE_PRECISION": "ON" }
+      "cacheVariables": {
+        "COMPARE_JOLT_DOUBLE_PRECISION": "ON"
+      }
     },
     {
       "name": "windows-x64-profile",
       "displayName": "Cyphys traced (--profile) + Jolt (f32), MSVC",
       "inherits": "windows-x64",
       "binaryDir": "${sourceDir}/build/windows-x64-profile",
-      "cacheVariables": { "COMPARE_TRACE": "ON" }
+      "cacheVariables": {
+        "COMPARE_TRACE": "ON"
+      }
     },
     {
       "name": "portable",
       "displayName": "Cyphys + Jolt (f32), Ninja",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/portable",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "COMPARE_WITH_JOLT": "ON" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "COMPARE_WITH_JOLT": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-clang",
+      "displayName": "clang-cl 23.1.7 (Cyngine toolchain), Ninja, Release, deterministic",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-clang",
+      "environment": {
+        "PATH": "${sourceDir}/../../../CyngineCore/Toolchains/clang/23.1.7/Win64/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "${sourceDir}/../../../CyngineCore/Toolchains/clang/23.1.7/Win64/bin/clang-cl.exe",
+        "CMAKE_MAKE_PROGRAM": "${sourceDir}/../../../CyngineCore/Toolchains/ninja/1.13.2/Win64/ninja.exe",
+        "CYPHYS_DETERMINISTIC": "ON",
+        "COMPARE_WITH_JOLT": "ON",
+        "COMPARE_JOLT_DOUBLE_PRECISION": "OFF"
+      }
+    },
+    {
+      "name": "windows-x64-clang-fast",
+      "displayName": "clang-cl 23.1.7, hot paths on cyskalyr::fast (not bit-exact across builds)",
+      "inherits": "windows-x64-clang",
+      "binaryDir": "${sourceDir}/build/windows-x64-clang-fast",
+      "cacheVariables": {
+        "CYPHYS_DETERMINISTIC": "OFF"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "windows-x64", "configurePreset": "windows-x64", "configuration": "Release" },
-    { "name": "windows-x64-jolt-dp", "configurePreset": "windows-x64-jolt-dp", "configuration": "Release" },
-    { "name": "windows-x64-profile", "configurePreset": "windows-x64-profile", "configuration": "Release" },
-    { "name": "portable", "configurePreset": "portable" }
+    {
+      "name": "windows-x64",
+      "configurePreset": "windows-x64",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-jolt-dp",
+      "configurePreset": "windows-x64-jolt-dp",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-profile",
+      "configurePreset": "windows-x64-profile",
+      "configuration": "Release"
+    },
+    {
+      "name": "portable",
+      "configurePreset": "portable"
+    },
+    {
+      "name": "windows-x64-clang",
+      "configurePreset": "windows-x64-clang"
+    },
+    {
+      "name": "windows-x64-clang-fast",
+      "configurePreset": "windows-x64-clang-fast"
+    }
   ]
 }

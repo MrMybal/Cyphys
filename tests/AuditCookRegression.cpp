@@ -100,6 +100,9 @@ struct Lcg {
     float unit() { return static_cast<float>(next() & 0xFFFFFF) / static_cast<float>(0xFFFFFF); }
 };
 
+uint32_t childCountOf(const cyphys::QuantizedBvh8Node& n) { return n.childCount(); }
+uint32_t childCountOf(const cyphys::Bvh4Node& n) { return n.childCount; }
+
 template <typename Node>
 uint32_t wideDepth(const std::vector<Node>& nodes) {
     if (nodes.empty()) return 0;
@@ -107,7 +110,7 @@ uint32_t wideDepth(const std::vector<Node>& nodes) {
     d[0] = 1;
     uint32_t maxD = 1;
     for (size_t i = 0; i < nodes.size(); ++i) {
-        for (uint32_t c = 0; c < nodes[i].childCount; ++c) {
+        for (uint32_t c = 0; c < childCountOf(nodes[i]); ++c) {
             const uint32_t ref = nodes[i].childRef[c];
             if (!cyphys::Bvh8Node::isLeaf(ref)) {
                 d[ref] = d[i] + 1;
@@ -170,7 +173,8 @@ void testCodecHostileInputs() {
             b.f32(50.0f);
             return b.finish();
         };
-        CHECK(cook::kCyphysFormatVersion == 2u);
+        CHECK(cook::kCyphysFormatVersion == 3u && cook::kCyphysOldestReadableVersion == 2u);
+        CHECK(cook::deserializeShape(sphereFile(2u)).ok()); // version 2 is still read
         const auto v1 = cook::deserializeShape(sphereFile(1u));
         CHECK(!v1.ok() && v1.status.code == StatusCode::UnsupportedVersion);
         CHECK(!v1.ok() && v1.status.message.find("version 1") != std::string::npos);
@@ -265,17 +269,25 @@ void testCodecHostileInputs() {
     }
     {
         // TriangleMesh: 8 | 5 | 24 bounds | 4 vCount | 12*v | 4 tCount | 16*t | 4 uv | 4 n8 | nodes...
+        // Version 3: 12 grid origin | 3 grid exponents | 1 zero | nodes of 48 lower | 48 upper | 32 childRef.
         const auto& bytes = valid[1];
         const size_t v = mesh->vertices().size(), t = mesh->triangles().size();
         const size_t triOff = 8 + 5 + 24 + 4 + 12 * v + 4;
         auto badTri = bytes; patchU32(badTri, triOff + 4, static_cast<uint32_t>(v)); CHECK(isCorrupt(reseal(badTri)));
         const size_t n8Off = triOff + 16 * t + 4 + 4 * 0; // uvCount = 0
         CHECK(mesh->uvs().empty());
-        const size_t node0 = n8Off + 4;
-        auto badChildCount = bytes; patchU32(badChildCount, node0, 9u); CHECK(isCorrupt(reseal(badChildCount)));
-        auto zeroChildCount = bytes; patchU32(zeroChildCount, node0, 0u); CHECK(isCorrupt(reseal(zeroChildCount)));
+        const size_t grid = n8Off + 4;
+        const size_t node0 = grid + 16;
+        // lower[0] of the first slot marked unused: no child at all, and used slots after an unused one.
+        auto zeroChildCount = bytes; zeroChildCount[node0] = 0xFFu; zeroChildCount[node0 + 1] = 0xFFu;
+        CHECK(isCorrupt(reseal(zeroChildCount)));
+        // A grid that cannot be used: exponent out of range, non-finite origin, padding not zero.
+        auto badExponent = bytes; badExponent[grid + 12] = 41u; CHECK(isCorrupt(reseal(badExponent)));
+        auto lowExponent = bytes; lowExponent[grid + 13] = static_cast<uint8_t>(-41); CHECK(isCorrupt(reseal(lowExponent)));
+        auto nanOrigin = bytes; patchU32(nanOrigin, grid, 0x7FC00000u); CHECK(isCorrupt(reseal(nanOrigin)));
+        auto badPad = bytes; badPad[grid + 15] = 1u; CHECK(isCorrupt(reseal(badPad)));
         // childRef[0] of the root -> out-of-range internal node, cyclic self reference, out-of-range leaf.
-        const size_t ref0 = node0 + 4 + 24;
+        const size_t ref0 = node0 + 96;
         auto badRef = bytes; patchU32(badRef, ref0, 0x00FFFFFFu); CHECK(isCorrupt(reseal(badRef)));
         auto cycle = bytes; patchU32(cycle, ref0, 0u); CHECK(isCorrupt(reseal(cycle)));
         auto badLeaf = bytes; patchU32(badLeaf, ref0, cyphys::Bvh8Node::makeLeaf(static_cast<uint32_t>(t) - 1u, 5u));
@@ -349,6 +361,67 @@ void testCodecHostileInputs() {
         CHECK(cook::serializeShape(ok, bytes).ok());
         CHECK(cook::deserializeShape(bytes).ok());
     }
+}
+
+// ---------------------------------------------------------------------------
+// .cyphys version 2 (float BVH8) is still read, and written back as version 3 (quantised BVH8)
+// ---------------------------------------------------------------------------
+
+void testVersion2MeshStillRead() {
+    const cyskalyr::Vec3 verts[4] = {{0, 0, 0}, {0, 100, 0}, {100, 0, 0}, {100, 100, 40}};
+    Blob b;
+    b.u32(cook::kCyphysMagic);
+    b.u32(2u);
+    b.shapeHeader(cyphys::ShapeType::TriangleMesh);
+    b.vec3({0, 0, 0});
+    b.vec3({100, 100, 40});
+    b.u32(4u);
+    for (const auto& v : verts) b.vec3(v);
+    b.u32(2u);
+    for (uint32_t t = 0; t < 2u; ++t) {
+        b.u32(t == 0u ? 0u : 1u); b.u32(t == 0u ? 2u : 2u); b.u32(t == 0u ? 1u : 3u);
+        b.u8(0x7u); b.u8(0u); b.u16(0u);
+    }
+    b.u32(0u); // no UVs
+    b.u32(1u); // one float BVH8 node: two leaves
+    b.u32(2u);
+    for (uint32_t k = 0; k < 8u; ++k) {
+        if (k == 0u) { b.vec3({0, 0, 0}); b.vec3({100, 100, 0}); b.u32(cyphys::Bvh8Node::makeLeaf(0u, 1u)); }
+        else if (k == 1u) { b.vec3({0, 0, 0}); b.vec3({100, 100, 40}); b.u32(cyphys::Bvh8Node::makeLeaf(1u, 1u)); }
+        else { b.vec3({0, 0, 0}); b.vec3({0, 0, 0}); b.u32(0u); }
+    }
+    b.u32(0u); // no BVH4
+    const auto res = cook::deserializeShape(b.finish());
+    CHECK(res.ok());
+    if (!res.ok()) return;
+    const auto& mesh = static_cast<const cyphys::TriangleMeshShape&>(*res.value);
+    CHECK(mesh.bvh8Usable());
+    CHECK(mesh.bvh8Nodes().size() == 1 && mesh.bvh8Nodes()[0].childCount() == 2);
+    cyphys::LocalRayHit hit{}, ref{};
+    CHECK(mesh.raycastLocal({80.0f, 80.0f, 200.0f}, {0, 0, -1}, 500.0f, hit));
+    CHECK(mesh.raycastBruteForceLocal({80.0f, 80.0f, 200.0f}, {0, 0, -1}, 500.0f, ref));
+    CHECK(hit.subIndex == 1u && hit.t == ref.t);
+
+    // Written back as the current version, with the same tree.
+    std::vector<uint8_t> bytes;
+    CHECK(cook::serializeShape(mesh, bytes).ok());
+    CHECK(bytes.size() > 8 && bytes[4] == cook::kCyphysFormatVersion);
+    const auto again = cook::deserializeShape(bytes);
+    CHECK(again.ok());
+    if (!again.ok()) return;
+    const auto& mesh3 = static_cast<const cyphys::TriangleMeshShape&>(*again.value);
+    CHECK(mesh3.bvh8Usable());
+    CHECK(mesh3.bvh8Nodes().size() == 1);
+    CHECK(std::memcmp(mesh3.bvh8Nodes().data(), mesh.bvh8Nodes().data(), sizeof(cyphys::QuantizedBvh8Node)) == 0);
+    std::vector<uint8_t> bytes3;
+    CHECK(cook::serializeShape(mesh3, bytes3).ok());
+    CHECK(bytes3 == bytes);
+
+    // A version from the future is refused as unsupported, not as corrupt.
+    auto future = bytes;
+    patchU32(future, 4, cook::kCyphysFormatVersion + 1u);
+    const auto bad = cook::deserializeShape(reseal(future));
+    CHECK(!bad.ok() && bad.status.code == StatusCode::UnsupportedVersion);
 }
 
 // ---------------------------------------------------------------------------
@@ -667,6 +740,7 @@ void testDecomposition() {
 
 int main() {
     testCodecHostileInputs();
+    testVersion2MeshStillRead();
     testBvhDepthBound();
     testSmallHullMassProps();
     testHullClosure();

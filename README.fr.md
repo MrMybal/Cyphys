@@ -32,13 +32,13 @@ Créez un `PhysicsWorld`, ajoutez des corps et avancez la simulation avec un pas
 
 Cyphys utilise le repère et l'unité de Cyngine, comme toutes les bibliothèques Cyngine : +X avant, +Y droite, +Z haut (main gauche), 1 unité = 1 cm. Les masses sont en kg et les durées en s : les vitesses sont donc en cm/s, la gravité vaut (0, 0, -981) cm/s², les forces sont en kg·cm/s² (1 N = 100), les couples en kg·cm²/s² (1 N·m = 10⁴), les moments d'inertie en kg·cm² et les densités en kg/cm³ (eau : 10⁻³). `cyphys/core/Units.h` donne toutes les unités dérivées.
 
-Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques et un pas fixe ; il ne constitue pas une garantie entre toutes les architectures et tous les compilateurs.
+Le déterminisme repose sur `CYPHYS_DETERMINISTIC=ON`, des entrées identiques et un pas fixe ; il ne constitue pas une garantie entre toutes les architectures et tous les compilateurs. `CYPHYS_DETERMINISTIC=OFF` garde les mêmes options de compilation et fait passer les chemins chauds par les fonctions `cyskalyr::fast` de CySkalyr : plus rapide, identique d'une exécution à l'autre et quel que soit le nombre de threads pour une même construction, mais pas au bit près d'une construction ou d'une machine à l'autre ([docs/Determinism.md](docs/Determinism.md)).
 
 ---
 
 ## Installation
 
-Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook reposent sur [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.11.1 (les mathématiques de Cyngine) et [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (sa bibliothèque de fondation). CMake les trouve, dans cet ordre, dans `CYPHYS_CYSKALYR_PREFIX` (un préfixe qui contient les deux), dans `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, ou dans les préfixes d'installation des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `install-shared`, `install-linux`...). Les en-têtes CyInsightLib proviennent de l'hôte ou d'un paquet installé, sinon ils sont récupérés depuis son [dépôt public](https://github.com/MrMybal/CyInsightLib) à une révision fixée (0.1.1) (même lorsque le suivi est OFF).
+Prérequis : compilateur C++20, CMake 3.24 ou ultérieur et, sous Windows, Visual Studio 2022 avec les outils C++. Les cibles Runtime et Cook reposent sur [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.12.0 (les mathématiques de Cyngine) et [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (sa bibliothèque de fondation). CMake les trouve, dans cet ordre, dans `CYPHYS_CYSKALYR_PREFIX` (un préfixe qui contient les deux), dans `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, ou dans les préfixes d'installation des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `install-shared`, `install-linux`...). Les en-têtes CyInsightLib proviennent de l'hôte ou d'un paquet installé, sinon ils sont récupérés depuis son [dépôt public](https://github.com/MrMybal/CyInsightLib) à une révision fixée (0.1.1) (même lorsque le suivi est OFF).
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git
@@ -48,6 +48,8 @@ cmake --build --preset windows-x64-tests --parallel
 ctest --test-dir build/windows-x64-tests -C Release --output-on-failure
 cmake --install build/windows-x64-tests --config Release --prefix build/install
 ```
+
+Avec le Clang de Cyngine (clang-cl 23.1.7 et Ninja de `../CyngineCore/Toolchains`, installés par `cybuild tools install`), les presets `windows-x64-clang` (déterministe) et `windows-x64-clang-fast` (`CYPHYS_DETERMINISTIC=OFF`) construisent les tests de la même façon ; on les lance avec `ctest --test-dir build/windows-x64-clang`.
 
 Dans votre projet consommateur :
 

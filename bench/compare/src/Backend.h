@@ -61,6 +61,12 @@ struct BackendFactory {
 
 [[nodiscard]] const std::vector<BackendFactory>& backendRegistry();
 
+/// Adds a backend built outside this repository (see COMPARE_EXTRA_BACKENDS): declare one at
+/// namespace scope in its source file.
+struct BackendRegistrar {
+    BackendRegistrar(std::string name, std::unique_ptr<Backend> (*make)(const EngineOptions&, std::string&));
+};
+
 std::unique_ptr<Backend> makeCyphysBackend(const EngineOptions& options, std::string& error);
 #if COMPARE_WITH_JOLT
 std::unique_ptr<Backend> makeJoltBackend(const EngineOptions& options, std::string& error);

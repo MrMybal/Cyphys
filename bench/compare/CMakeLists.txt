@@ -19,6 +19,7 @@ option(COMPARE_WITH_JOLT "Build the Jolt Physics backend (fetched at COMPARE_JOL
 option(COMPARE_JOLT_DOUBLE_PRECISION "Build Jolt with JPH_DOUBLE_PRECISION (large worlds)" OFF)
 option(COMPARE_JOLT_AVX2 "Build Jolt with AVX2/FMA/F16C like its default CMake does (OFF: SSE4.2 only)" ON)
 set(COMPARE_JOLT_TAG "v5.7.0" CACHE STRING "Jolt Physics git tag")
+set(COMPARE_EXTRA_BACKENDS "" CACHE STRING "CMake files of local backends kept outside this repository (;-separated)")
 option(COMPARE_TRACE "Build Cyphys with CYPHYS_TRACE=ON and enable --profile (time per Cyphys phase)" OFF)
 
 # ---------------------------------------------------------------------------------------------
@@ -99,3 +100,14 @@ if(COMPARE_WITH_JOLT)
         COMPARE_JOLT_TAG="${COMPARE_JOLT_TAG}"
         COMPARE_JOLT_AVX2=$<BOOL:${COMPARE_JOLT_AVX2}>)
 endif()
+
+# ---------------------------------------------------------------------------------------------
+# Local backends (optional): engines that cannot be part of this repository. Each CMake file adds
+# its sources to cyphys_compare; a backend registers itself with a static cmp::BackendRegistrar.
+# ---------------------------------------------------------------------------------------------
+foreach(_extra IN LISTS COMPARE_EXTRA_BACKENDS)
+    if(NOT EXISTS "${_extra}")
+        message(FATAL_ERROR "COMPARE_EXTRA_BACKENDS: ${_extra} does not exist")
+    endif()
+    include("${_extra}")
+endforeach()

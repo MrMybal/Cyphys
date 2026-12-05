@@ -120,8 +120,11 @@ outside the timings, worst sample kept):
   rotation that is removed again when its state is read.
 - **Threads.** `--threads=N` means N threads doing the work, the calling thread included
   (Cyphys `WorkStealingJobSystem(N)`, Jolt `JobSystemThreadPool` with N - 1 workers).
-- **Build flags.** Cyphys builds as it ships: `/fp:strict` when `CYPHYS_DETERMINISTIC=ON`, SSE2
-  code with AVX2 / AVX-512 kernels chosen at run time, no LTO. Jolt builds as its CMake does by
+- **Build flags.** Cyphys builds as it ships: no contraction and no fast-math in both modes (`/fp:strict`
+  with MSVC, `-fno-fast-math -ffp-contract=off` with clang-cl), SSE2 code with AVX2 / AVX-512 kernels
+  chosen at run time, no LTO. The presets `windows-x64-clang` and `windows-x64-clang-fast` build both
+  engines with clang-cl 23.1.7 (Cyngine's toolchain); the second runs Cyphys' hot paths on
+  `cyskalyr::fast` (`CYPHYS_DETERMINISTIC=OFF`). Jolt builds as its CMake does by
   default: `/fp:fast`, AVX2/FMA, LTO, and without the profiler, debug renderer and floating-point
   exception checks (what its `Distribution` configuration leaves out).
 - **Sleeping** is on, except in the stacking and joint scenes, whose bodies are kept awake so the

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace cyphys {
@@ -176,9 +177,19 @@ public:
 
     void updateWorldInertia(uint32_t idx) noexcept;
 
+    /// Slots of the bodies that can move, in slot order: the alive kinematic bodies and the alive dynamic bodies
+    /// that are awake. One pass over three byte arrays, a small fraction of a nanosecond per sleeping body.
+    void collectMoving(std::vector<uint32_t>& out) const;
+
     /// Publishes current transforms into the writer-owned buffer of a lock-free triple buffer.
     /// The buffer currently held by the consumer is never touched by the writer.
     void publishSnapshot(uint64_t stepIndex);
+
+    /// Same snapshot, written faster when few bodies changed. `changed` must list every slot whose pose, linear
+    /// velocity or sleeping flag may differ from the previous publication (any order, repeats allowed); bodies
+    /// created or destroyed since then need not be listed. Only the entries of the listed slots are rewritten,
+    /// unless they are many or bodies were created or destroyed, in which case the whole buffer is.
+    void publishSnapshot(uint64_t stepIndex, std::span<const uint32_t> changed);
 
     /// Lock-free read snapshot for a single consumer thread (e.g. the Cyveyl render thread).
     /// The returned view stays valid until the same consumer calls readSnapshot() again.
@@ -239,8 +250,11 @@ public:
     std::vector<uint64_t> userData;
 
 private:
+    void writeSnapshot(uint64_t stepIndex, const uint32_t* changed, size_t changedCount, bool everything);
+
     std::vector<uint32_t> freeSlots_;
     size_t activeCount_ = 0;
+    uint64_t layoutVersion_ = 0; // bumped by allocate() and destroy(): which slots are alive, and their ids
 
     // Lock-free triple-buffered snapshots (single producer / single consumer).
     static constexpr uint32_t kSnapshotFreshBit = 4u;
@@ -250,6 +264,18 @@ private:
     uint32_t writerSnapshot_ = 0;                       // producer-owned
     mutable uint32_t readerSnapshot_ = 2;               // consumer-owned
     mutable std::atomic<uint32_t> middleSnapshot_{1};   // shared slot index | fresh bit
+
+    // What a buffer needs to catch up without being rewritten in full: the slots changed at each of the last
+    // publications (a buffer was last written one to a few publications ago), and the place of every slot in it.
+    static constexpr uint32_t kSnapshotHistory = 4;
+    static constexpr size_t kSnapshotRewriteRatio = 4;   // more than one entry in four to update: rewrite in full
+    std::vector<uint32_t> snapshotChanged_[kSnapshotHistory];
+    bool snapshotChangedAll_[kSnapshotHistory] = {true, true, true, true};
+    uint64_t snapshotPublications_ = 0;
+    uint64_t snapshotWritten_[3] = {0, 0, 0};            // publication each buffer was last written at (0: never)
+    uint64_t snapshotLayout_[3] = {0, 0, 0};             // layoutVersion_ each buffer was last written with
+    std::vector<uint32_t> snapshotPlace_;                // slot -> index in the buffers, for snapshotPlaceLayout_
+    uint64_t snapshotPlaceLayout_ = ~uint64_t{0};
 };
 
 } // namespace cyphys

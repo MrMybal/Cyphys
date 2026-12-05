@@ -5,6 +5,7 @@
 #pragma once
 
 #include "cyphys/dynamics/Solver.h"
+#include "core/FpMode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -64,8 +65,8 @@ void growWithHeadroom(std::vector<T>& v, size_t needed, const T& fill = T{}) {
 }
 
 inline void applyImpulsePair(
-    cyskalyr::Vec3& vA, cyskalyr::Vec3& wA, float mA, const cyskalyr::Mat3& iA,
-    cyskalyr::Vec3& vB, cyskalyr::Vec3& wB, float mB, const cyskalyr::Mat3& iB,
+    cyskalyr::Vec3& vA, cyskalyr::Vec3& wA, float mA, const SymMat3& iA,
+    cyskalyr::Vec3& vB, cyskalyr::Vec3& wB, float mB, const SymMat3& iB,
     const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
     vA -= P * mA;
     wA -= iA * cyskalyr::cross(rA, P);
@@ -94,19 +95,20 @@ struct ContactSolveParams {
 }
 
 /// Gathers one island body into its solver body (inertia frozen for the step).
-inline void gatherSolverBody(SolverBody& b, const BodyStorage& bodies, uint32_t idx, const cyskalyr::Vec3& gravity, float h) noexcept {
+inline void gatherSolverBody(SolverBody& b, SolverBodyMotion& mo, const BodyStorage& bodies, uint32_t idx,
+                             const cyskalyr::Vec3& gravity, float h) noexcept {
     const float im = bodies.invMass[idx];
     b.v = bodies.linearVelocityAt(idx);
     b.w = bodies.angularVelocityAt(idx);
     b.invMass = im;
-    b.invI = bodies.worldInvInertia[idx];
-    b.dp = cyskalyr::Vec3::zero();
-    b.dq = cyskalyr::Quat::identity();
-    b.dtheta = cyskalyr::Vec3::zero();
+    b.invI = SymMat3::fromUpper(bodies.worldInvInertia[idx]);
+    mo.dp = cyskalyr::Vec3::zero();
+    mo.dq = cyskalyr::Quat::identity();
+    mo.dtheta = cyskalyr::Vec3::zero();
     const cyskalyr::Vec3 f{bodies.forceX[idx], bodies.forceY[idx], bodies.forceZ[idx]};
     const cyskalyr::Vec3 t{bodies.torqueX[idx], bodies.torqueY[idx], bodies.torqueZ[idx]};
-    b.dv = (gravity * bodies.gravityFactor[idx] + f * im) * h;
-    b.dw = (b.invI * t) * h;
+    mo.dv = (gravity * bodies.gravityFactor[idx] + f * im) * h;
+    mo.dw = (b.invI * t) * h;
     b.linearDampingFactor = 1.0f / (1.0f + h * bodies.linearDamping[idx]);
     b.angularDampingFactor = 1.0f / (1.0f + h * bodies.angularDamping[idx]);
 }
@@ -118,16 +120,17 @@ inline void gatherSolverBody(SolverBody& b, const BodyStorage& bodies, uint32_t 
 }
 
 /// Prepares the constraint of manifold `mi` (once per step). `proxy` is this constraint's own solver body for
-/// its static or kinematic side.
+/// its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, stays at rest.
 inline void prepareContactConstraint(
     ContactConstraint& cc, const ContactManifold& m, uint32_t mi, const BodyStorage& bodies,
-    SolverBody* sb, const uint32_t* bodyToLocal, SolverBody* proxy, bool warmStarting) noexcept {
+    SolverBody* sb, SolverBodyMotion* mo, const uint32_t* bodyToLocal, SolverBody* proxy, bool warmStarting) noexcept {
     const bool dynA = bodies.motionType[m.indexA] == MotionType::Dynamic;
     const bool dynB = bodies.motionType[m.indexB] == MotionType::Dynamic;
     auto bind = [&](uint32_t idx, bool dyn) -> SolverBody* {
         if (dyn) return sb + bodyToLocal[idx];
         SolverBody& p = *proxy;
         p = SolverBody{};
+        mo[proxy - sb] = SolverBodyMotion{};
         p.v = bodies.linearVelocityAt(idx); // kinematic velocity (zero for static bodies)
         p.w = bodies.angularVelocityAt(idx);
         return &p;
@@ -156,8 +159,8 @@ inline void prepareContactConstraint(
         const ContactPoint& cp = m.points[p];
         ContactConstraint::Point& pt = cc.points[p];
         // Lever arms relative to the centers of mass (local points are relative to the body origins).
-        pt.anchorA = cyskalyr::rotate(qA, cp.localPointA - comA);
-        pt.anchorB = cyskalyr::rotate(qB, cp.localPointB - comB);
+        pt.anchorA = fpm::rotate(qA, cp.localPointA - comA);
+        pt.anchorB = fpm::rotate(qB, cp.localPointB - comB);
         pt.baseSeparation = cp.separation;
         pt.separation = cp.separation;
 
@@ -183,9 +186,10 @@ inline void prepareContactConstraint(
     }
 }
 
-inline void updateContactSeparation(ContactConstraint& cc) noexcept {
-    const SolverBody& A = *cc.a;
-    const SolverBody& B = *cc.b;
+/// `sb` and `mo` are the island's solver bodies and their motions (same indices).
+inline void updateContactSeparation(ContactConstraint& cc, const SolverBody* sb, const SolverBodyMotion* mo) noexcept {
+    const SolverBodyMotion& A = mo[cc.a - sb];
+    const SolverBodyMotion& B = mo[cc.b - sb];
     const cyskalyr::Vec3 dp = B.dp - A.dp;
     for (uint32_t p = 0; p < cc.pointCount; ++p) {
         ContactConstraint::Point& pt = cc.points[p];
@@ -214,8 +218,8 @@ inline void solveContact(ContactConstraint& cc, bool useBias, const ContactSolve
     SolverBody& B = *cc.b;
     const float mA = A.invMass;
     const float mB = B.invMass;
-    const cyskalyr::Mat3& iA = A.invI;
-    const cyskalyr::Mat3& iB = B.invI;
+    const SymMat3& iA = A.invI;
+    const SymMat3& iB = B.invI;
     cyskalyr::Vec3 vA = A.v, wA = A.w, vB = B.v, wB = B.w;
     const cyskalyr::Vec3 n = cc.normal;
 
@@ -321,29 +325,29 @@ inline void writeBackContact(const ContactConstraint& cc, std::vector<ContactMan
     }
 }
 
-inline void integrateVelocity(SolverBody& b) noexcept {
-    b.v = (b.v + b.dv) * b.linearDampingFactor;
-    b.w = (b.w + b.dw) * b.angularDampingFactor;
+inline void integrateVelocity(SolverBody& b, const SolverBodyMotion& mo) noexcept {
+    b.v = (b.v + mo.dv) * b.linearDampingFactor;
+    b.w = (b.w + mo.dw) * b.angularDampingFactor;
 }
 
-inline void integratePosition(SolverBody& b, float h) noexcept {
-    b.dp += b.v * h;
-    b.dtheta += b.w * h;
-    b.dq = cyskalyr::integrateRotation(b.dq, b.w, h);
+inline void integratePosition(const SolverBody& b, SolverBodyMotion& mo, float h) noexcept {
+    mo.dp += b.v * h;
+    mo.dtheta += b.w * h;
+    mo.dq = fpm::integrateRotation(mo.dq, b.w, h);
 }
 
 /// COM-correct pose update (origin += R0*c + dp - R1*c), velocities, world inertia.
-inline void scatterSolverBody(const SolverBody& b, BodyStorage& bodies, uint32_t idx) noexcept {
+inline void scatterSolverBody(const SolverBody& b, const SolverBodyMotion& mo, BodyStorage& bodies, uint32_t idx) noexcept {
     const cyskalyr::Quat q0 = bodies.rotationAt(idx);
-    const cyskalyr::Quat q1 = cyskalyr::normalizeOr(b.dq * q0, cyskalyr::Quat::identity(), 1e-6f);
+    const cyskalyr::Quat q1 = fpm::normalizeOr(fpm::multiply(mo.dq, q0), cyskalyr::Quat::identity(), 1e-6f);
     const cyskalyr::Vec3& c = bodies.localCom[idx];
     cyskalyr::Vec3 shift = cyskalyr::Vec3::zero();
     if (c.x != 0.0f || c.y != 0.0f || c.z != 0.0f) {
-        shift = cyskalyr::rotate(q0, c) - cyskalyr::rotate(q1, c);
+        shift = fpm::rotate(q0, c) - fpm::rotate(q1, c);
     }
-    bodies.posX[idx] += static_cast<double>(b.dp.x) + static_cast<double>(shift.x);
-    bodies.posY[idx] += static_cast<double>(b.dp.y) + static_cast<double>(shift.y);
-    bodies.posZ[idx] += static_cast<double>(b.dp.z) + static_cast<double>(shift.z);
+    bodies.posX[idx] += static_cast<double>(mo.dp.x) + static_cast<double>(shift.x);
+    bodies.posY[idx] += static_cast<double>(mo.dp.y) + static_cast<double>(shift.y);
+    bodies.posZ[idx] += static_cast<double>(mo.dp.z) + static_cast<double>(shift.z);
     bodies.setRotationAt(idx, q1);
     bodies.setLinearVelocityAt(idx, b.v);
     bodies.setAngularVelocityAt(idx, b.w);
@@ -394,22 +398,39 @@ inline void evaluateIslandSleep(const Island& island, BodyStorage& bodies, const
 /// Colours of the contact graph; contacts that find no free colour are solved one by one ("overflow").
 inline constexpr uint32_t kMaxContactColors = 32;
 
-/// One contact point of four constraints, one lane each. Angular terms are precomputed once per step (anchors
-/// and inertia are frozen for the step, as in Jolt's AxisConstraintPart): for an axis u, rA x u and
-/// invIA (rA x u) give the velocity along u and the angular response to an impulse along u.
-struct alignas(16) WideContactPoint {
-    float rnA[3][4];  ///< rA x normal
-    float rnB[3][4];  ///< rB x normal
-    float rt1A[3][4]; ///< rA x tangent1
-    float rt1B[3][4];
-    float rt2A[3][4]; ///< rA x tangent2
-    float rt2B[3][4];
-    float inA[3][4];  ///< invIA (rA x normal)
-    float inB[3][4];
-    float it1A[3][4];
-    float it1B[3][4];
-    float it2A[3][4];
-    float it2B[3][4];
+/// What the wide solver keeps of a contact between its preparation (constraint order: the manifolds are read
+/// front to back) and the packing of its batch. No tangents and no effective masses: the batch computes them
+/// four at a time. The manifold write-back reads relativeVelocity here.
+struct WideContactPrep {
+    struct Point {
+        cyskalyr::Vec3 rA = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 rB = cyskalyr::Vec3::zero();
+        float separation = 0.0f;
+        float normalImpulse = 0.0f;
+        float tangentImpulse1 = 0.0f;
+        float tangentImpulse2 = 0.0f;
+        /// Normal relative velocity before the solve (restitution input and contact events).
+        float relativeVelocity = 0.0f;
+    };
+
+    /// Solver body of each side: island body or the constraint's own proxy.
+    uint32_t bodyA = kInvalidIndex;
+    uint32_t bodyB = kInvalidIndex;
+    uint32_t manifoldIdx = 0;
+    uint32_t pointCount = 0;
+    cyskalyr::Vec3 normal = cyskalyr::Vec3::zero();
+    float friction = 0.0f;
+    float restitution = 0.0f;
+    float restitutionThreshold = 0.0f;
+    Point points[ContactManifold::kMaxPoints];
+};
+
+/// One contact point of four constraints, one lane each: the two lever arms and the scalars. r x u and
+/// invI (r x u) are computed in the kernels from the lever arms, the batch axes and the bodies' inertia (same
+/// operations as when they were stored, so the same bits).
+struct alignas(64) WideContactPoint {
+    float rA[3][4];
+    float rB[3][4];
     float baseSeparation[4];
     float separation[4];
     float normalMass[4];
@@ -421,11 +442,12 @@ struct alignas(16) WideContactPoint {
     float maxNormalImpulse[4];
     float totalNormalImpulse[4];
 };
+static_assert(sizeof(WideContactPoint) == 256);
 
 /// Four contact constraints of one colour (no two lanes share a dynamic body). A lane past the colour's end has
 /// constraint = kInvalidIndex; a point past a lane's point count has zero masses, impulses and lever arms, so it
-/// applies nothing.
-struct alignas(16) WideContactBatch {
+/// applies nothing. Its points are LargeIslandState::points[pointBegin .. pointBegin + pointCount).
+struct alignas(64) WideContactBatch {
     /// Solver body of each side (island body or the constraint's own proxy), kInvalidIndex for an empty lane.
     uint32_t bodyA[4];
     uint32_t bodyB[4];
@@ -433,19 +455,67 @@ struct alignas(16) WideContactBatch {
     uint32_t constraint[4];
     /// Largest point count of the four lanes.
     uint32_t pointCount;
-    uint32_t padding[3];
-    float invMassA[4];
-    float invMassB[4];
+    uint32_t pointBegin;
+    uint32_t padding[2];
     float normal[3][4];
     float tangent1[3][4];
     float tangent2[3][4];
     float friction[4];
-    WideContactPoint points[ContactManifold::kMaxPoints];
+    float restitution[4];
+    float restitutionThreshold[4];
 };
+static_assert(sizeof(WideContactBatch) == 256);
+
+/// Prepares manifold `mi` for the wide solver (once per step): bodies, lever arms, pre-solve velocity and the
+/// impulses to start from, with the operations of prepareContactConstraint. `proxy` is this constraint's own solver
+/// body for its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, stays at rest.
+inline void prepareWideContact(
+    WideContactPrep& wp, const ContactManifold& m, uint32_t mi, const BodyStorage& bodies,
+    SolverBody* sb, SolverBodyMotion* mo, const uint32_t* bodyToLocal, SolverBody* proxy, bool warmStarting) noexcept {
+    const bool dynA = bodies.motionType[m.indexA] == MotionType::Dynamic;
+    const bool dynB = bodies.motionType[m.indexB] == MotionType::Dynamic;
+    auto bind = [&](uint32_t idx, bool dyn) -> SolverBody* {
+        if (dyn) return sb + bodyToLocal[idx];
+        SolverBody& p = *proxy;
+        p = SolverBody{};
+        mo[proxy - sb] = SolverBodyMotion{};
+        p.v = bodies.linearVelocityAt(idx); // kinematic velocity (zero for static bodies)
+        p.w = bodies.angularVelocityAt(idx);
+        return &p;
+    };
+    const SolverBody& A = *bind(m.indexA, dynA);
+    const SolverBody& B = *bind(m.indexB, dynB);
+    wp.bodyA = static_cast<uint32_t>(&A - sb);
+    wp.bodyB = static_cast<uint32_t>(&B - sb);
+    wp.manifoldIdx = mi;
+    wp.pointCount = m.pointCount;
+    wp.normal = m.normal;
+    wp.friction = m.friction;
+    wp.restitution = m.restitution;
+    wp.restitutionThreshold = m.restitutionThreshold;
+
+    const cyskalyr::Quat qA = bodies.rotationAt(m.indexA);
+    const cyskalyr::Quat qB = bodies.rotationAt(m.indexB);
+    const cyskalyr::Vec3 comA = dynA ? bodies.localCom[m.indexA] : cyskalyr::Vec3::zero();
+    const cyskalyr::Vec3 comB = dynB ? bodies.localCom[m.indexB] : cyskalyr::Vec3::zero();
+    for (uint8_t p = 0; p < m.pointCount; ++p) {
+        const ContactPoint& cp = m.points[p];
+        WideContactPrep::Point& pt = wp.points[p];
+        pt.rA = fpm::rotate(qA, cp.localPointA - comA);
+        pt.rB = fpm::rotate(qB, cp.localPointB - comB);
+        pt.separation = cp.separation;
+        const cyskalyr::Vec3 vRel = (B.v + cyskalyr::cross(B.w, pt.rB)) - (A.v + cyskalyr::cross(A.w, pt.rA));
+        pt.relativeVelocity = cyskalyr::dot(vRel, wp.normal);
+        pt.normalImpulse = warmStarting ? cp.normalImpulse : 0.0f;
+        pt.tangentImpulse1 = warmStarting ? cp.tangentImpulse1 : 0.0f;
+        pt.tangentImpulse2 = warmStarting ? cp.tangentImpulse2 : 0.0f;
+    }
+}
 
 enum class StageKind : uint8_t {
     Gather,
     Prepare,
+    Pack,
     HookPrepare,
     IntegrateVelocity,
     HookWarmStart,
@@ -458,7 +528,6 @@ enum class StageKind : uint8_t {
     UpdateSeparation,
     HookPositions,
     Accumulate,
-    Unpack,
     RestituteColor,
     RestituteOverflow,
     HookFinalize,
@@ -473,6 +542,9 @@ enum class StageKind : uint8_t {
 struct SolverStage {
     StageKind kind = StageKind::Gather;
     bool useBias = false;
+    /// Solve stages: refresh the separations first (positions just moved) / add the impulses to the step totals.
+    bool updateSeparation = false;
+    bool accumulate = false;
     uint32_t begin = 0;
     uint32_t count = 0;
     uint32_t blockSize = 1;
@@ -500,6 +572,13 @@ struct TgsSoftSolver::LargeIslandState {
     /// Colours used by each island body.
     std::vector<uint32_t> bodyColors;
     std::vector<solver_detail::WideContactBatch> batches;
+    std::vector<solver_detail::WideContactPoint> points;
+    /// Island constraint -> point count.
+    std::vector<uint8_t> constraintPoints;
+    /// Island constraint -> 4 * batch + lane (coloured constraints only).
+    std::vector<uint32_t> constraintSlot;
+    /// Coloured constraints between Prepare and Pack, and until the write-back.
+    std::vector<solver_detail::WideContactPrep> prep;
     /// Overflow constraints, in constraint order (the first overflowCount entries).
     std::vector<uint32_t> overflow;
     uint32_t overflowCount = 0;

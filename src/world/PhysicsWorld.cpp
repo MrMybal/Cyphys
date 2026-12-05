@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/world/PhysicsWorld.h"
 #include "cyphys/core/Hash.h"
+#include "core/SlotScan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,6 @@ inline BroadPhaseLayer motionToLayer(MotionType mt) noexcept {
 PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& config)
     : gravity_(config.gravity),
       solverSettings_(config.solver),
-      simdBackend_(config.simdBackend),
       frameAllocator_(config.frameAllocatorBytes),
       bodies_(config.initialBodyCapacity) {
     if (config.jobSystem) {
@@ -122,6 +122,22 @@ bool PhysicsWorld::isCollisionExcluded(BodyId a, BodyId b) const noexcept {
     return it != collisionExclusions_.end() && it->lo == key.lo && it->hi == key.hi;
 }
 
+void PhysicsWorld::loadNarrowBody(NarrowBody& out, uint32_t idx) const noexcept {
+    out.posX = bodies_.posX[idx];
+    out.posY = bodies_.posY[idx];
+    out.posZ = bodies_.posZ[idx];
+    out.rotation = bodies_.rotationAt(idx);
+    out.shape = bodies_.shapes[idx] ? bodies_.shapes[idx].get() : bodies_.complexShapes[idx].get();
+    const CollisionFilter& filter = bodies_.filters[idx];
+    out.blockMask = filter.blockMask;
+    out.overlapMask = filter.overlapMask;
+    out.generation = bodies_.alive[idx] != 0 ? bodies_.generations[idx] : 0u;
+    out.motionType = bodies_.motionType[idx];
+    out.channel = filter.channel;
+    out.sleeping = bodies_.sleeping[idx];
+    out.isTrigger = bodies_.isTrigger[idx];
+}
+
 bool PhysicsWorld::isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept {
     return isCollisionExcluded(bodies_.idAt(idxA), bodies_.idAt(idxB));
 }
@@ -135,8 +151,18 @@ cyskalyr::WorldRigidTransform PhysicsWorld::getBodyTransform(BodyId id) const no
     return cyskalyr::WorldRigidTransform{bodies_.positionAt(id.index), bodies_.rotationAt(id.index)};
 }
 
+void PhysicsWorld::noteBodyChanged(uint32_t idx) {
+    // Past one entry per slot, a list is no longer worth keeping: the snapshot is then written in full.
+    if (snapshotChanged_.size() < bodies_.slotCount()) {
+        snapshotChanged_.push_back(idx);
+    } else {
+        snapshotEverything_ = true;
+    }
+}
+
 void PhysicsWorld::setBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& tf) {
     if (!bodies_.isValid(id)) return;
+    noteBodyChanged(id.index);
     bodies_.setPositionAt(id.index, tf.translation);
     bodies_.setRotationAt(id.index, tf.rotation);
     bodies_.updateWorldInertia(id.index);
@@ -160,6 +186,7 @@ cyskalyr::Vec3 PhysicsWorld::getBodyAngularVelocity(BodyId id) const noexcept {
 
 void PhysicsWorld::setBodyLinearVelocity(BodyId id, const cyskalyr::Vec3& v) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Static) return;
+    noteBodyChanged(id.index);
     bodies_.setLinearVelocityAt(id.index, v);
     if (cyskalyr::lengthSquared(v) > 0.0f) {
         bodies_.sleeping[id.index] = 0;
@@ -169,6 +196,7 @@ void PhysicsWorld::setBodyLinearVelocity(BodyId id, const cyskalyr::Vec3& v) {
 
 void PhysicsWorld::setBodyAngularVelocity(BodyId id, const cyskalyr::Vec3& w) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Static) return;
+    noteBodyChanged(id.index);
     bodies_.setAngularVelocityAt(id.index, w);
     if (cyskalyr::lengthSquared(w) > 0.0f) {
         bodies_.sleeping[id.index] = 0;
@@ -195,6 +223,7 @@ void PhysicsWorld::applyTorque(BodyId id, const cyskalyr::Vec3& torque) {
 void PhysicsWorld::applyImpulse(BodyId id, const cyskalyr::Vec3& impulse) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] != MotionType::Dynamic) return;
     const float im = bodies_.invMass[id.index];
+    noteBodyChanged(id.index);
     bodies_.velX[id.index] += impulse.x * im;
     bodies_.velY[id.index] += impulse.y * im;
     bodies_.velZ[id.index] += impulse.z * im;
@@ -220,6 +249,7 @@ bool PhysicsWorld::isBodySleeping(BodyId id) const noexcept {
 
 void PhysicsWorld::wakeBody(BodyId id) {
     if (!bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Static) return;
+    noteBodyChanged(id.index);
     bodies_.sleeping[id.index] = 0;
     bodies_.sleepTimer[id.index] = 0.0f;
 }
@@ -236,6 +266,7 @@ void PhysicsWorld::setBodyMotionType(BodyId id, MotionType newType, float massOv
         broadPhase_.remove(oldLayer, id);
     }
 
+    noteBodyChanged(idx);
     bodies_.motionType[idx] = newType;
     bodies_.computeMassProperties(idx, massOverride);
     if (newType == MotionType::Dynamic) {
@@ -341,8 +372,20 @@ void PhysicsWorld::step(float dt) {
         preStepHook_(dt);
     }
 
+    // The bodies that can move, in slot order (awake dynamic, kinematic). When they are few, the loops below go
+    // through them instead of every slot, and the bodies asleep cost next to nothing: same bodies, same order,
+    // same results. When more than one body in four can move, the loops go through every slot as they always
+    // did: the lists would save little, and filling them on this thread takes from the workers the cache lines
+    // they have just written.
+    bodies_.collectMoving(movingBefore_);
+    const bool sparse = movingBefore_.size() * kSparseWorldRatio <= bodies_.activeCount();
+
     // 0. Continuous Collision Detection (TOI cast for fast CCD-enabled bodies)
-    ccd_.resolveFastBodies(bodies_, queries_, dt, ccdSettings_);
+    ccdWoken_.clear();
+    ccd_.resolveFastBodies(bodies_, queries_, dt, ccdSettings_, nullptr, sparse ? &movingBefore_ : nullptr, &ccdWoken_);
+    if (sparse && !ccdWoken_.empty()) {
+        bodies_.collectMoving(movingBefore_); // an impact woke sleeping bodies: they move too
+    }
 
     // 1. Advance kinematic bodies. Dynamic proxies were refreshed (with predicted displacement) at the end
     //    of the previous step; only CCD bodies, whose pose may just have moved to their TOI, need a resync.
@@ -353,7 +396,10 @@ void PhysicsWorld::step(float dt) {
     // Static trees changed by many insertions or removals are rebuilt top-down (same results, faster).
     broadPhase_.optimize(false);
     queries_.optimizeBroadPhase(false);
-    for (uint32_t i = 0; i < n; ++i) {
+    const uint32_t* const beforeSlots = sparse ? movingBefore_.data() : nullptr;
+    const size_t beforeCount = sparse ? movingBefore_.size() : n;
+    for (size_t k = 0; k < beforeCount; ++k) {
+        const uint32_t i = beforeSlots != nullptr ? beforeSlots[k] : static_cast<uint32_t>(k);
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
             const cyskalyr::Vec3 v = bodies_.linearVelocityAt(i);
@@ -377,13 +423,22 @@ void PhysicsWorld::step(float dt) {
     if (broadPhaseActive_.size() < n) {
         broadPhaseActive_.resize(n, 1);
     }
-    for (uint32_t i = 0; i < n; ++i) {
-        if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Dynamic) continue;
+    activeOutdated_.clear();
+    {
+        const uint8_t* const live = bodies_.alive.data();
+        const MotionType* const type = bodies_.motionType.data();
+        const uint8_t* const asleep = bodies_.sleeping.data();
+        const uint8_t* const active = broadPhaseActive_.data();
+        collectSlots(n, activeOutdated_, [live, type, asleep, active](uint32_t i) noexcept {
+            const uint8_t awake = static_cast<uint8_t>(asleep[i] == 0);
+            return static_cast<uint8_t>(static_cast<uint8_t>(live[i] != 0) & static_cast<uint8_t>(type[i] == MotionType::Dynamic)
+                                        & static_cast<uint8_t>(active[i] != awake));
+        });
+    }
+    for (const uint32_t i : activeOutdated_) {
         const uint8_t active = bodies_.sleeping[i] ? 0 : 1;
-        if (broadPhaseActive_[i] != active) {
-            broadPhaseActive_[i] = active;
-            broadPhase_.setActive(bodies_.idAt(i), active != 0);
-        }
+        broadPhaseActive_[i] = active;
+        broadPhase_.setActive(bodies_.idAt(i), active != 0);
     }
 
     // 2. Broad-phase overlapping pairs (deterministically sorted)
@@ -405,11 +460,43 @@ void PhysicsWorld::step(float dt) {
 
     // Parallelised over CHUNK indices: whatever ranges an IJobSystem hands out, each chunk (and its output
     // buffer) is owned by exactly one invocation.
-    // One separating-axis cache byte per pair, kept by the broad phase with the pair (each pair is owned by the
+    // One separating-axis cache word per pair, kept by the broad phase with the pair (each pair is owned by the
     // single invocation that handles its chunk).
     // The captures sit in one struct taken by reference: std::function then keeps the lambda in place on every
     // standard library (libstdc++ allocates beyond 16 bytes), and a step allocates nothing.
-    const struct { size_t pairCount; uint8_t* pairCache; } narrow{pairCount, broadPhase_.pairCacheData()};
+    const struct { size_t pairCount; uint32_t* pairCache; uint32_t slots; bool exclusions; } narrow{
+        pairCount, broadPhase_.pairCacheData(), n, !collisionExclusions_.empty()};
+    if (narrowBodies_.size() < n) {
+        narrowBodies_.resize((std::max)(static_cast<size_t>(n), narrowBodies_.size() * 2));
+        narrowFresh_.resize(narrowBodies_.size(), 0);
+    }
+    const bool loadMoving = sparse && pairCount != 0 && !movingBefore_.empty();
+    if (loadMoving) {
+        if (narrowFreshEverySlot_) {
+            // The last step that came here went through every slot and left its flags behind.
+            std::fill(narrowFresh_.begin(), narrowFresh_.end(), uint8_t{0});
+            narrowFreshEverySlot_ = false;
+        }
+        jobSystem_->parallelFor(movingBefore_.size(), 1024, [this](size_t first, size_t last, size_t) {
+            for (size_t k = first; k < last; ++k) {
+                const uint32_t i = movingBefore_[k];
+                narrowFresh_[i] = 1;
+                loadNarrowBody(narrowBodies_[i], i);
+            }
+        });
+    } else if (!sparse && pairCount != 0) {
+        narrowFreshEverySlot_ = true;
+        jobSystem_->parallelFor(n, 1024, [this](size_t first, size_t last, size_t) {
+            for (size_t k = first; k < last; ++k) {
+                const uint32_t i = static_cast<uint32_t>(k);
+                const bool moves = bodies_.alive[i] != 0
+                    && (bodies_.motionType[i] == MotionType::Kinematic
+                        || (bodies_.motionType[i] == MotionType::Dynamic && bodies_.sleeping[i] == 0));
+                narrowFresh_[i] = moves ? 1 : 0;
+                if (moves) loadNarrowBody(narrowBodies_[i], i);
+            }
+        });
+    }
     jobSystem_->parallelFor(chunkCount, 1, [this, &narrow](size_t chunkFirst, size_t chunkLast, size_t /*workerIdx*/) {
         CYI_SCOPE("Cyphys/World/narrowPhase");
         for (size_t chunk = chunkFirst; chunk < chunkLast; ++chunk) {
@@ -419,30 +506,40 @@ void PhysicsWorld::step(float dt) {
             for (size_t p = chunkBegin; p < chunkEnd; ++p) {
                 const BodyId idA = broadPhasePairs_[p].a;
                 const BodyId idB = broadPhasePairs_[p].b;
-                if (!bodies_.isValid(idA) || !bodies_.isValid(idB)) continue;
                 const uint32_t iA = idA.index;
                 const uint32_t iB = idB.index;
+                if (!idA.valid() || !idB.valid() || iA >= narrow.slots || iB >= narrow.slots) continue;
+                NarrowBody loadedA, loadedB;
+                if (narrowFresh_[iA] == 0) loadNarrowBody(loadedA, iA);
+                if (narrowFresh_[iB] == 0) loadNarrowBody(loadedB, iB);
+                const NarrowBody& bA = narrowFresh_[iA] != 0 ? narrowBodies_[iA] : loadedA;
+                const NarrowBody& bB = narrowFresh_[iB] != 0 ? narrowBodies_[iB] : loadedB;
+                if (bA.generation != idA.generation || bB.generation != idB.generation) continue; // not alive
 
-                if (bodies_.sleeping[iA] && bodies_.sleeping[iB]) continue;
-                if (bodies_.motionType[iA] != MotionType::Dynamic && bodies_.motionType[iB] != MotionType::Dynamic) {
+                if (bA.sleeping && bB.sleeping) continue;
+                if (bA.motionType != MotionType::Dynamic && bB.motionType != MotionType::Dynamic) {
                     continue;
                 }
 
-                const auto response = CollisionFilter::evaluatePair(bodies_.filters[iA], bodies_.filters[iB]);
+                const auto response = CollisionFilter::evaluatePair(
+                    CollisionFilter{bA.channel, bA.blockMask, bA.overlapMask},
+                    CollisionFilter{bB.channel, bB.blockMask, bB.overlapMask});
                 if (response == CollisionResponse::Ignore) continue;
-                if (isPairExcluded(iA, iB)) continue;
+                if (narrow.exclusions && isCollisionExcluded(idA, idB)) continue;
 
-                const Shape* sA = bodies_.shapes[iA] ? bodies_.shapes[iA].get() : bodies_.complexShapes[iA].get();
-                const Shape* sB = bodies_.shapes[iB] ? bodies_.shapes[iB].get() : bodies_.complexShapes[iB].get();
+                const Shape* sA = bA.shape;
+                const Shape* sB = bB.shape;
                 if (!sA || !sB) continue;
 
                 // Compute collision in pair-local LWC frame centered at body A's cyskalyr::DVec3!
-                const cyskalyr::DVec3 pairOrigin = bodies_.positionAt(iA);
-                const cyskalyr::RigidTransform tfA{cyskalyr::Vec3::zero(), bodies_.rotationAt(iA)};
-                const cyskalyr::RigidTransform tfB{cyskalyr::toCameraRelative(bodies_.positionAt(iB), pairOrigin), bodies_.rotationAt(iB)};
+                const cyskalyr::DVec3 pairOrigin{bA.posX, bA.posY, bA.posZ};
+                const cyskalyr::RigidTransform tfA{cyskalyr::Vec3::zero(), bA.rotation};
+                const cyskalyr::RigidTransform tfB{
+                    cyskalyr::toCameraRelative(cyskalyr::DVec3{bB.posX, bB.posY, bB.posZ}, pairOrigin), bB.rotation};
 
                 const size_t startIdx = out.size();
                 collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out, narrow.pairCache[p]);
+                if (out.size() == startIdx) continue;
 
                 const auto& matA = bodies_.materials[iA];
                 const auto& matB = bodies_.materials[iB];
@@ -450,8 +547,7 @@ void PhysicsWorld::step(float dt) {
                 const float combinedFriction = (frictionProduct > 0.0f) ? cyskalyr::sqrt(frictionProduct) : 0.0f;
                 const float combinedRestitution = (cyskalyr::max)(matA.restitution, matB.restitution);
                 const float combinedThresh = (cyskalyr::min)(matA.restitutionThreshold, matB.restitutionThreshold);
-                const bool trigger = (response == CollisionResponse::Overlap)
-                    || (bodies_.isTrigger[iA] != 0) || (bodies_.isTrigger[iB] != 0);
+                const bool trigger = (response == CollisionResponse::Overlap) || (bA.isTrigger != 0) || (bB.isTrigger != 0);
 
                 for (size_t mi = startIdx; mi < out.size(); ++mi) {
                     auto& m = out[mi];
@@ -468,14 +564,35 @@ void PhysicsWorld::step(float dt) {
         }
     });
 
+    if (loadMoving) {
+        for (const uint32_t i : movingBefore_) {
+            narrowFresh_[i] = 0;
+        }
+    }
+
     {
         CYI_SCOPE("Cyphys/World/mergeContacts");
-        // Merge chunks in order (deterministic for 1..N threads).
-        manifolds_.clear();
-        for (size_t c = 0; c < chunkCount; ++c) {
-            const auto& cm = chunkManifolds_[c];
-            manifolds_.insert(manifolds_.end(), cm.begin(), cm.end());
+        // Merge chunks in order (deterministic for 1..N threads): every chunk copies its manifolds to its place
+        // in the list, known from the sizes of the chunks before it.
+        if (chunkOffsets_.size() < chunkCount + 1) {
+            chunkOffsets_.resize((std::max)(chunkCount + 1, chunkOffsets_.size() * 2));
         }
+        size_t total = 0;
+        for (size_t c = 0; c < chunkCount; ++c) {
+            chunkOffsets_[c] = total;
+            total += chunkManifolds_[c].size();
+        }
+        if (manifolds_.capacity() < total) {
+            manifolds_.clear(); // nothing to move: every manifold is copied below
+            manifolds_.reserve((std::max)(total, manifolds_.capacity() * 2));
+        }
+        manifolds_.resize(total);
+        jobSystem_->parallelFor(chunkCount, 16, [this](size_t chunkFirst, size_t chunkLast, size_t) {
+            for (size_t c = chunkFirst; c < chunkLast; ++c) {
+                const auto& cm = chunkManifolds_[c];
+                std::copy(cm.begin(), cm.end(), manifolds_.begin() + static_cast<std::ptrdiff_t>(chunkOffsets_[c]));
+            }
+        });
     }
     CYI_VALUE_SET(TraceContacts, manifolds_.size());
 
@@ -487,7 +604,8 @@ void PhysicsWorld::step(float dt) {
             collectConstraintPairs_(constraintPairs_);
         }
     }
-    const size_t activeIslandCount = islandBuilder_.build(bodies_, manifolds_, constraintPairs_, islands_);
+    const size_t activeIslandCount =
+        islandBuilder_.build(bodies_, manifolds_, constraintPairs_, islands_, sparse ? &movingBefore_ : nullptr);
     CYI_VALUE_SET(TraceIslands, activeIslandCount);
 
     // 5. Solve all islands with TGS Soft (parallel across independent islands)
@@ -517,12 +635,20 @@ void PhysicsWorld::step(float dt) {
     {
         CYI_SCOPE("Cyphys/World/sync");
         const auto queryLock = queries_.lockForWrite();
-        if (syncFlags_.size() < n) {
-            syncFlags_.resize(n);
+        // The solve woke some bodies and put others to sleep: in a world mostly asleep, the bodies that can move
+        // are listed again.
+        if (sparse) {
+            movingAfterPrevious_.swap(movingAfter_);
+            bodies_.collectMoving(movingAfter_);
         }
-        jobSystem_->parallelFor(n, 256, [this, dt](size_t first, size_t last, size_t) {
+        const struct { const uint32_t* slots; } sync{sparse ? movingAfter_.data() : nullptr};
+        const size_t movingCount = sparse ? movingAfter_.size() : n;
+        if (syncFlags_.size() < movingCount) {
+            syncFlags_.resize(movingCount);
+        }
+        if (movingCount != 0) jobSystem_->parallelFor(movingCount, 256, [this, &sync](size_t first, size_t last, size_t) {
             for (size_t k = first; k < last; ++k) {
-                const uint32_t i = static_cast<uint32_t>(k);
+                const uint32_t i = sync.slots != nullptr ? sync.slots[k] : static_cast<uint32_t>(k);
                 uint8_t flags = 0;
                 if (bodies_.alive[i] && bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i]) {
                     const BodyId id = bodies_.idAt(i);
@@ -539,7 +665,7 @@ void PhysicsWorld::step(float dt) {
                     case SceneQueries::StagedTransform::UnknownBody: flags |= kSyncQueryEntry; break;
                     }
                 }
-                syncFlags_[i] = flags;
+                syncFlags_[k] = flags;
             }
         });
         {
@@ -550,22 +676,24 @@ void PhysicsWorld::step(float dt) {
         // hits, without the reinsertions. Queries made between two steps see the rebuilt tree.
         size_t leavingPairs = 0;
         size_t leavingQueries = 0;
-        for (uint32_t i = 0; i < n; ++i) {
-            leavingPairs += (syncFlags_[i] & kSyncBroadPhase) != 0 ? 1u : 0u;
-            leavingQueries += (syncFlags_[i] & kSyncQueryTree) != 0 ? 1u : 0u;
+        for (size_t k = 0; k < movingCount; ++k) {
+            leavingPairs += (syncFlags_[k] & kSyncBroadPhase) != 0 ? 1u : 0u;
+            leavingQueries += (syncFlags_[k] & kSyncQueryTree) != 0 ? 1u : 0u;
         }
         const bool rebuildPairs = leavingPairs != 0 && broadPhase_.dynamicRebuildDue(leavingPairs);
         const bool rebuildQueries = leavingQueries != 0 && queries_.dynamicRebuildDue(leavingQueries);
         // The pair tree and the query trees share nothing: each is updated in body order by its own task, so
         // both see the same sequence of updates as a single loop would give them.
-        const struct { uint32_t n; float dt; bool rebuildPairs; bool rebuildQueries; } trees{n, dt, rebuildPairs, rebuildQueries};
-        jobSystem_->parallelFor(2, 1, [this, &trees](size_t first, size_t last, size_t) {
+        const struct { const uint32_t* slots; size_t count; float dt; bool rebuildPairs; bool rebuildQueries; } trees{
+            sync.slots, movingCount, dt, rebuildPairs, rebuildQueries};
+        const auto syncTrees = [this, &trees](size_t first, size_t last, size_t) {
             for (size_t task = first; task < last; ++task) {
                 const bool pairTree = task == 0;
                 const uint8_t mask = pairTree ? (kSyncBroadPhase | kSyncQueryEntry) : (kSyncQueryTree | kSyncQueryEntry);
-                for (uint32_t i = 0; i < trees.n; ++i) {
-                    const uint8_t flags = syncFlags_[i];
+                for (size_t k = 0; k < trees.count; ++k) {
+                    const uint8_t flags = syncFlags_[k];
                     if ((flags & mask) == 0) continue;
+                    const uint32_t i = trees.slots != nullptr ? trees.slots[k] : static_cast<uint32_t>(k);
                     if (pairTree) {
                         // A body unknown to the queries gets a plain update here (no enlargement), as before.
                         const bool enlarge = trees.rebuildPairs && (flags & kSyncQueryEntry) == 0;
@@ -582,7 +710,11 @@ void PhysicsWorld::step(float dt) {
                     queries_.rebuildDynamicTree();
                 }
             }
-        });
+        };
+        // Nothing moves, nothing to update: no worker is woken for a world asleep.
+        if (movingCount != 0) {
+            jobSystem_->parallelFor(2, 1, syncTrees);
+        }
         }
     }
 
@@ -592,9 +724,31 @@ void PhysicsWorld::step(float dt) {
     }
 
     // 8. Publish lock-free read snapshot for Cyveyl
+    //    Only the entries of the bodies that changed since the last snapshot are rewritten: those that could move
+    //    before or after the solve (and after the previous one, should a body have been put to sleep behind the
+    //    world's back), those of the islands solved, which a step may wake and put back to sleep, and those
+    //    changed through the API. With many of them, or after direct access to the body arrays, all are; so are
+    //    they when this step or the previous one had no lists.
     {
         CYI_SCOPE("Cyphys/World/publishSnapshot");
-        bodies_.publishSnapshot(stepCount_);
+        if (!sparse || !previousStepSparse_ || snapshotEverything_
+            || movingAfter_.size() * kSparseWorldRatio > bodies_.activeCount()) {
+            bodies_.publishSnapshot(stepCount_);
+        } else {
+            const auto append = [this](const std::vector<uint32_t>& slots) {
+                snapshotChanged_.insert(snapshotChanged_.end(), slots.begin(), slots.end());
+            };
+            append(movingAfterPrevious_);
+            append(movingBefore_);
+            append(movingAfter_);
+            for (size_t i = 0; i < activeIslandCount; ++i) {
+                if (!islands_[i].allSleeping) append(islands_[i].bodyIndices);
+            }
+            bodies_.publishSnapshot(stepCount_, snapshotChanged_);
+        }
+        snapshotChanged_.clear();
+        snapshotEverything_ = false;
+        previousStepSparse_ = sparse;
     }
 }
 

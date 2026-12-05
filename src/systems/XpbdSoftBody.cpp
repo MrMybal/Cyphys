@@ -321,7 +321,7 @@ void XpbdSoftBody::resolveAttachments(PhysicsWorld& world, float h, float invH2,
         const float dist = cyskalyr::length(delta);
         if (dist <= 1e-12f) continue;
 
-        const float bodyInvMass = world.bodies().invMass[att.bodyId.index];
+        const float bodyInvMass = std::as_const(world).bodies().invMass[att.bodyId.index];
         const float wSum = pW + bodyInvMass;
         if (wSum <= 1e-12f) continue;
 
@@ -380,7 +380,7 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
     std::sort(candidateIds_.begin(), candidateIds_.end(), [](BodyId a, BodyId b) { return a.index < b.index; });
     candidateIds_.erase(std::unique(candidateIds_.begin(), candidateIds_.end()), candidateIds_.end());
 
-    const auto& bodies = world.bodies();
+    const auto& bodies = std::as_const(world).bodies();
     for (BodyId id : candidateIds_) {
         if (!bodies.isValid(id)) continue;
         const uint32_t bi = id.index;
@@ -399,7 +399,7 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
 void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
     if (!settings_.coupleWithRigidBodies || particles_.empty() || contactCandidates_.empty()) return;
 
-    auto& bodies = world.bodies();
+    const auto& bodies = std::as_const(world).bodies();
     const float pRad = settings_.particleRadius;
     const float invSubDt = 1.0f / subDt;
 

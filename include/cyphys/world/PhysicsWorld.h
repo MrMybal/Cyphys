@@ -96,7 +96,14 @@ public:
     /// incremental insertion shapes a tree by insertion order. Results do not change, only query speed.
     void optimizeBroadPhase();
 
-    [[nodiscard]] BodyStorage& bodies() noexcept { return bodies_; }
+    /// Direct access to the body arrays. Writes made through it are not tracked: after a call to this non-const
+    /// overload, the next snapshot is written in full instead of being updated for the bodies that changed. To
+    /// read, prefer the const overload (std::as_const(world).bodies()). A reference kept across steps must not be
+    /// used to move a sleeping or static body: setBodyTransform does it, and updates the collision proxies too.
+    [[nodiscard]] BodyStorage& bodies() noexcept {
+        snapshotEverything_ = true;
+        return bodies_;
+    }
     [[nodiscard]] const BodyStorage& bodies() const noexcept { return bodies_; }
     [[nodiscard]] uint64_t stepCount() const noexcept { return stepCount_; }
 
@@ -124,7 +131,6 @@ private:
 
     cyskalyr::Vec3 gravity_{0.0f, 0.0f, -kStandardGravity};
     SolverSettings solverSettings_{};
-    CpuBackend simdBackend_ = CpuBackend::automatic;
 
     std::unique_ptr<WorkStealingJobSystem> ownedJobSystem_;
     IJobSystem* jobSystem_ = nullptr;
@@ -145,9 +151,46 @@ private:
     /// count, so concatenating chunks in order is deterministic for any thread count).
     static constexpr size_t kNarrowPhaseGrain = 16;
     std::vector<std::vector<ContactManifold>> chunkManifolds_;
+    /// First manifold of each narrow-phase chunk in the merged list.
+    std::vector<size_t> chunkOffsets_;
     std::vector<ContactManifold> manifolds_;
+    /// What the narrow phase reads of a body, in one cache line: a pair then costs one line per body instead of
+    /// one per array of BodyStorage. Filled before the narrow phase for the bodies that can move (awake dynamic,
+    /// kinematic); the others are read from BodyStorage when a pair needs them.
+    struct NarrowBody {
+        double posX = 0.0, posY = 0.0, posZ = 0.0;
+        cyskalyr::Quat rotation = cyskalyr::Quat::identity();
+        const Shape* shape = nullptr;
+        CollisionMask blockMask = 0;
+        CollisionMask overlapMask = 0;
+        uint32_t generation = 0; // 0: no body in this slot
+        MotionType motionType = MotionType::Static;
+        CollisionChannel channel = CollisionChannel::WorldDynamic;
+        uint8_t sleeping = 0;
+        uint8_t isTrigger = 0;
+    };
+    void loadNarrowBody(NarrowBody& out, uint32_t idx) const noexcept;
+    std::vector<NarrowBody> narrowBodies_;
+    std::vector<uint8_t> narrowFresh_; // 1: narrowBodies_[slot] was filled this step
+    bool narrowFreshEverySlot_ = false; // narrowFresh_ was last written for every slot (else: all 0 between steps)
     std::vector<uint8_t> broadPhaseActive_; // last active flag pushed to broadPhase_ per slot
-    /// Post-solve sync: per slot, what the serial pass still has to do (kSync* bits).
+    /// Slots of the bodies that can move (BodyStorage::collectMoving), before the solve and after it. In a
+    /// world mostly asleep (at most one body in kSparseWorldRatio can move), the loops of a step go through
+    /// them instead of every slot, so a sleeping body costs a step next to nothing.
+    static constexpr size_t kSparseWorldRatio = 4;
+    bool previousStepSparse_ = false;
+    std::vector<uint32_t> movingBefore_;
+    std::vector<uint32_t> movingAfter_;
+    std::vector<uint32_t> movingAfterPrevious_; // movingAfter_ of the step before
+    std::vector<uint32_t> ccdWoken_;            // sleeping bodies a CCD impact woke this step
+    std::vector<uint32_t> activeOutdated_;      // dynamic bodies whose broadPhaseActive_ flag is out of date
+    /// Slots changed through the API since the last snapshot; when snapshotEverything_ is set, no list is kept
+    /// and the next snapshot is written in full.
+    std::vector<uint32_t> snapshotChanged_;
+    bool snapshotEverything_ = true;
+    void noteBodyChanged(uint32_t idx);
+    /// Post-solve sync: per body of movingAfter_ (per slot when the lists are not used), what the serial pass
+    /// still has to do (kSync* bits).
     std::vector<uint8_t> syncFlags_;
     static constexpr uint8_t kSyncAwake = 1;
     static constexpr uint8_t kSyncBroadPhase = 2;

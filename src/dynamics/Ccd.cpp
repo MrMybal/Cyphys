@@ -39,7 +39,9 @@ void CcdSystem::resolveFastBodies(
     const SceneQueries& queries,
     float dt,
     const CcdSettings& settings,
-    std::vector<CcdImpact>* outImpacts) const {
+    std::vector<CcdImpact>* outImpacts,
+    const std::vector<uint32_t>* candidates,
+    std::vector<uint32_t>* woken) const {
     CYI_SCOPE("Cyphys/World/CCD");
     if (dt <= 1e-12f) {
         return;
@@ -47,9 +49,12 @@ void CcdSystem::resolveFastBodies(
 
     const uint32_t n = bodies.slotCount();
     const uint32_t maxIterations = (settings.maxToiIterations > 0u) ? settings.maxToiIterations : 1u;
-    for (uint32_t i = 0; i < n; ++i) {
-        if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) continue;
-        if (bodies.sleeping[i] || !bodies.ccdEnabled[i] || !bodies.shapes[i] || bodies.isTrigger[i]) continue;
+    std::vector<uint32_t> wokenHere; // allocates only if an impact wakes a body and the caller keeps no list
+    std::vector<uint32_t>& wokenSlots = woken != nullptr ? *woken : wokenHere;
+    const size_t firstWoken = wokenSlots.size();
+    const auto resolveBody = [&](uint32_t i) {
+        if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) return;
+        if (bodies.sleeping[i] || !bodies.ccdEnabled[i] || !bodies.shapes[i] || bodies.isTrigger[i]) return;
 
         const cyskalyr::Vec3 angVel = bodies.angularVelocityAt(i);
         const cyskalyr::Aabb localBox = bodies.shapes[i]->localBounds();
@@ -62,7 +67,7 @@ void CcdSystem::resolveFastBodies(
             const float angDisp = cyskalyr::length(angVel) * maxRadius * dt;
             // Trigger CCD when linear + angular sweep exceeds fraction of inner radius
             if (dispLen0 + angDisp <= minExt * settings.motionThresholdFraction || dispLen0 <= 1e-10f) { // cm
-                continue;
+                return;
             }
         }
 
@@ -174,6 +179,7 @@ void CcdSystem::resolveFastBodies(
                     bodies.setLinearVelocityAt(i, vel + totalImp * bodies.invMass[i]);
                     if (hitIdx != kInvalidIndex && invMassHit > 0.0f) {
                         bodies.setLinearVelocityAt(hitIdx, hitVel - totalImp * invMassHit);
+                        if (bodies.sleeping[hitIdx] != 0) wokenSlots.push_back(hitIdx);
                         bodies.sleeping[hitIdx] = 0;
                         bodies.sleepTimer[hitIdx] = 0.0f;
                     }
@@ -184,6 +190,35 @@ void CcdSystem::resolveFastBodies(
                 outImpacts->push_back(CcdImpact{id, hitBody, hitFraction, hitPoint, normal});
             }
         }
+    };
+
+    // Every slot, or the candidates in slot order plus the bodies an impact wakes further down the slots: each is
+    // visited in its turn, exactly as the loop over every slot visits it. One loop, so that the work on a body
+    // stays inlined in it.
+    const uint32_t* const slots = candidates != nullptr ? candidates->data() : nullptr;
+    const size_t slotCount = candidates != nullptr ? candidates->size() : 0;
+    const uint8_t* const ccdEnabled = bodies.ccdEnabled.data();
+    size_t next = 0;
+    uint32_t last = 0;
+    bool visited = false;
+    for (uint32_t cursor = 0;;) {
+        uint32_t i;
+        if (slots == nullptr) {
+            if (cursor >= n) break;
+            i = cursor++;
+        } else {
+            i = next < slotCount ? slots[next] : kInvalidIndex;
+            for (size_t w = firstWoken; w < wokenSlots.size(); ++w) {
+                const uint32_t slot = wokenSlots[w];
+                if (slot < i && (!visited || slot > last)) i = slot;
+            }
+            if (i >= n) break;
+            next += (next < slotCount && slots[next] == i) ? 1u : 0u;
+            last = i;
+            visited = true;
+        }
+        if (ccdEnabled[i] == 0) continue; // most bodies: nothing else of theirs is read
+        resolveBody(i);
     }
 }
 

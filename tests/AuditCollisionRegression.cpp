@@ -2,6 +2,7 @@
 #include "cyphys/Cyphys.h"
 #include "cyphys/collision/Gjk.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <iostream>
@@ -565,6 +566,142 @@ std::shared_ptr<TriangleMeshShape> makeChainMesh(uint32_t depth) {
     return mesh;
 }
 
+// The quantised BVH8: every stored box contains what it stands for, a box query answers what the triangles
+// themselves answer (the brute-force set) on both node tests, and a refit keeps both true.
+void testQuantizedBvh() {
+    cook::MeshInput in = makeFlatGrid(40, 37.5f, 0.0f, -700.0f);
+    uint32_t seed = 2463534242u;
+    auto next = [&seed](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * static_cast<float>(seed >> 8) * (1.0f / 16777216.0f);
+    };
+    for (auto& v : in.vertices) {
+        v.z = next(-60.0f, 60.0f) + 0.01f * v.x;
+    }
+    auto mesh = cook::cookTriangleMesh(in).value;
+    CHECK(mesh != nullptr);
+    if (!mesh) return;
+    CHECK(mesh->bvh8Usable());
+    CHECK(sizeof(QuantizedBvh8Node) == 128);
+
+    auto boxesHold = [&]() {
+        const auto& nodes = mesh->bvh8Nodes();
+        const auto& verts = mesh->vertices();
+        const auto& tris = mesh->triangles();
+        // The exact box of the triangles under each node (children come after their parent).
+        std::vector<cyskalyr::Aabb> exact(nodes.size(), cyskalyr::Aabb::empty());
+        const Bvh8Grid& grid = mesh->bvh8Grid();
+        CHECK(grid.valid());
+        for (size_t idx = nodes.size(); idx-- > 0;) {
+            CHECK(nodes[idx].slotsWellFormed());
+            for (uint32_t c = 0; c < nodes[idx].childCount(); ++c) {
+                const uint32_t ref = nodes[idx].childRef[c];
+                if (Bvh8Node::isLeaf(ref)) {
+                    for (uint32_t k = 0; k < Bvh8Node::leafCount(ref); ++k) {
+                        const MeshTriangle& t = tris[Bvh8Node::leafFirst(ref) + k];
+                        for (uint32_t vi : {t.i0, t.i1, t.i2}) exact[idx].expand(verts[vi]);
+                    }
+                } else {
+                    exact[idx].expand(exact[ref].lower);
+                    exact[idx].expand(exact[ref].upper);
+                }
+            }
+        }
+        for (const auto& node : nodes) {
+            for (uint32_t c = 0; c < node.childCount(); ++c) {
+                // The stored box in mesh coordinates, in double: exact.
+                double lo[3], hi[3];
+                for (int a = 0; a < 3; ++a) {
+                    const double step = std::ldexp(1.0, grid.exponent[a]);
+                    lo[a] = static_cast<double>(grid.origin[a]) + static_cast<double>(node.lower[a][c]) * step;
+                    hi[a] = static_cast<double>(grid.origin[a]) + static_cast<double>(node.upper[a][c]) * step;
+                }
+                // What the child stands for: the vertices of a leaf, every triangle under an internal node.
+                const uint32_t ref = node.childRef[c];
+                if (Bvh8Node::isLeaf(ref)) {
+                    for (uint32_t k = 0; k < Bvh8Node::leafCount(ref); ++k) {
+                        const MeshTriangle& t = tris[Bvh8Node::leafFirst(ref) + k];
+                        for (uint32_t vi : {t.i0, t.i1, t.i2}) {
+                            for (int a = 0; a < 3; ++a) CHECK(lo[a] <= verts[vi][a] && verts[vi][a] <= hi[a]);
+                        }
+                    }
+                } else {
+                    for (int a = 0; a < 3; ++a) {
+                        CHECK(lo[a] <= exact[ref].lower[a] && exact[ref].upper[a] <= hi[a]);
+                    }
+                }
+            }
+        }
+    };
+    auto queriesAgree = [&]() {
+        const auto& verts = mesh->vertices();
+        const auto& tris = mesh->triangles();
+        for (int k = 0; k < 600; ++k) {
+            // Thin, large, far and vertex-aligned boxes (touching boxes overlap).
+            const float h = (k % 5 == 0) ? 0.0f : next(0.5f, (k % 7 == 0) ? 900.0f : 90.0f);
+            cyskalyr::Vec3 c{next(-800.0f, 900.0f), next(-800.0f, 900.0f), next(-80.0f, 80.0f)};
+            if (k % 3 == 0) c = verts[static_cast<size_t>(k) % verts.size()];
+            const cyskalyr::Aabb box{{c.x - h, c.y - h, c.z - 0.5f * h}, {c.x + h, c.y + h, c.z + 0.5f * h}};
+            std::vector<uint32_t> expected;
+            for (uint32_t t = 0; t < static_cast<uint32_t>(tris.size()); ++t) {
+                cyskalyr::Aabb tb = cyskalyr::Aabb::empty();
+                tb.expand(verts[tris[t].i0]);
+                tb.expand(verts[tris[t].i1]);
+                tb.expand(verts[tris[t].i2]);
+                if (cyskalyr::overlaps(tb, box)) expected.push_back(t);
+            }
+            std::vector<uint32_t> portable, wide;
+            mesh->queryAabbLocal(box, [&](uint32_t t) { portable.push_back(t); }, CpuBackend::scalar);
+            mesh->queryAabbLocal(box, [&](uint32_t t) { wide.push_back(t); }, CpuBackend::automatic);
+            CHECK(portable == wide); // same triangles in the same order
+            std::sort(portable.begin(), portable.end());
+            CHECK(portable == expected);
+        }
+    };
+    boxesHold();
+    queriesAgree();
+
+    // Refit on deformed vertices: the boxes still hold, the answers are still the triangles' own.
+    std::vector<cyskalyr::Vec3> moved = mesh->vertices();
+    for (auto& v : moved) {
+        v.z += next(-35.0f, 35.0f);
+        v.x += next(-5.0f, 5.0f);
+    }
+    CHECK(mesh->refitVertices(moved));
+    CHECK(mesh->bvh8Usable());
+    boxesHold();
+    queriesAgree();
+
+    // A vertex the grid cannot hold: the tree is left aside (brute force answers), and comes back.
+    std::vector<cyskalyr::Vec3> broken = moved;
+    broken[broken.size() / 2].z = std::numeric_limits<float>::infinity();
+    CHECK(mesh->refitVertices(broken));
+    CHECK(!mesh->bvh8Usable());
+    CHECK(mesh->refitVertices(moved));
+    CHECK(mesh->bvh8Usable());
+    boxesHold();
+    queriesAgree();
+
+    // Boxes far from the origin and of very different sizes keep their grids valid.
+    cook::MeshInput far = makeFlatGrid(6, 0.001f, 0.0f, 0.0f);
+    for (auto& v : far.vertices) {
+        v = v + cyskalyr::Vec3{4.0e6f, -2.5e6f, 9.0e5f};
+    }
+    far.vertices.push_back({-3.0e7f, 2.0e7f, 1.0e7f});
+    far.vertices.push_back({-3.0e7f, 2.0e7f + 5.0e6f, 1.0e7f});
+    far.vertices.push_back({-3.0e7f + 5.0e6f, 2.0e7f, 1.0e7f + 1.0f});
+    const uint32_t b = static_cast<uint32_t>(far.vertices.size()) - 3u;
+    far.indices.insert(far.indices.end(), {b, b + 1u, b + 2u});
+    mesh = cook::cookTriangleMesh(far).value;
+    CHECK(mesh != nullptr);
+    if (!mesh) return;
+    CHECK(mesh->bvh8Usable());
+    boxesHold();
+    std::vector<uint32_t> all;
+    mesh->queryAabbLocal(cyskalyr::inflated(mesh->localBounds(), 1.0f), [&](uint32_t t) { all.push_back(t); });
+    CHECK(all.size() == mesh->triangles().size());
+}
+
 void testDeepBvh() {
     for (uint32_t depth : {20u, 30u, 60u, 200u}) {
         auto mesh = makeChainMesh(depth);
@@ -754,9 +891,229 @@ void testSmallHullMassAndStridedRefit() {
     CHECK(!b->refitVertices(&inter[0].pos, inter.size(), 4)); // stride smaller than a cyskalyr::Vec3 is rejected
 }
 
+// --------------------------------------------------------------------------------------------------------
+// 16. The dedicated tests that replace GJK and EPA: hull against hull and hull against triangle by separating
+//     axes, box against capsule in the frame of the box. Each is compared with the signed distance of GJK and
+//     EPA on random pairs between 3 cm of overlap and 4 cm apart (speculative distance 2 cm).
+// --------------------------------------------------------------------------------------------------------
+struct Lcg {
+    uint32_t state;
+    float next(float lo, float hi) {
+        state = state * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(state >> 8) / 16777216.0f);
+    }
+};
+
+cyskalyr::Quat randomRotation(Lcg& rng) {
+    const cyskalyr::Vec3 axis = cyskalyr::normalizeOr(
+        cyskalyr::Vec3{rng.next(-1.0f, 1.0f), rng.next(-1.0f, 1.0f), rng.next(-1.0f, 1.0f)}, cyskalyr::Vec3::unitZ(), 1e-3f);
+    return cyskalyr::Quat::fromAxisAngle(axis, rng.next(-3.1f, 3.1f));
+}
+
+std::shared_ptr<ConvexHullShape> makeRandomHull(Lcg& rng, float radius, int points) {
+    std::vector<cyskalyr::Vec3> pts;
+    for (int i = 0; i < points; ++i) {
+        const float u = rng.next(-1.0f, 1.0f);
+        const float a = rng.next(0.0f, 6.2831853f);
+        const float r = radius * rng.next(0.75f, 1.0f);
+        const float c = std::sqrt((std::max)(0.0f, 1.0f - u * u));
+        pts.push_back({r * c * std::cos(a), r * c * std::sin(a) * 0.8f, r * u * 0.7f});
+    }
+    return cook::cookConvexHull(pts).value;
+}
+
+// B placed along a random direction so that the gap along it is `gap` (the shapes are at least that far apart).
+cyskalyr::RigidTransform placeAlong(Lcg& rng, const Shape& a, const cyskalyr::RigidTransform& tfA, const Shape& b, float gap) {
+    cyskalyr::RigidTransform tfB{cyskalyr::Vec3::zero(), randomRotation(rng)};
+    const cyskalyr::Vec3 dir = cyskalyr::normalizeOr(
+        cyskalyr::Vec3{rng.next(-1.0f, 1.0f), rng.next(-1.0f, 1.0f), rng.next(-1.0f, 1.0f)}, cyskalyr::Vec3::unitX(), 1e-3f);
+    const cyskalyr::Vec3 localA = cyskalyr::inverseTransformDirection(tfA, dir);
+    const cyskalyr::Vec3 localB = cyskalyr::inverseTransformDirection(tfB, -dir);
+    const float reach = cyskalyr::dot(a.support(localA), localA) + cyskalyr::dot(b.support(localB), localB);
+    tfB.translation = tfA.translation + dir * (reach + gap);
+    return tfB;
+}
+
+float minSeparation(const ContactManifold& m) {
+    float s = std::numeric_limits<float>::max();
+    for (uint8_t i = 0; i < m.pointCount; ++i) s = (cyskalyr::min)(s, m.points[i].separation);
+    return s;
+}
+
+void testDedicatedConvexTests() {
+    constexpr float kSpec = 2.0f;
+    Lcg rng{0xC0FFEEu};
+
+    // The data of the separating-axis test of a cube: a closed surface (Euler), every edge on its two faces.
+    {
+        const auto cube = makeHullBox(50.0f, 50.0f, 50.0f);
+        const ConvexHullShape::SatData* sat = cube->satData();
+        CHECK(sat != nullptr);
+        if (sat) {
+            CHECK(sat->vertexCount == 8);
+            CHECK(sat->vertexCount + sat->faceCount == sat->edges.size() + 2);
+            CHECK(std::fabs(sat->innerRadius - 50.0f) < 0.5f);
+            bool onFaces = true;
+            for (const ConvexHullShape::Edge& e : sat->edges) {
+                for (const uint16_t f : {e.f0, e.f1}) {
+                    for (const uint16_t v : {e.v0, e.v1}) {
+                        const float h = sat->planeX[f] * sat->vertexX[v] + sat->planeY[f] * sat->vertexY[v] + sat->planeZ[f] * sat->vertexZ[v] - sat->planeD[f];
+                        onFaces &= std::fabs(h) < 1e-2f;
+                    }
+                }
+            }
+            CHECK(onFaces);
+        }
+    }
+
+    std::vector<std::shared_ptr<ConvexHullShape>> hulls;
+    for (int i = 0; i < 6; ++i) hulls.push_back(makeRandomHull(rng, rng.next(20.0f, 40.0f), 12 + (i % 3) * 8));
+    for (const auto& h : hulls) CHECK(h != nullptr && h->satData() != nullptr);
+
+    // Hull against hull. The test measures the separation along the faces and the crossed edges only, which is
+    // the depth of a penetration and a lower bound of a distance (0.6 cm under it at worst on such hulls): a
+    // pair clearly in reach must touch, a pair clearly out of reach must not, and the normal of a penetration is
+    // within 45 degrees of the direction of least depth (a face carries the manifold of a nearby edge axis).
+    {
+        int touching = 0;
+        int penetrating = 0;
+        int wrong = 0;
+        int badNormal = 0;
+        std::vector<ContactManifold> ms;
+        for (int i = 0; i < 6000; ++i) {
+            const ConvexHullShape& a = *hulls[static_cast<size_t>(i % 6)];
+            const ConvexHullShape& b = *hulls[static_cast<size_t>((i / 6) % 6)];
+            const cyskalyr::RigidTransform tfA{{rng.next(-300.0f, 300.0f), rng.next(-300.0f, 300.0f), rng.next(0.0f, 300.0f)}, randomRotation(rng)};
+            const cyskalyr::RigidTransform tfB = placeAlong(rng, a, tfA, b, rng.next(-3.0f, 4.0f));
+            ConvexDistanceResult dr{};
+            const bool known = convexSignedDistance(GjkConvex::fromShapeCore(a, tfA), GjkConvex::fromShapeCore(b, tfB), 100.0f, dr);
+            ms.clear();
+            collideShapes(a, tfA, b, tfB, kSpec, ms);
+            if (!known) continue;
+            if (!ms.empty()) ++touching;
+            if (dr.separation < kSpec - 1.0f && ms.size() != 1) ++wrong;
+            if (dr.separation > kSpec + 1.0f && !ms.empty()) ++wrong;
+            if (dr.separation < -0.1f && ms.size() == 1) {
+                ++penetrating;
+                if (cyskalyr::dot(ms[0].normal, dr.normal) < 0.6f) ++badNormal;
+            }
+        }
+        CHECK(touching > 1000);
+        CHECK(penetrating > 200);
+        CHECK(wrong == 0);
+        CHECK(badNormal == 0);
+    }
+
+    // Hull against one triangle of a mesh, from the front.
+    {
+        cook::MeshInput oneTri;
+        oneTri.vertices = {{0.0f, 0.0f, 0.0f}, {150.0f, 0.0f, 20.0f}, {30.0f, 120.0f, -10.0f}};
+        oneTri.indices = {0, 1, 2};
+        const auto mesh = cook::cookTriangleMesh(oneTri).value;
+        const cyskalyr::Vec3 n = cyskalyr::normalizeOr(
+            cyskalyr::cross(oneTri.vertices[1] - oneTri.vertices[0], oneTri.vertices[2] - oneTri.vertices[0]), cyskalyr::Vec3::unitZ(), 1e-6f);
+        int touching = 0;
+        int wrong = 0;
+        std::vector<ContactManifold> ms;
+        for (int i = 0; i < 4000; ++i) {
+            const ConvexHullShape& a = *hulls[static_cast<size_t>(i % 6)];
+            cyskalyr::RigidTransform tfA{cyskalyr::Vec3::zero(), randomRotation(rng)};
+            const float u = rng.next(0.0f, 1.0f);
+            const float v = rng.next(0.0f, 1.0f - u);
+            const cyskalyr::Vec3 base = oneTri.vertices[0] + (oneTri.vertices[1] - oneTri.vertices[0]) * u + (oneTri.vertices[2] - oneTri.vertices[0]) * v;
+            const cyskalyr::Vec3 down = cyskalyr::inverseTransformDirection(tfA, -n);
+            tfA.translation = base + n * (cyskalyr::dot(a.support(down), down) + rng.next(-3.0f, 4.0f));
+            ConvexDistanceResult dr{};
+            const bool known = convexSignedDistance(GjkConvex::fromShapeCore(a, tfA), GjkConvex::fromPoints(oneTri.vertices.data(), 3), 100.0f, dr);
+            ms.clear();
+            collideShapes(a, tfA, *mesh, cyskalyr::RigidTransform::identity(), kSpec, ms);
+            if (!known) continue;
+            if (!ms.empty()) ++touching;
+            if (dr.separation < kSpec - 1.0f && ms.empty()) ++wrong;
+            if (dr.separation > kSpec + 1.0f && !ms.empty()) ++wrong;
+        }
+        CHECK(touching > 1000);
+        CHECK(wrong == 0);
+    }
+
+    // Box against capsule: the distance and the direction of GJK for a single point of contact, never deeper
+    // than EPA in a penetration, and the same verdict at the speculative distance.
+    {
+        int touching = 0;
+        int wrong = 0;
+        int far = 0;
+        std::vector<ContactManifold> ms;
+        for (int i = 0; i < 4000; ++i) {
+            const cyskalyr::Vec3 half{rng.next(10.0f, 60.0f), rng.next(10.0f, 60.0f), rng.next(10.0f, 60.0f)};
+            const BoxShape box(half);
+            const CapsuleShape capsule(rng.next(8.0f, 25.0f), rng.next(0.0f, 50.0f));
+            const cyskalyr::RigidTransform tfA{{rng.next(-300.0f, 300.0f), rng.next(-300.0f, 300.0f), rng.next(0.0f, 300.0f)}, randomRotation(rng)};
+            const cyskalyr::RigidTransform tfB = placeAlong(rng, box, tfA, capsule, rng.next(-3.0f, 4.0f));
+            ConvexDistanceResult dr{};
+            const bool known = convexSignedDistance(GjkConvex::fromShapeCore(box, tfA), GjkConvex::fromShapeCore(capsule, tfB), 100.0f, dr);
+            for (int order = 0; order < 2; ++order) {
+                ms.clear();
+                if (order == 0) {
+                    collideShapes(box, tfA, capsule, tfB, kSpec, ms);
+                } else {
+                    collideShapes(capsule, tfB, box, tfA, kSpec, ms);
+                }
+                if (!known) continue;
+                const cyskalyr::Vec3 expected = (order == 0) ? dr.normal : -dr.normal;
+                if (!ms.empty()) ++touching;
+                if (dr.separation < kSpec - 0.02f && ms.size() != 1) ++wrong;
+                if (dr.separation > kSpec + 0.02f && !ms.empty()) ++wrong;
+                if (ms.size() != 1) continue;
+                // The capsule of this test never goes deeper than its radius: its axis stays outside the box, and
+                // the contact is the closest points, or the two ends over a face (along the normal of that face,
+                // within 18 degrees) when they tell the same distance.
+                const bool lyingOnFace = ms[0].pointCount == 2 || cyskalyr::dot(ms[0].normal, expected) < 0.999f;
+                if (cyskalyr::dot(ms[0].normal, expected) < 0.94f) ++far;
+                if (std::fabs(minSeparation(ms[0]) - dr.separation) > (lyingOnFace ? 0.07f : 0.02f)) ++far;
+            }
+        }
+        CHECK(touching > 400);
+        CHECK(wrong == 0);
+        CHECK(far == 0);
+    }
+
+    // Twenty-seven hulls dropped in columns of three on a mesh come to rest: none through the ground, none
+    // still moving.
+    {
+        PhysicsWorld world(singleThreadConfig());
+        BodyDesc g;
+        g.motionType = MotionType::Static;
+        g.shape = cook::cookTriangleMesh(makeFlatGrid(16, 100.0f, 0.0f, -800.0f)).value;
+        (void)world.createBody(g);
+        std::vector<BodyId> ids;
+        for (int i = 0; i < 27; ++i) {
+            BodyDesc d;
+            d.motionType = MotionType::Dynamic;
+            d.shape = hulls[static_cast<size_t>(i % 6)];
+            d.transform.translation = {(i % 3 - 1) * 120.0, ((i / 3) % 3 - 1) * 120.0, 60.0 + 90.0 * (i / 9)};
+            d.transform.rotation = randomRotation(rng);
+            ids.push_back(world.createBody(d));
+        }
+        for (int f = 0; f < 900; ++f) world.step(1.0f / 60.0f);
+        int asleep = 0;
+        bool above = true;
+        float fastest = 0.0f;
+        for (const BodyId id : ids) {
+            const cyskalyr::WorldRigidTransform tf = world.getBodyTransform(id);
+            above &= cyskalyr::isFinite(tf.translation) && tf.translation.z > 5.0;
+            fastest = (cyskalyr::max)(fastest, cyskalyr::length(world.getBodyLinearVelocity(id)));
+            asleep += world.isBodySleeping(id) ? 1 : 0;
+        }
+        CHECK(above);
+        CHECK(fastest < 5.0f); // cm/s
+        CHECK(asleep >= 24);
+    }
+}
+
 } // namespace
 
 int main() {
+    testDedicatedConvexTests();
     testSmallHullMassAndStridedRefit();
     testRestingOnMeshAndHeightfield();
     testBoxOnHullFourPoints();
@@ -767,6 +1124,7 @@ int main() {
     testHeightfieldRaycast();
     testLongShapeCast();
     testDeepBvh();
+    testQuantizedBvh();
     testConcurrentQueries();
     testBroadPhase();
     testMeshFeatureIds();

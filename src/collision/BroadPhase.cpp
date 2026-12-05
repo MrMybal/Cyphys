@@ -606,6 +606,15 @@ int32_t Dbvt::buildRange(BuildLeaf* leaves, size_t count, int depth) {
 }
 
 void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds) {
+    if (!id.valid()) {
+        return;
+    }
+    if (id.index >= proxies_.size()) {
+        proxies_.resize((std::max)(static_cast<size_t>(id.index) + 1, proxies_.size() * 2));
+    } else if (proxies_[id.index].generation != 0 && proxies_[id.index].generation != id.generation) {
+        // The slot still holds the proxy of the body it had before: it leaves with its slot.
+        remove(layer, BodyId{id.index, proxies_[id.index].generation});
+    }
     remove(layer, id);
     const int32_t proxy = trees_[static_cast<size_t>(layer)].insert(id, bounds);
     ++changesSinceRebuild_[static_cast<size_t>(layer)];
@@ -619,19 +628,19 @@ void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const cyskal
         entry.dynamicIndex = static_cast<uint32_t>(dynamicProxies_.size());
         dynamicProxies_.push_back(DynamicProxy{id, proxy, true});
     }
-    proxyMap_[id.packed()] = entry;
+    proxies_[id.index] = ProxySlot{entry, id.generation};
 }
 
 void MultiLayerBroadPhase::setActive(BodyId id, bool active) noexcept {
-    const auto it = proxyMap_.find(id.packed());
-    if (it == proxyMap_.end() || it->second.layer != BroadPhaseLayer::Dynamic || it->second.active == active) {
+    ProxyEntry* const it = findProxy(id);
+    if (it == nullptr || it->layer != BroadPhaseLayer::Dynamic || it->active == active) {
         return;
     }
-    it->second.active = active;
-    trees_[static_cast<size_t>(BroadPhaseLayer::Dynamic)].setLeafActive(it->second.proxyId, active);
+    it->active = active;
+    trees_[static_cast<size_t>(BroadPhaseLayer::Dynamic)].setLeafActive(it->proxyId, active);
     markPairsDirty(id);
-    if (it->second.dynamicIndex < dynamicProxies_.size()) {
-        dynamicProxies_[it->second.dynamicIndex].active = active;
+    if (it->dynamicIndex < dynamicProxies_.size()) {
+        dynamicProxies_[it->dynamicIndex].active = active;
     }
     if (active) {
         --inactiveDynamicCount_;
@@ -642,58 +651,58 @@ void MultiLayerBroadPhase::setActive(BodyId id, bool active) noexcept {
 
 void MultiLayerBroadPhase::update(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds, const cyskalyr::DVec3& displacement,
                                   bool enlargeOnly) {
-    const auto it = proxyMap_.find(id.packed());
-    if (it == proxyMap_.end()) {
+    ProxyEntry* const it = findProxy(id);
+    if (it == nullptr) {
         insert(layer, id, bounds);
         return;
     }
-    if (it->second.layer != layer) {
-        remove(it->second.layer, id);
+    if (it->layer != layer) {
+        remove(it->layer, id);
         insert(layer, id, bounds);
         return;
     }
     Dbvt& tree = trees_[static_cast<size_t>(layer)];
     const bool reinserted = (enlargeOnly && layer == BroadPhaseLayer::Dynamic)
-        ? tree.enlarge(it->second.proxyId, bounds, displacement)
-        : tree.update(it->second.proxyId, bounds, displacement);
+        ? tree.enlarge(it->proxyId, bounds, displacement)
+        : tree.update(it->proxyId, bounds, displacement);
     if (reinserted && (layer == BroadPhaseLayer::Dynamic || layer == BroadPhaseLayer::Static)) {
         markPairsDirty(id);
     }
 }
 
 bool MultiLayerBroadPhase::needsUpdate(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds) const noexcept {
-    const auto it = proxyMap_.find(id.packed());
-    if (it == proxyMap_.end() || it->second.layer != layer) {
+    const ProxyEntry* const it = findProxy(id);
+    if (it == nullptr || it->layer != layer) {
         return true;
     }
-    return !trees_[static_cast<size_t>(layer)].fits(it->second.proxyId, bounds);
+    return !trees_[static_cast<size_t>(layer)].fits(it->proxyId, bounds);
 }
 
 void MultiLayerBroadPhase::remove(BroadPhaseLayer, BodyId id) {
-    const auto it = proxyMap_.find(id.packed());
-    if (it == proxyMap_.end()) {
+    ProxyEntry* const it = findProxy(id);
+    if (it == nullptr) {
         return;
     }
-    const BroadPhaseLayer actualLayer = it->second.layer;
-    const uint32_t dynIdx = it->second.dynamicIndex;
-    if (actualLayer == BroadPhaseLayer::Dynamic && !it->second.active && inactiveDynamicCount_ > 0) {
+    const BroadPhaseLayer actualLayer = it->layer;
+    const uint32_t dynIdx = it->dynamicIndex;
+    if (actualLayer == BroadPhaseLayer::Dynamic && !it->active && inactiveDynamicCount_ > 0) {
         --inactiveDynamicCount_;
     }
-    trees_[static_cast<size_t>(actualLayer)].remove(it->second.proxyId);
+    trees_[static_cast<size_t>(actualLayer)].remove(it->proxyId);
     ++changesSinceRebuild_[static_cast<size_t>(actualLayer)];
     if (actualLayer == BroadPhaseLayer::Dynamic || actualLayer == BroadPhaseLayer::Static) {
         markPairsDirty(id);
     }
-    proxyMap_.erase(it);
+    proxies_[id.index] = ProxySlot{};
     if (actualLayer == BroadPhaseLayer::Dynamic && dynIdx < dynamicProxies_.size()) {
         // O(1) swap-remove; the moved body's index is patched in its proxy entry.
         const DynamicProxy moved = dynamicProxies_.back();
         dynamicProxies_[dynIdx] = moved;
         dynamicProxies_.pop_back();
         if (moved.id != id) {
-            const auto mit = proxyMap_.find(moved.id.packed());
-            if (mit != proxyMap_.end()) {
-                mit->second.dynamicIndex = dynIdx;
+            ProxyEntry* const mit = findProxy(moved.id);
+            if (mit != nullptr) {
+                mit->dynamicIndex = dynIdx;
             }
         }
     }
@@ -704,7 +713,7 @@ void MultiLayerBroadPhase::clear() {
         tree = Dbvt{};
     }
     changesSinceRebuild_.fill(0);
-    proxyMap_.clear();
+    proxies_.clear();
     dynamicProxies_.clear();
     inactiveDynamicCount_ = 0;
     pairs_.clear();
@@ -875,9 +884,9 @@ void MultiLayerBroadPhase::updateChangedPairs() {
         freshPairs_.push_back(x < y ? BroadPhasePair{x, y} : BroadPhasePair{y, x});
     };
     for (const BodyId id : pairDirtyList_) {
-        const auto it = proxyMap_.find(id.packed());
-        if (it == proxyMap_.end()) continue; // removed: its pairs are dropped below
-        const ProxyEntry& e = it->second;
+        const ProxyEntry* const it = findProxy(id);
+        if (it == nullptr) continue; // removed: its pairs are dropped below
+        const ProxyEntry& e = *it;
         if (e.layer == BroadPhaseLayer::Dynamic) {
             const cyskalyr::DAabb box = dynTree.fatBounds(e.proxyId);
             const bool active = e.active;
@@ -936,7 +945,7 @@ void MultiLayerBroadPhase::computeAllPairs(IJobSystem* jobs) {
     oldPairs_.swap(pairs_);
     oldCache_.swap(pairCache_);
     computeAllPairsInto(pairs_, jobs);
-    pairCache_.assign(pairs_.size(), uint8_t{0});
+    pairCache_.assign(pairs_.size(), uint32_t{0});
     size_t o = 0;
     for (size_t i = 0; i < pairs_.size() && o < oldPairs_.size(); ++i) {
         while (o < oldPairs_.size() && oldPairs_[o] < pairs_[i]) ++o;

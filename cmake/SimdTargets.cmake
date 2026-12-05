@@ -13,21 +13,15 @@ function(cyphys_configure_simd target_name)
     set(cyphys_neon 0)
     set(cyphys_sve 0)
 
-    # Cyphys keeps one SIMD kernel of its own (src/simd/Avx2.cpp, the 8-box overlap of a BVH8 node, faster than
-    # CySkalyr's where AVX2 runs); every other batch operation is CySkalyr's. The flags below still tell
-    # resolveBackend() which instruction sets this build may report.
+    # Cyphys has no translation unit built for a wider instruction set: batch operations are CySkalyr's, and the
+    # node test of a mesh box query compares bytes with SSE2, the x86-64 baseline (TriangleMeshShape.cpp). The
+    # flags below still tell resolveBackend() which instruction sets this build may report.
     if(CYPHYS_ENABLE_SIMD)
         if(cyphys_processor MATCHES "^(amd64|x86_64|x64|x86|i[3-6]86)$")
             set(cyphys_sse2 1)
             set(cyphys_avx2 1)
-            target_sources(${target_name} PRIVATE src/simd/Avx2.cpp)
             if(CYPHYS_ENABLE_AVX512 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
                 set(cyphys_avx512 1)
-            endif()
-            if(MSVC)
-                set_source_files_properties(src/simd/Avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-            else()
-                set_source_files_properties(src/simd/Avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mno-fma")
             endif()
         elseif(cyphys_processor MATCHES "^(arm64|aarch64|armv[7-8].*|arm)$")
             set(cyphys_neon 1)

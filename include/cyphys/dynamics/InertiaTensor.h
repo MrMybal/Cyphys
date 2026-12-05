@@ -9,6 +9,44 @@
 
 namespace cyphys {
 
+/// A symmetric 3x3 matrix on six numbers: the diagonal, then the three terms above it. What the solver keeps of
+/// the world inverse inertia of a body.
+struct SymMat3 {
+    float xx = 0.0f;
+    float yy = 0.0f;
+    float zz = 0.0f;
+    float xy = 0.0f;
+    float xz = 0.0f;
+    float yz = 0.0f;
+
+    [[nodiscard]] static SymMat3 zero() noexcept {
+        return SymMat3{};
+    }
+
+    /// The diagonal and the upper triangle of m. A world inverse inertia R I R^T computed in f32 is symmetric to
+    /// rounding only: the terms under the diagonal are dropped.
+    [[nodiscard]] static SymMat3 fromUpper(const cyskalyr::Mat3& m) noexcept {
+        return SymMat3{m.c0.x, m.c1.y, m.c2.z, m.c1.x, m.c2.x, m.c2.y};
+    }
+
+    [[nodiscard]] cyskalyr::Mat3 toMat3() const noexcept {
+        return cyskalyr::Mat3{
+            cyskalyr::Vec3{xx, xy, xz},
+            cyskalyr::Vec3{xy, yy, yz},
+            cyskalyr::Vec3{xz, yz, zz},
+        };
+    }
+};
+
+/// m v, with the operations of cyskalyr::Mat3 times a vector on the full matrix: (c0 v.x + c1 v.y) + c2 v.z.
+[[nodiscard]] inline cyskalyr::Vec3 operator*(const SymMat3& m, const cyskalyr::Vec3& v) noexcept {
+    return cyskalyr::Vec3{
+        (m.xx * v.x + m.xy * v.y) + m.xz * v.z,
+        (m.xy * v.x + m.yy * v.y) + m.yz * v.z,
+        (m.xz * v.x + m.yz * v.y) + m.zz * v.z,
+    };
+}
+
 /// Symmetric 3x3 inertia tensor, kg.cm^2, about the centre of mass in body axes, with factories for the
 /// primitive shapes.
 struct InertiaTensor {

@@ -1,5 +1,6 @@
 #include "cyphys/dynamics/BodyStorage.h"
 #include "cyphys/collision/Shape.h"
+#include "core/SlotScan.h"
 
 #include <cmath>
 
@@ -109,6 +110,7 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
     ccdEnabled[idx] = desc.enableCcd ? 1 : 0;
     isTrigger[idx] = desc.isTrigger ? 1 : 0;
     alive[idx] = 1;
+    ++layoutVersion_;
 
     filters[idx] = desc.filter;
     materials[idx] = desc.material;
@@ -164,6 +166,7 @@ bool BodyStorage::destroy(BodyId id) {
     }
     const uint32_t idx = id.index;
     alive[idx] = 0;
+    ++layoutVersion_;
     shapes[idx].reset();
     complexShapes[idx].reset();
     visibilityShapes[idx].reset();
@@ -188,21 +191,76 @@ void BodyStorage::updateWorldInertia(uint32_t idx) noexcept {
     worldInvInertia[idx] = InertiaTensor::rotateInvInertia(rot, localInvInertia[idx]);
 }
 
+void BodyStorage::collectMoving(std::vector<uint32_t>& out) const {
+    out.clear();
+    const uint8_t* const live = alive.data();
+    const MotionType* const type = motionType.data();
+    const uint8_t* const asleep = sleeping.data();
+    collectSlots(slotCount(), out, [live, type, asleep](uint32_t i) noexcept {
+        const uint8_t kinematic = static_cast<uint8_t>(type[i] == MotionType::Kinematic);
+        const uint8_t dynamicAwake = static_cast<uint8_t>(static_cast<uint8_t>(type[i] == MotionType::Dynamic)
+                                                           & static_cast<uint8_t>(asleep[i] == 0));
+        return static_cast<uint8_t>(static_cast<uint8_t>(live[i] != 0) & (kinematic | dynamicAwake));
+    });
+}
+
 void BodyStorage::publishSnapshot(uint64_t stepIndex) {
+    writeSnapshot(stepIndex, nullptr, 0, true);
+}
+
+void BodyStorage::publishSnapshot(uint64_t stepIndex, std::span<const uint32_t> changed) {
+    writeSnapshot(stepIndex, changed.data(), changed.size(), false);
+}
+
+void BodyStorage::writeSnapshot(uint64_t stepIndex, const uint32_t* changed, size_t changedCount, bool everything) {
+    // The slots changed at this publication are kept for the buffers written later.
+    const uint64_t publication = ++snapshotPublications_;
+    const size_t entry = static_cast<size_t>(publication % kSnapshotHistory);
+    snapshotChangedAll_[entry] = everything || changedCount * kSnapshotRewriteRatio > activeCount_;
+    snapshotChanged_[entry].clear();
+    if (!snapshotChangedAll_[entry]) {
+        snapshotChanged_[entry].insert(snapshotChanged_[entry].end(), changed, changed + changedCount);
+    }
+
     const uint32_t writeIdx = writerSnapshot_;
     auto& buf = snapshots_[writeIdx];
-    buf.clear();
-    const uint32_t n = slotCount();
-    for (uint32_t i = 0; i < n; ++i) {
-        if (!alive[i]) continue;
-        buf.push_back(BodyTransformSnapshot{
-            idAt(i),
-            positionAt(i),
-            rotationAt(i),
-            linearVelocityAt(i),
-            sleeping[i] != 0,
-        });
+    const auto entryOf = [this](uint32_t i) {
+        return BodyTransformSnapshot{idAt(i), positionAt(i), rotationAt(i), linearVelocityAt(i), sleeping[i] != 0};
+    };
+    // The buffer holds the state of the publication it was last written at. It catches up with the slots changed
+    // since, unless it was never written, bodies were created or destroyed, its last write is older than the
+    // lists kept, or there is so much to update that writing everything in order is faster.
+    const uint64_t written = snapshotWritten_[writeIdx];
+    bool rewrite = written == 0 || snapshotLayout_[writeIdx] != layoutVersion_ || publication - written > kSnapshotHistory;
+    size_t pending = 0;
+    for (uint64_t p = written + 1; !rewrite && p <= publication; ++p) {
+        rewrite = snapshotChangedAll_[p % kSnapshotHistory];
+        pending += snapshotChanged_[p % kSnapshotHistory].size();
     }
+    rewrite = rewrite || pending * kSnapshotRewriteRatio > buf.size();
+
+    const uint32_t n = slotCount();
+    if (rewrite) {
+        const bool place = snapshotPlaceLayout_ != layoutVersion_;
+        if (place) {
+            snapshotPlace_.resize(n);
+            snapshotPlaceLayout_ = layoutVersion_;
+        }
+        buf.clear();
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!alive[i]) continue;
+            if (place) snapshotPlace_[i] = static_cast<uint32_t>(buf.size());
+            buf.push_back(entryOf(i));
+        }
+    } else {
+        for (uint64_t p = written + 1; p <= publication; ++p) {
+            for (const uint32_t i : snapshotChanged_[p % kSnapshotHistory]) {
+                if (i < n && alive[i]) buf[snapshotPlace_[i]] = entryOf(i);
+            }
+        }
+    }
+    snapshotWritten_[writeIdx] = publication;
+    snapshotLayout_[writeIdx] = layoutVersion_;
     snapshotStep_[writeIdx] = stepIndex;
     // Hand the freshly written buffer to the shared slot and take back whatever was there.
     // The consumer-owned buffer is never part of this exchange, so it is never overwritten.

@@ -12,7 +12,9 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <cyskalyr/simd/Float4.h>
 #include "collision/CompoundFrames.h"
+#include "core/FpMode.h"
 
 namespace cyphys {
 
@@ -748,10 +750,12 @@ bool convexSignedDistance(
     const GjkConvex& a,
     const GjkConvex& b,
     float maxDistance,
-    ConvexDistanceResult& out) noexcept {
+    ConvexDistanceResult& out,
+    cyskalyr::Vec3* separatingDirection) noexcept {
     const float radii = a.radius + b.radius;
     const GjkResult g = gjkDistance(a, b, (maxDistance >= 0.0f) ? maxDistance + radii : -1.0f);
     if (!g.intersecting) {
+        if (separatingDirection != nullptr) *separatingDirection = g.normal;
         if (g.beyondMaxDistance) {
             return false;
         }
@@ -784,7 +788,7 @@ bool convexSignedDistance(
     }
     EpaResult e{};
     if (!epaPenetration(fa, fb, gFull, e)) {
-        cyskalyr::Vec3 n = cyskalyr::normalizeOr(fb.center() - fa.center(), cyskalyr::Vec3::unitZ(), 1e-6f);
+        cyskalyr::Vec3 n = fpm::normalizeOr(fb.center() - fa.center(), cyskalyr::Vec3::unitZ(), 1e-6f);
         out.normal = n;
         out.pointA = fa.support(n);
         out.pointB = fb.support(-n);
@@ -1053,7 +1057,7 @@ bool collideSphereBox(
         separation = -(minPen + sphere.radius());
     }
 
-    const cyskalyr::Vec3 worldNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(tfB, localNormal), cyskalyr::Vec3::unitZ(), 1e-6f);
+    const cyskalyr::Vec3 worldNormal = fpm::normalizeOr(cyskalyr::transformDirection(tfB, localNormal), cyskalyr::Vec3::unitZ(), 1e-6f);
     out.normal = worldNormal;
     pushPoint(out, tfS.translation + worldNormal * sphere.radius(), cyskalyr::transformPoint(tfB, localBoxPt), separation,
               makeFeature(kFeatSphereBox, 0, 0));
@@ -1127,23 +1131,23 @@ struct ClipVert {
     uint32_t id; // 16-bit local clip id (see clipVertexId / clipExitId / clipEnterId)
 };
 
-// Sutherland-Hodgman clip against half-space dot(planeNormal, p) <= planeOffset.
-int clipPolygonAgainstPlane(
+// Sutherland-Hodgman clip against the half-space dist(p) <= 0.
+template <typename DistFn>
+inline int clipPolygon(
     const ClipVert* inVerts,
     int inCount,
-    const cyskalyr::Vec3& planeNormal,
-    float planeOffset,
+    const DistFn& dist,
     uint32_t planeIndex,
     ClipVert* outVerts) noexcept {
     int outCount = 0;
     if (inCount <= 0) return 0;
 
     ClipVert prev = inVerts[inCount - 1];
-    float prevDist = cyskalyr::dot(planeNormal, prev.p) - planeOffset;
+    float prevDist = dist(prev.p);
 
     for (int i = 0; i < inCount; ++i) {
         const ClipVert cur = inVerts[i];
-        const float curDist = cyskalyr::dot(planeNormal, cur.p) - planeOffset;
+        const float curDist = dist(cur.p);
         const bool prevIn = prevDist <= 0.0f;
         const bool curIn = curDist <= 0.0f;
 
@@ -1164,6 +1168,20 @@ int clipPolygonAgainstPlane(
         prevDist = curDist;
     }
     return outCount;
+}
+
+// The same against the half-space dot(planeNormal, p) <= planeOffset.
+int clipPolygonAgainstPlane(
+    const ClipVert* inVerts,
+    int inCount,
+    const cyskalyr::Vec3& planeNormal,
+    float planeOffset,
+    uint32_t planeIndex,
+    ClipVert* outVerts) noexcept {
+    return clipPolygon(
+        inVerts, inCount,
+        [&](const cyskalyr::Vec3& p) noexcept { return cyskalyr::dot(planeNormal, p) - planeOffset; },
+        planeIndex, outVerts);
 }
 
 // Clips `inc` against the side planes of the convex reference polygon `ref` (normal refN).
@@ -1243,125 +1261,251 @@ int boxFacePolygon(
 // ============================================================================
 // Box-Box SAT + clipping
 // ============================================================================
+
+/// Two boxes for the 15 axis tests, written in the frame of box A: r[i][j] is axis j of B along axis i of A,
+/// t the centre of B from the centre of A along the axes of A, and tB the same along the axes of B.
+struct BoxPair {
+    cyskalyr::Mat3 rotA;
+    cyskalyr::Mat3 rotB;
+    cyskalyr::Vec3 extA;
+    cyskalyr::Vec3 extB;
+    float r[3][3];
+    float absR[3][3];
+    float t[3];
+    float tB[3];
+};
+
+inline void makeBoxPair(
+    const BoxShape& boxA,
+    const cyskalyr::RigidTransform& tfA,
+    const BoxShape& boxB,
+    const cyskalyr::RigidTransform& tfB,
+    BoxPair& bp) noexcept {
+    bp.rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
+    bp.rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
+    bp.extA = boxA.halfExtents();
+    bp.extB = boxB.halfExtents();
+    const cyskalyr::Vec3 d = tfB.translation - tfA.translation;
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            bp.r[i][j] = cyskalyr::dot(bp.rotA[i], bp.rotB[j]);
+            bp.absR[i][j] = cyskalyr::abs(bp.r[i][j]);
+        }
+        bp.t[i] = cyskalyr::dot(d, bp.rotA[i]);
+        bp.tB[i] = cyskalyr::dot(d, bp.rotB[i]);
+    }
+}
+
+/// Separation along face axis i of A.
+inline float boxPairFaceA(const BoxPair& bp, int i) noexcept {
+    const float reachB = bp.absR[i][0] * bp.extB.x + bp.absR[i][1] * bp.extB.y + bp.absR[i][2] * bp.extB.z;
+    return cyskalyr::abs(bp.t[i]) - (bp.extA[i] + reachB);
+}
+
+/// Separation along face axis j of B.
+inline float boxPairFaceB(const BoxPair& bp, int j) noexcept {
+    const float reachA = bp.absR[0][j] * bp.extA.x + bp.absR[1][j] * bp.extA.y + bp.absR[2][j] * bp.extA.z;
+    return cyskalyr::abs(bp.tB[j]) - (reachA + bp.extB[j]);
+}
+
+/// The cross product of edge i of A and edge j of B as an axis, `e_i x b_j` in the frame of A, not normalised:
+/// its squared length, the centre of B along it and the separation along it. False when the edges are parallel
+/// (no axis). The separation in cm is rawSep / sqrt(lenSq).
+inline bool boxPairEdgeRaw(const BoxPair& bp, int i, int j, float& lenSq, float& alongAxis, float& rawSep) noexcept {
+    const int i1 = (i + 1) % 3;
+    const int i2 = (i + 2) % 3;
+    const int j1 = (j + 1) % 3;
+    const int j2 = (j + 2) % 3;
+    lenSq = bp.r[i1][j] * bp.r[i1][j] + bp.r[i2][j] * bp.r[i2][j];
+    if (lenSq <= 1e-6f) {
+        return false;
+    }
+    alongAxis = bp.t[i2] * bp.r[i1][j] - bp.t[i1] * bp.r[i2][j];
+    const float reachA = bp.extA[i1] * bp.absR[i2][j] + bp.extA[i2] * bp.absR[i1][j];
+    const float reachB = bp.extB[j1] * bp.absR[i][j2] + bp.extB[j2] * bp.absR[i][j1];
+    rawSep = cyskalyr::abs(alongAxis) - (reachA + reachB);
+    return true;
+}
+
+/// Separation along SAT axis k (0..2 faces of A, 3..5 faces of B, 6..14 edge pairs), with the very operations of
+/// collideBoxBox: `> specDist` here means collideBoxBox finds no contact.
+inline float boxPairAxis(const BoxPair& bp, int k) noexcept {
+    if (k < 3) return boxPairFaceA(bp, k);
+    if (k < 6) return boxPairFaceB(bp, k - 3);
+    float lenSq = 0.0f;
+    float alongAxis = 0.0f;
+    float rawSep = 0.0f;
+    if (!boxPairEdgeRaw(bp, (k - 6) / 3, (k - 6) % 3, lenSq, alongAxis, rawSep)) {
+        return -std::numeric_limits<float>::max();
+    }
+    return rawSep * (1.0f / cyskalyr::sqrt(lenSq));
+}
+
+/// Box against box: the 15 axes in the frame of A, then the incident face clipped in the frame of the reference
+/// box, where its side planes are bounds on two coordinates. Fills the local points of the manifold too.
+/// axisCache (optional) is a word the caller keeps for the pair: the axis that separated the boxes last time, as
+/// k + 1, or 0. That axis is tested first: when it still separates them the answer is the one of the full test,
+/// which rejects the pair on the first axis beyond specDist, whichever it is (Gregorius' SAT cache).
 bool collideBoxBox(
     const BoxShape& boxA,
     const cyskalyr::RigidTransform& tfA,
     const BoxShape& boxB,
     const cyskalyr::RigidTransform& tfB,
     float specDist,
-    ContactManifold& out) noexcept {
-    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
-    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
-    const cyskalyr::Vec3 extA = boxA.halfExtents();
-    const cyskalyr::Vec3 extB = boxB.halfExtents();
-    const cyskalyr::Vec3 d = tfB.translation - tfA.translation;
+    ContactManifold& out,
+    uint32_t* axisCache = nullptr) noexcept {
+    BoxPair bp;
+    makeBoxPair(boxA, tfA, boxB, tfB, bp);
 
-    auto projectExtent = [](const cyskalyr::Mat3& rot, const cyskalyr::Vec3& ext, const cyskalyr::Vec3& axis) noexcept -> float {
-        return cyskalyr::abs(cyskalyr::dot(rot.c0, axis)) * ext.x
-             + cyskalyr::abs(cyskalyr::dot(rot.c1, axis)) * ext.y
-             + cyskalyr::abs(cyskalyr::dot(rot.c2, axis)) * ext.z;
-    };
+    uint32_t unusedCache = 0u;
+    uint32_t& cache = (axisCache != nullptr) ? *axisCache : unusedCache;
+    if (cache >= 1u && cache <= 15u && boxPairAxis(bp, static_cast<int>(cache) - 1) > specDist) {
+        return false;
+    }
+    cache = 0u;
 
     float maxSep = -std::numeric_limits<float>::max();
     int bestAxis = -1; // 0..2: face A, 3..5: face B, 6..14: edge-edge
-    cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     for (int i = 0; i < 3; ++i) {
-        cyskalyr::Vec3 axis = rotA[i];
-        const float centerDist = cyskalyr::dot(d, axis);
-        if (centerDist < 0.0f) axis = -axis;
-        const float sep = cyskalyr::abs(centerDist) - (extA[i] + projectExtent(rotB, extB, axis));
-        if (sep > specDist) return false;
+        const float sep = boxPairFaceA(bp, i);
+        if (sep > specDist) {
+            cache = static_cast<uint32_t>(i + 1);
+            return false;
+        }
         if (sep > maxSep) {
             maxSep = sep;
             bestAxis = i;
-            bestNormal = axis;
         }
     }
-
-    for (int i = 0; i < 3; ++i) {
-        cyskalyr::Vec3 axis = rotB[i];
-        const float centerDist = cyskalyr::dot(d, axis);
-        if (centerDist < 0.0f) axis = -axis;
-        const float sep = cyskalyr::abs(centerDist) - (projectExtent(rotA, extA, axis) + extB[i]);
-        if (sep > specDist) return false;
+    for (int j = 0; j < 3; ++j) {
+        const float sep = boxPairFaceB(bp, j);
+        if (sep > specDist) {
+            cache = static_cast<uint32_t>(3 + j + 1);
+            return false;
+        }
         if (sep > maxSep + 1e-3f) { // cm
             maxSep = sep;
-            bestAxis = 3 + i;
-            bestNormal = axis;
+            bestAxis = 3 + j;
         }
     }
 
     const float bestFaceSep = maxSep;
+    float bestAlong = 0.0f;
+    float bestInvLen = 0.0f;
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) {
-            cyskalyr::Vec3 axis = cyskalyr::cross(rotA[i], rotB[j]);
-            const float lenSq = cyskalyr::lengthSquared(axis);
-            if (lenSq <= 1e-6f) continue;
-            axis = axis * (1.0f / cyskalyr::sqrt(lenSq));
-            if (cyskalyr::dot(d, axis) < 0.0f) axis = -axis;
-            const float sep = cyskalyr::abs(cyskalyr::dot(d, axis))
-                - (projectExtent(rotA, extA, axis) + projectExtent(rotB, extB, axis));
-            if (sep > specDist) return false;
+            float lenSq = 0.0f;
+            float alongAxis = 0.0f;
+            float rawSep = 0.0f;
+            if (!boxPairEdgeRaw(bp, i, j, lenSq, alongAxis, rawSep)) continue;
+            // The axis is shorter than 1, so a negative rawSep is an upper bound of the separation: an axis at or
+            // under zero cannot separate the boxes, and one under the value to beat cannot be the best. Most
+            // axes stop here, without the square root.
+            if (rawSep <= (cyskalyr::min)(0.0f, (cyskalyr::max)(maxSep, bestFaceSep + 0.5f))) continue;
+            const float invLen = 1.0f / cyskalyr::sqrt(lenSq);
+            const float sep = rawSep * invLen;
+            if (sep > specDist) {
+                cache = static_cast<uint32_t>(6 + i * 3 + j + 1);
+                return false;
+            }
             if (sep > maxSep && sep > bestFaceSep + 0.5f) { // cm
                 maxSep = sep;
                 bestAxis = 6 + i * 3 + j;
-                bestNormal = axis;
+                bestAlong = alongAxis;
+                bestInvLen = invLen;
             }
         }
     }
 
-    out.normal = bestNormal;
-
     if (bestAxis >= 6) {
+        // Edge against edge, in the frame of A: the closest points of the two supporting edges.
         const int edgeA = (bestAxis - 6) / 3;
         const int edgeB = (bestAxis - 6) % 3;
+        const int a1 = (edgeA + 1) % 3;
+        const int a2 = (edgeA + 2) % 3;
+        const cyskalyr::Vec3 colB[3] = {
+            {bp.r[0][0], bp.r[1][0], bp.r[2][0]},
+            {bp.r[0][1], bp.r[1][1], bp.r[2][1]},
+            {bp.r[0][2], bp.r[1][2], bp.r[2][2]},
+        };
+        // Unit axis e_edgeA x b_edgeB, turned from A toward B.
+        const float turn = (bestAlong < 0.0f) ? -bestInvLen : bestInvLen;
+        cyskalyr::Vec3 axis = cyskalyr::Vec3::zero();
+        axis[a1] = -colB[edgeB][a2] * turn;
+        axis[a2] = colB[edgeB][a1] * turn;
 
-        cyskalyr::Vec3 ptA = tfA.translation;
-        for (int k = 0; k < 3; ++k) {
-            if (k == edgeA) continue;
-            const cyskalyr::Vec3 ax = rotA[k];
-            ptA += ax * ((cyskalyr::dot(ax, bestNormal) >= 0.0f) ? extA[k] : -extA[k]);
-        }
-        cyskalyr::Vec3 ptB = tfB.translation;
+        cyskalyr::Vec3 ptA = cyskalyr::Vec3::zero();
+        ptA[a1] = (axis[a1] >= 0.0f) ? bp.extA[a1] : -bp.extA[a1];
+        ptA[a2] = (axis[a2] >= 0.0f) ? bp.extA[a2] : -bp.extA[a2];
+        cyskalyr::Vec3 dirA = cyskalyr::Vec3::zero();
+        dirA[edgeA] = bp.extA[edgeA];
+
+        const cyskalyr::Vec3 centerB{bp.t[0], bp.t[1], bp.t[2]};
+        cyskalyr::Vec3 ptB = centerB;
+        cyskalyr::Vec3 cornerB = cyskalyr::Vec3::zero(); // the middle of the edge of B, in the frame of B
         for (int k = 0; k < 3; ++k) {
             if (k == edgeB) continue;
-            const cyskalyr::Vec3 ax = rotB[k];
-            ptB += ax * ((cyskalyr::dot(ax, bestNormal) <= 0.0f) ? extB[k] : -extB[k]);
+            cornerB[k] = (cyskalyr::dot(colB[k], axis) <= 0.0f) ? bp.extB[k] : -bp.extB[k];
+            ptB += colB[k] * cornerB[k];
         }
+        const cyskalyr::Vec3 dirB = colB[edgeB] * bp.extB[edgeB];
 
-        const cyskalyr::Vec3 dirA = rotA[edgeA] * extA[edgeA];
-        const cyskalyr::Vec3 dirB = rotB[edgeB] * extB[edgeB];
         cyskalyr::Vec3 cA, cB;
         closestPointsOnSegments(ptA - dirA, ptA + dirA, ptB - dirB, ptB + dirB, cA, cB);
-        pushPoint(out, cA, cB, maxSep, makeFeature(kFeatEdge, 0, static_cast<uint32_t>(bestAxis)));
+        const cyskalyr::Vec3 relB = cB - centerB;
+
+        out.normal = bp.rotA * axis;
+        ContactPoint cp{};
+        cp.localPointA = cA;
+        cp.localPointB = {cyskalyr::dot(colB[0], relB), cyskalyr::dot(colB[1], relB), cyskalyr::dot(colB[2], relB)};
+        cp.worldPointA = tfA.translation + bp.rotA * cA;
+        cp.worldPointB = tfA.translation + bp.rotA * cB;
+        cp.separation = maxSep;
+        cp.featureId = makeFeature(kFeatEdge, 0, static_cast<uint32_t>(bestAxis));
+        out.addPoint(cp);
         return true;
     }
 
+    // Face contact, in the frame of the reference box: col[a] is axis a of the incident box, center its centre.
     const bool refIsA = (bestAxis < 3);
+    const int refAxis = refIsA ? bestAxis : (bestAxis - 3);
     const cyskalyr::RigidTransform& tfRef = refIsA ? tfA : tfB;
-    const cyskalyr::RigidTransform& tfInc = refIsA ? tfB : tfA;
-    const cyskalyr::Mat3& rotRef = refIsA ? rotA : rotB;
-    const cyskalyr::Mat3& rotInc = refIsA ? rotB : rotA;
-    const cyskalyr::Vec3& extRef = refIsA ? extA : extB;
-    const cyskalyr::Vec3& extInc = refIsA ? extB : extA;
-    const int refAxisIdx = refIsA ? bestAxis : (bestAxis - 3);
-    const cyskalyr::Vec3 refNormal = refIsA ? bestNormal : -bestNormal;
+    const cyskalyr::Mat3& rotRef = refIsA ? bp.rotA : bp.rotB;
+    const cyskalyr::Vec3& extRef = refIsA ? bp.extA : bp.extB;
+    const cyskalyr::Vec3& extInc = refIsA ? bp.extB : bp.extA;
+    cyskalyr::Vec3 col[3];
+    cyskalyr::Vec3 center;
+    float refSign; // the reference face is the one at refSign * extRef[refAxis]: the one turned to the other box
+    if (refIsA) {
+        for (int a = 0; a < 3; ++a) {
+            col[a] = {bp.r[0][a], bp.r[1][a], bp.r[2][a]};
+        }
+        center = {bp.t[0], bp.t[1], bp.t[2]};
+        refSign = (bp.t[refAxis] < 0.0f) ? -1.0f : 1.0f;
+    } else {
+        for (int a = 0; a < 3; ++a) {
+            col[a] = {bp.r[a][0], bp.r[a][1], bp.r[a][2]};
+        }
+        center = {-bp.tB[0], -bp.tB[1], -bp.tB[2]};
+        refSign = (bp.tB[refAxis] < 0.0f) ? 1.0f : -1.0f;
+    }
+    out.normal = rotRef[refAxis] * (refIsA ? refSign : -refSign);
 
+    // Incident face: the face of the other box most opposed to the reference normal.
     int incAxis = 0;
     float minDot = std::numeric_limits<float>::max();
     float incSign = 1.0f;
-    for (int i = 0; i < 3; ++i) {
-        const float dPos = cyskalyr::dot(rotInc[i], refNormal);
-        if (dPos < minDot) { minDot = dPos; incAxis = i; incSign = 1.0f; }
-        if (-dPos < minDot) { minDot = -dPos; incAxis = i; incSign = -1.0f; }
+    for (int a = 0; a < 3; ++a) {
+        const float dPos = refSign * col[a][refAxis];
+        if (dPos < minDot) { minDot = dPos; incAxis = a; incSign = 1.0f; }
+        if (-dPos < minDot) { minDot = -dPos; incAxis = a; incSign = -1.0f; }
     }
-
     const int incU = (incAxis + 1) % 3;
     const int incV = (incAxis + 2) % 3;
-    const cyskalyr::Vec3 incCenter = tfInc.translation + rotInc[incAxis] * (incSign * extInc[incAxis]);
-    const cyskalyr::Vec3 uVec = rotInc[incU] * extInc[incU];
-    const cyskalyr::Vec3 vVec = rotInc[incV] * extInc[incV];
+    const cyskalyr::Vec3 incCenter = center + col[incAxis] * (incSign * extInc[incAxis]);
+    const cyskalyr::Vec3 uVec = col[incU] * extInc[incU];
+    const cyskalyr::Vec3 vVec = col[incV] * extInc[incV];
 
     // 4 incident vertices + 4 clip planes => at most 8 vertices.
     ClipVert polyA[16];
@@ -1372,79 +1516,268 @@ bool collideBoxBox(
     polyA[3] = {incCenter - uVec + vVec, clipVertexId(3)};
     int count = 4;
 
-    const int refU = (refAxisIdx + 1) % 3;
-    const int refV = (refAxisIdx + 2) % 3;
-    const cyskalyr::Vec3 refUAxis = rotRef[refU];
-    const cyskalyr::Vec3 refVAxis = rotRef[refV];
-    const float refCenterU = cyskalyr::dot(tfRef.translation, refUAxis);
-    const float refCenterV = cyskalyr::dot(tfRef.translation, refVAxis);
-
-    count = clipPolygonAgainstPlane(polyA, count, refUAxis, refCenterU + extRef[refU], 0u, polyB);
-    count = clipPolygonAgainstPlane(polyB, count, -refUAxis, -refCenterU + extRef[refU], 1u, polyA);
-    count = clipPolygonAgainstPlane(polyA, count, refVAxis, refCenterV + extRef[refV], 2u, polyB);
-    count = clipPolygonAgainstPlane(polyB, count, -refVAxis, -refCenterV + extRef[refV], 3u, polyA);
+    const int refU = (refAxis + 1) % 3;
+    const int refV = (refAxis + 2) % 3;
+    const float limitU = extRef[refU];
+    const float limitV = extRef[refV];
+    count = clipPolygon(polyA, count, [=](const cyskalyr::Vec3& p) noexcept { return p[refU] - limitU; }, 0u, polyB);
+    count = clipPolygon(polyB, count, [=](const cyskalyr::Vec3& p) noexcept { return -p[refU] - limitU; }, 1u, polyA);
+    count = clipPolygon(polyA, count, [=](const cyskalyr::Vec3& p) noexcept { return p[refV] - limitV; }, 2u, polyB);
+    count = clipPolygon(polyB, count, [=](const cyskalyr::Vec3& p) noexcept { return -p[refV] - limitV; }, 3u, polyA);
 
     const uint32_t faces = (static_cast<uint32_t>(bestAxis) << 6)
         | static_cast<uint32_t>(incAxis * 2 + (incSign > 0.0f ? 0 : 1));
-    const float refPlaneOffset = cyskalyr::dot(tfRef.translation, refNormal) + extRef[refAxisIdx];
+    const float refFace = refSign * extRef[refAxis];
     for (int i = 0; i < count; ++i) {
-        const float sep = cyskalyr::dot(refNormal, polyA[i].p) - refPlaneOffset;
-        if (sep <= specDist) {
-            const cyskalyr::Vec3 projOnRef = polyA[i].p - refNormal * sep;
-            if (refIsA) {
-                pushPoint(out, projOnRef, polyA[i].p, sep, makeFeature(kFeatBoxFace, faces, polyA[i].id));
-            } else {
-                pushPoint(out, polyA[i].p, projOnRef, sep, makeFeature(kFeatBoxFace, faces, polyA[i].id));
-            }
-        }
+        const cyskalyr::Vec3& onInc = polyA[i].p;
+        const float sep = refSign * onInc[refAxis] - extRef[refAxis];
+        if (sep > specDist) continue;
+        cyskalyr::Vec3 onRef = onInc;
+        onRef[refAxis] = refFace;
+        const cyskalyr::Vec3 rel = onInc - center;
+        const cyskalyr::Vec3 incLocal{cyskalyr::dot(col[0], rel), cyskalyr::dot(col[1], rel), cyskalyr::dot(col[2], rel)};
+        const cyskalyr::Vec3 worldInc = tfRef.translation + rotRef * onInc;
+        const cyskalyr::Vec3 worldRef = tfRef.translation + rotRef * onRef;
+        ContactPoint cp{};
+        cp.localPointA = refIsA ? onRef : incLocal;
+        cp.localPointB = refIsA ? incLocal : onRef;
+        cp.worldPointA = refIsA ? worldRef : worldInc;
+        cp.worldPointB = refIsA ? worldInc : worldRef;
+        cp.separation = sep;
+        cp.featureId = makeFeature(kFeatBoxFace, faces, polyA[i].id);
+        out.addPoint(cp);
     }
     return out.pointCount > 0;
 }
 
-/// Separation of two boxes along SAT axis k of collideBoxBox (0..2 faces of A, 3..5 faces of B, 6..14 edge
-/// pairs), computed with the very same operations, so `> specDist` here means collideBoxBox returns false.
-/// A degenerate edge axis (skipped by collideBoxBox) gives -max.
-float boxBoxAxisSeparation(
-    const BoxShape& boxA,
-    const cyskalyr::RigidTransform& tfA,
-    const BoxShape& boxB,
-    const cyskalyr::RigidTransform& tfB,
-    int k) noexcept {
-    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
-    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
-    const cyskalyr::Vec3 extA = boxA.halfExtents();
-    const cyskalyr::Vec3 extB = boxB.halfExtents();
-    const cyskalyr::Vec3 d = tfB.translation - tfA.translation;
+// ============================================================================
+// Box-Capsule: the segment of the capsule against the box, in the frame of the box
+// ============================================================================
 
-    auto projectExtent = [](const cyskalyr::Mat3& rot, const cyskalyr::Vec3& ext, const cyskalyr::Vec3& axis) noexcept -> float {
-        return cyskalyr::abs(cyskalyr::dot(rot.c0, axis)) * ext.x
-             + cyskalyr::abs(cyskalyr::dot(rot.c1, axis)) * ext.y
-             + cyskalyr::abs(cyskalyr::dot(rot.c2, axis)) * ext.z;
+/// Parameter s in [-1, 1] of the point c + s * h of a segment closest to the box of half extents e centred at the
+/// origin. The squared distance to the box is convex in s and its half derivative g(s) is continuous, piecewise
+/// linear and non-decreasing, with a change of slope where the segment crosses one of the six planes of the box:
+/// the bracket of the zero of g is narrowed with those crossings (six at most), then g is linear inside it.
+inline float closestParamSegmentBox(const cyskalyr::Vec3& c, const cyskalyr::Vec3& h, const cyskalyr::Vec3& e) noexcept {
+    auto slope = [&](float s) noexcept {
+        float g = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const float p = c[i] + s * h[i];
+            g += h[i] * (p - cyskalyr::clamp(p, -e[i], e[i]));
+        }
+        return g;
+    };
+    float lo = -1.0f;
+    float hi = 1.0f;
+    float gLo = slope(lo);
+    if (gLo >= 0.0f) return lo;
+    float gHi = slope(hi);
+    if (gHi <= 0.0f) return hi;
+    for (int i = 0; i < 3; ++i) {
+        if (h[i] == 0.0f) continue;
+        for (int side = 0; side < 2; ++side) {
+            const float s = ((side == 0 ? -e[i] : e[i]) - c[i]) / h[i];
+            if (!(s > lo && s < hi)) continue;
+            const float g = slope(s);
+            if (g < 0.0f) {
+                lo = s;
+                gLo = g;
+            } else {
+                hi = s;
+                gHi = g;
+            }
+        }
+    }
+    return lo + (hi - lo) * (-gLo / (gHi - gLo));
+}
+
+/// Box (A) against capsule (B). The normal goes from the box toward the capsule. One point, or two when the
+/// capsule lies on a face of the box. Fills the local points of the manifold too.
+bool collideBoxCapsule(
+    const BoxShape& box,
+    const cyskalyr::RigidTransform& tfBox,
+    const CapsuleShape& cap,
+    const cyskalyr::RigidTransform& tfCap,
+    float specDist,
+    ContactManifold& out) noexcept {
+    const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(tfBox.rotation);
+    const cyskalyr::Vec3 e = box.halfExtents();
+    const float radius = cap.radius();
+    const float reach = radius + specDist;
+
+    // The segment in the frame of the box: centre c, half vector h.
+    const cyskalyr::Vec3 dWorld = tfCap.translation - tfBox.translation;
+    const cyskalyr::Vec3 hWorld = cyskalyr::transformDirection(tfCap, {0.0f, 0.0f, cap.halfHeight()});
+    const cyskalyr::Vec3 c{cyskalyr::dot(dWorld, rot[0]), cyskalyr::dot(dWorld, rot[1]), cyskalyr::dot(dWorld, rot[2])};
+    const cyskalyr::Vec3 h{cyskalyr::dot(hWorld, rot[0]), cyskalyr::dot(hWorld, rot[1]), cyskalyr::dot(hWorld, rot[2])};
+    for (int i = 0; i < 3; ++i) {
+        if (cyskalyr::abs(c[i]) - cyskalyr::abs(h[i]) - e[i] > reach) return false;
+    }
+
+    const float s = closestParamSegmentBox(c, h, e);
+    const cyskalyr::Vec3 onSegment = c + h * s;
+    const cyskalyr::Vec3 onBox{
+        cyskalyr::clamp(onSegment.x, -e.x, e.x),
+        cyskalyr::clamp(onSegment.y, -e.y, e.y),
+        cyskalyr::clamp(onSegment.z, -e.z, e.z),
+    };
+    const cyskalyr::Vec3 delta = onSegment - onBox;
+    const float distSq = cyskalyr::lengthSquared(delta);
+    if (distSq > reach * reach) return false;
+
+    // Points are given in the frame of the box: a on the box, b on the capsule.
+    auto push = [&](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, float sep, uint32_t fid) noexcept {
+        ContactPoint cp{};
+        cp.localPointA = a;
+        cp.worldPointA = tfBox.translation + rot * a;
+        cp.worldPointB = tfBox.translation + rot * b;
+        cp.localPointB = cyskalyr::inverseTransformPoint(tfCap, cp.worldPointB);
+        cp.separation = sep;
+        cp.featureId = fid;
+        out.addPoint(cp);
+    };
+    // Capsule lying on face `axis` (side faceSign) of the box: the segment clipped by the four side planes of the
+    // face, one point per end. False when the capsule does not lie on it: the caller then gives its one point.
+    const float hLenSq = cyskalyr::lengthSquared(h);
+    auto lyingOnFace = [&](int axis, float faceSign) noexcept -> bool {
+        if (hLenSq <= 2.5e-5f || cyskalyr::abs(h[axis]) > 0.3f * cyskalyr::sqrt(hLenSq)) { // cm^2
+            return false;
+        }
+        float s0 = -1.0f;
+        float s1 = 1.0f;
+        uint32_t id0 = clipVertexId(0);
+        uint32_t id1 = clipVertexId(1);
+        for (int k = 1; k <= 2; ++k) {
+            const int u = (axis + k) % 3;
+            for (int side = 0; side < 2; ++side) {
+                const float sign = (side == 0) ? 1.0f : -1.0f;
+                const float f0 = sign * (c[u] - h[u]) - e[u];
+                const float f1 = sign * (c[u] + h[u]) - e[u];
+                const uint32_t plane = static_cast<uint32_t>((k - 1) * 2 + side);
+                if (f0 > 0.0f && f1 > 0.0f) return false;
+                if (f0 > 0.0f) {
+                    const float cut = -1.0f + 2.0f * (f0 / (f0 - f1));
+                    if (cut > s0) { s0 = cut; id0 = clipEnterId(plane); }
+                } else if (f1 > 0.0f) {
+                    const float cut = -1.0f + 2.0f * (f0 / (f0 - f1));
+                    if (cut < s1) { s1 = cut; id1 = clipExitId(plane); }
+                }
+            }
+        }
+        if (s0 > s1) return false;
+        const uint32_t faces = static_cast<uint32_t>(axis * 2 + (faceSign > 0.0f ? 0 : 1));
+        const float ends[2] = {s0, s1};
+        const uint32_t ids[2] = {id0, id1};
+        for (int k = 0; k < 2; ++k) {
+            const cyskalyr::Vec3 core = c + h * ends[k];
+            const float sep = (faceSign * core[axis] - e[axis]) - radius;
+            if (sep > specDist) continue;
+            cyskalyr::Vec3 a = core;
+            a[axis] = faceSign * e[axis];
+            cyskalyr::Vec3 b = core;
+            b[axis] -= faceSign * radius;
+            push(a, b, sep, makeFeature(kFeatCapsuleFace, faces, ids[k]));
+        }
+        if (out.pointCount == 0) return false;
+        out.normal = rot[axis] * faceSign;
+        return true;
     };
 
-    if (k < 3) {
-        const int i = k;
-        cyskalyr::Vec3 axis = rotA[i];
-        const float centerDist = cyskalyr::dot(d, axis);
-        if (centerDist < 0.0f) axis = -axis;
-        return cyskalyr::abs(centerDist) - (extA[i] + projectExtent(rotB, extB, axis));
+    if (distSq > kGjkTouchDistSq) {
+        // The segment is outside the box: the normal is the direction of the closest points.
+        const float dist = cyskalyr::sqrt(distSq);
+        const cyskalyr::Vec3 n = delta * (1.0f / dist);
+        int axis = 0;
+        if (cyskalyr::abs(n.y) > cyskalyr::abs(n[axis])) axis = 1;
+        if (cyskalyr::abs(n.z) > cyskalyr::abs(n[axis])) axis = 2;
+        if (cyskalyr::abs(n[axis]) > 0.95f && lyingOnFace(axis, n[axis] > 0.0f ? 1.0f : -1.0f)) {
+            // The two points measure the capsule over the face. When the box is nearest by an edge beside that
+            // face, they can be off the real distance (an end of the capsule lower than the face, beyond the
+            // edge): the manifold of the face is kept only when it agrees with the closest points.
+            float nearest = out.points[0].separation;
+            for (uint8_t i = 1; i < out.pointCount; ++i) {
+                nearest = (cyskalyr::min)(nearest, out.points[i].separation);
+            }
+            if (cyskalyr::abs(nearest - (dist - radius)) <= 0.05f) { // cm
+                return true;
+            }
+            out.pointCount = 0;
+        }
+        out.normal = rot * n;
+        push(onBox, onSegment - n * radius, dist - radius, makeFeature(kFeatGjkPoint, 0, 0));
+        return true;
     }
-    if (k < 6) {
-        const int i = k - 3;
-        cyskalyr::Vec3 axis = rotB[i];
-        const float centerDist = cyskalyr::dot(d, axis);
-        if (centerDist < 0.0f) axis = -axis;
-        return cyskalyr::abs(centerDist) - (projectExtent(rotA, extA, axis) + extB[i]);
+
+    // The segment enters the box: the axis of least penetration among the three faces of the box and the three
+    // cross products of its edges with the segment (the faces of the Minkowski difference of a box and a segment).
+    float best = -std::numeric_limits<float>::max();
+    int bestAxis = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float sep = cyskalyr::abs(c[i]) - cyskalyr::abs(h[i]) - e[i];
+        if (sep > best) {
+            best = sep;
+            bestAxis = i;
+        }
     }
-    const int i = (k - 6) / 3;
-    const int j = (k - 6) % 3;
-    cyskalyr::Vec3 axis = cyskalyr::cross(rotA[i], rotB[j]);
-    const float lenSq = cyskalyr::lengthSquared(axis);
-    if (lenSq <= 1e-6f) return -std::numeric_limits<float>::max();
-    axis = axis * (1.0f / cyskalyr::sqrt(lenSq));
-    if (cyskalyr::dot(d, axis) < 0.0f) axis = -axis;
-    return cyskalyr::abs(cyskalyr::dot(d, axis))
-        - (projectExtent(rotA, extA, axis) + projectExtent(rotB, extB, axis));
+    cyskalyr::Vec3 edgeNormal = cyskalyr::Vec3::zero();
+    for (int i = 0; i < 3; ++i) {
+        const int i1 = (i + 1) % 3;
+        const int i2 = (i + 2) % 3;
+        const float lenSq = h[i1] * h[i1] + h[i2] * h[i2];
+        if (lenSq <= 1e-6f * hLenSq || lenSq <= 1e-12f) continue;
+        // Axis e_i x h: (-h[i2], h[i1]) on (i1, i2).
+        const float along = c[i2] * h[i1] - c[i1] * h[i2];
+        const float invLen = 1.0f / cyskalyr::sqrt(lenSq);
+        const float sep = (cyskalyr::abs(along) - (e[i1] * cyskalyr::abs(h[i2]) + e[i2] * cyskalyr::abs(h[i1]))) * invLen;
+        if (sep > best + 1e-3f) { // cm
+            best = sep;
+            bestAxis = 3 + i;
+            const float turn = (along < 0.0f) ? -invLen : invLen;
+            edgeNormal = cyskalyr::Vec3::zero();
+            edgeNormal[i1] = -h[i2] * turn;
+            edgeNormal[i2] = h[i1] * turn;
+        }
+    }
+    if (bestAxis < 3) {
+        const float faceSign = (c[bestAxis] < 0.0f) ? -1.0f : 1.0f;
+        if (lyingOnFace(bestAxis, faceSign)) {
+            return true;
+        }
+        // The end of the segment that is deepest under the face.
+        const float along = faceSign * h[bestAxis];
+        const cyskalyr::Vec3 core = c + h * ((along > 0.0f) ? -1.0f : ((along < 0.0f) ? 1.0f : 0.0f));
+        cyskalyr::Vec3 a = core;
+        a[bestAxis] = faceSign * e[bestAxis];
+        cyskalyr::Vec3 b = core;
+        b[bestAxis] -= faceSign * radius;
+        out.normal = rot[bestAxis] * faceSign;
+        push(a, b, (faceSign * core[bestAxis] - e[bestAxis]) - radius, makeFeature(kFeatGjkPoint, 0, 0));
+        return true;
+    }
+    const int edge = bestAxis - 3;
+    {
+        // An edge axis close to a face normal: the capsule may still lie on that face.
+        int axis = 0;
+        if (cyskalyr::abs(edgeNormal.y) > cyskalyr::abs(edgeNormal[axis])) axis = 1;
+        if (cyskalyr::abs(edgeNormal.z) > cyskalyr::abs(edgeNormal[axis])) axis = 2;
+        if (cyskalyr::abs(edgeNormal[axis]) > 0.95f && lyingOnFace(axis, edgeNormal[axis] > 0.0f ? 1.0f : -1.0f)) {
+            return true;
+        }
+    }
+    cyskalyr::Vec3 corner = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 half = cyskalyr::Vec3::zero();
+    for (int k = 0; k < 3; ++k) {
+        if (k == edge) {
+            half[k] = e[k];
+        } else {
+            corner[k] = (edgeNormal[k] >= 0.0f) ? e[k] : -e[k];
+        }
+    }
+    cyskalyr::Vec3 onCore, onEdge;
+    closestPointsOnSegments(c - h, c + h, corner - half, corner + half, onCore, onEdge);
+    out.normal = rot * edgeNormal;
+    push(onCore - edgeNormal * best, onCore - edgeNormal * radius, best - radius, makeFeature(kFeatGjkPoint, 0, 0));
+    return true;
 }
 
 // ============================================================================
@@ -1514,7 +1847,7 @@ int extractFace(
         }
         const auto& face = hull.faces()[bestIdx];
         if (face.indexCount < 3) return 0;
-        outN = cyskalyr::normalizeOr(cyskalyr::transformDirection(v.tf, face.normal), dir, 1e-6f);
+        outN = fpm::normalizeOr(cyskalyr::transformDirection(v.tf, face.normal), dir, 1e-6f);
         const uint32_t total = face.indexCount;
         const uint32_t cnt = (std::min)(total, static_cast<uint32_t>(kMaxFaceVerts));
         for (uint32_t k = 0; k < cnt; ++k) {
@@ -1689,9 +2022,10 @@ bool collideConvexGeneral(
     const ConvexView& B,
     float specDist,
     bool preferB,
-    ContactManifold& out) noexcept {
+    ContactManifold& out,
+    cyskalyr::Vec3* separatingDirection = nullptr) noexcept {
     ConvexDistanceResult dr{};
-    if (!convexSignedDistance(A.core(), B.core(), specDist, dr)) {
+    if (!convexSignedDistance(A.core(), B.core(), specDist, dr, separatingDirection)) {
         return false;
     }
     if (dr.separation > specDist) {
@@ -1744,13 +2078,684 @@ bool collideConvexGeneral(
     return true;
 }
 
+/// True when the local bounds of two convex shapes, as oriented boxes, are clearly more than specDist apart along
+/// a face axis of one of them. The shapes lie inside their bounds, so they are at least as far apart and the
+/// general test would find no contact: it is skipped. The margin (0.05 cm plus a thousandth of the sizes) is far
+/// above the error of that test, so a pair it would keep is never rejected here.
+bool orientedBoundsApart(
+    const Shape& shapeA,
+    const cyskalyr::RigidTransform& tfA,
+    const Shape& shapeB,
+    const cyskalyr::RigidTransform& tfB,
+    float specDist) noexcept {
+    const cyskalyr::Aabb boundsA = shapeA.localBounds();
+    const cyskalyr::Aabb boundsB = shapeB.localBounds();
+    const cyskalyr::Vec3 extA = boundsA.extents();
+    const cyskalyr::Vec3 extB = boundsB.extents();
+    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
+    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
+    const cyskalyr::Vec3 centerA = tfA.translation + rotA * boundsA.center();
+    const cyskalyr::Vec3 centerB = tfB.translation + rotB * boundsB.center();
+    const cyskalyr::Vec3 d = centerB - centerA;
+    const float limit = specDist + 0.05f + 1e-3f * (extA.x + extA.y + extA.z + extB.x + extB.y + extB.z);
+    float absR[3][3];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            absR[i][j] = cyskalyr::abs(cyskalyr::dot(rotA[i], rotB[j]));
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        const float reach = extA[i] + absR[i][0] * extB.x + absR[i][1] * extB.y + absR[i][2] * extB.z;
+        if (cyskalyr::abs(cyskalyr::dot(d, rotA[i])) - reach > limit) return true;
+    }
+    for (int j = 0; j < 3; ++j) {
+        const float reach = extB[j] + absR[0][j] * extA.x + absR[1][j] * extA.y + absR[2][j] * extA.z;
+        if (cyskalyr::abs(cyskalyr::dot(d, rotB[j])) - reach > limit) return true;
+    }
+    return false;
+}
+
+// Pair cache of two convex shapes that go through the general test: the direction that separated them, on 24
+// bits (octahedral, 12 bits per coordinate). Any unit direction gives a valid lower bound on the distance, so the
+// rounding only makes the shortcut a little less effective.
+constexpr uint32_t kCacheDirection = 0x80000000u;
+
+uint32_t encodeDirection(const cyskalyr::Vec3& n) noexcept {
+    const float l1 = cyskalyr::abs(n.x) + cyskalyr::abs(n.y) + cyskalyr::abs(n.z);
+    if (!(l1 > 0.0f)) return 0u;
+    float ox = n.x / l1;
+    float oy = n.y / l1;
+    if (n.z < 0.0f) {
+        const float fx = (1.0f - cyskalyr::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+        const float fy = (1.0f - cyskalyr::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+        ox = fx;
+        oy = fy;
+    }
+    auto quantize = [](float v) noexcept -> uint32_t {
+        const float q = (v * 0.5f + 0.5f) * 4095.0f + 0.5f;
+        return q <= 0.0f ? 0u : (q >= 4095.0f ? 4095u : static_cast<uint32_t>(q));
+    };
+    return kCacheDirection | (quantize(ox) << 12) | quantize(oy);
+}
+
+cyskalyr::Vec3 decodeDirection(uint32_t cache) noexcept {
+    const float ox = static_cast<float>((cache >> 12) & 0xFFFu) * (2.0f / 4095.0f) - 1.0f;
+    const float oy = static_cast<float>(cache & 0xFFFu) * (2.0f / 4095.0f) - 1.0f;
+    cyskalyr::Vec3 n{ox, oy, 1.0f - cyskalyr::abs(ox) - cyskalyr::abs(oy)};
+    if (n.z < 0.0f) {
+        n.x = (1.0f - cyskalyr::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+        n.y = (1.0f - cyskalyr::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+    }
+    return cyskalyr::normalizeOr(n, cyskalyr::Vec3::unitZ(), 1e-6f);
+}
+
+/// True when the local bounds of a convex shape, as an oriented box, are clearly more than specDist away from a
+/// triangle (vertices w, in the frame of tfC's parent) along a face axis of the box, the normal of the triangle or
+/// the side plane of one of its edges. The shape lies inside its bounds, so it is at least as far and the general
+/// test would find no contact. Same margin as orientedBoundsApart, plus the rounding of a far-away shape.
+bool orientedBoundsApartFromTriangle(
+    const Shape& convex,
+    const cyskalyr::RigidTransform& tfC,
+    const cyskalyr::Vec3 w[3],
+    float specDist) noexcept {
+    const cyskalyr::Aabb bounds = convex.localBounds();
+    const cyskalyr::Vec3 ext = bounds.extents();
+    const cyskalyr::Vec3 center = bounds.center();
+    const cyskalyr::Vec3 v0 = cyskalyr::inverseTransformPoint(tfC, w[0]) - center;
+    const cyskalyr::Vec3 v1 = cyskalyr::inverseTransformPoint(tfC, w[1]) - center;
+    const cyskalyr::Vec3 v2 = cyskalyr::inverseTransformPoint(tfC, w[2]) - center;
+    const cyskalyr::Vec3& t = tfC.translation;
+    const float limit = specDist + 0.05f + 1e-3f * (ext.x + ext.y + ext.z)
+        + 1e-5f * (cyskalyr::abs(t.x) + cyskalyr::abs(t.y) + cyskalyr::abs(t.z));
+    // Faces of the box.
+    for (int i = 0; i < 3; ++i) {
+        const float lo = (cyskalyr::min)(v0[i], (cyskalyr::min)(v1[i], v2[i]));
+        const float hi = (cyskalyr::max)(v0[i], (cyskalyr::max)(v1[i], v2[i]));
+        if (lo - ext[i] > limit || -ext[i] - hi > limit) return true;
+    }
+    // Plane of the triangle, then the side planes of its edges (outward: edge x normal). Axes are not unit:
+    // a gap g along an axis of length len is a distance g / len, compared squared.
+    const cyskalyr::Vec3 n = cyskalyr::cross(v1 - v0, v2 - v0);
+    const float nSq = cyskalyr::lengthSquared(n);
+    if (!(nSq > 1e-12f)) return false;
+    const float limitSq = limit * limit;
+    auto reach = [&ext](const cyskalyr::Vec3& axis) noexcept {
+        return ext.x * cyskalyr::abs(axis.x) + ext.y * cyskalyr::abs(axis.y) + ext.z * cyskalyr::abs(axis.z);
+    };
+    const float planeGap = cyskalyr::abs(cyskalyr::dot(v0, n)) - reach(n);
+    if (planeGap > 0.0f && planeGap * planeGap > limitSq * nSq) return true;
+    const cyskalyr::Vec3 verts[3] = {v0, v1, v2};
+    for (int e = 0; e < 3; ++e) {
+        const cyskalyr::Vec3 outward = cyskalyr::cross(verts[(e + 1) % 3] - verts[e], n);
+        // The triangle is on the inner side of the plane through its edge; the box reaches -reach along outward.
+        const float gap = -cyskalyr::dot(verts[e], outward) - reach(outward);
+        if (gap > 0.0f && gap * gap > limitSq * cyskalyr::lengthSquared(outward)) return true;
+    }
+    return false;
+}
+
+// Smallest and largest dot(axis, vertex) over the vertices of a hull.
+inline void hullProjection(const ConvexHullShape::SatData& sat, const cyskalyr::Vec3& axis, float& outMin, float& outMax) noexcept {
+    namespace simd = cyskalyr::simd;
+    const simd::Float4 ax = simd::splat(axis.x);
+    const simd::Float4 ay = simd::splat(axis.y);
+    const simd::Float4 az = simd::splat(axis.z);
+    simd::Float4 lo = simd::splat(std::numeric_limits<float>::max());
+    simd::Float4 hi = simd::splat(-std::numeric_limits<float>::max());
+    const uint32_t padded = (sat.vertexCount + 3u) & ~3u;
+    for (uint32_t i = 0; i < padded; i += 4) {
+        const simd::Float4 d = (simd::load4(&sat.vertexX[i]) * ax + simd::load4(&sat.vertexY[i]) * ay) + simd::load4(&sat.vertexZ[i]) * az;
+        lo = (simd::min)(lo, d);
+        hi = (simd::max)(hi, d);
+    }
+    float l[4];
+    float h[4];
+    simd::store4(l, lo);
+    simd::store4(h, hi);
+    outMin = (cyskalyr::min)((cyskalyr::min)(l[0], l[1]), (cyskalyr::min)(l[2], l[3]));
+    outMax = (cyskalyr::max)((cyskalyr::max)(h[0], h[1]), (cyskalyr::max)(h[2], h[3]));
+}
+
+// Polygon of face `faceIdx` of a hull, in the frame of the hull. Returns the vertex count (0 if none).
+inline int hullFacePolygon(const ConvexHullShape& hull, uint32_t faceIdx, ClipVert* outPoly) noexcept {
+    const ConvexFace& face = hull.faces()[faceIdx];
+    if (face.indexCount < 3) return 0;
+    const uint32_t total = face.indexCount;
+    const uint32_t cnt = (std::min)(total, static_cast<uint32_t>(kMaxFaceVerts));
+    for (uint32_t k = 0; k < cnt; ++k) {
+        // Deterministic reduction for oversized faces: evenly strided subset (still convex).
+        const uint32_t src = (total <= static_cast<uint32_t>(kMaxFaceVerts))
+            ? k
+            : static_cast<uint32_t>((static_cast<uint64_t>(k) * total) / static_cast<uint64_t>(cnt));
+        outPoly[k] = {hull.vertices()[hull.faceIndices()[face.firstIndex + src]], clipVertexId(k)};
+    }
+    return static_cast<int>(cnt);
+}
+
+// Dedicated SAT hull-hull (computed in the frame of A) with face clipping. The axes are the faces of both hulls
+// and the cross products of the edges that make a face of their Minkowski difference (Gregorius, "The Separating
+// Axis Test between Convex Polyhedra"). Returns 1 for a contact, 0 for none (`separating` then holds a world
+// direction, from A toward B, along which they are more than specDist apart) and -1 when the caller must take
+// the general path: too many edges come near the contact to be looked at pair by pair, which only a deep
+// penetration does, or the hulls face each other by a vertex or an edge that no axis of the test describes.
+int collideHullHull(
+    const ConvexHullShape& hullA,
+    const ConvexHullShape::SatData& satA,
+    const cyskalyr::RigidTransform& tfA,
+    const ConvexHullShape& hullB,
+    const ConvexHullShape::SatData& satB,
+    const cyskalyr::RigidTransform& tfB,
+    float specDist,
+    ContactManifold& out,
+    cyskalyr::Vec3& separating) noexcept {
+    namespace simd = cyskalyr::simd;
+    constexpr size_t kMaxV = ConvexHullShape::kSatMaxVertices;
+    constexpr size_t kMaxF = ConvexHullShape::kSatMaxFaces;
+    constexpr float kLowest = -std::numeric_limits<float>::max();
+
+    const cyskalyr::Mat3 rotA = cyskalyr::Mat3::fromQuat(tfA.rotation);
+    const cyskalyr::Mat3 rotB = cyskalyr::Mat3::fromQuat(tfB.rotation);
+    float r[3][3]; // r[i][j]: axis j of B along axis i of A
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            r[i][j] = cyskalyr::dot(rotA[i], rotB[j]);
+        }
+    }
+    const cyskalyr::Vec3 dWorld = tfB.translation - tfA.translation;
+    const cyskalyr::Vec3 origin{cyskalyr::dot(dWorld, rotA[0]), cyskalyr::dot(dWorld, rotA[1]), cyskalyr::dot(dWorld, rotA[2])};
+    auto toFrameA = [&](const cyskalyr::Vec3& v) noexcept {
+        return cyskalyr::Vec3{
+            ((r[0][0] * v.x + r[0][1] * v.y) + r[0][2] * v.z) + origin.x,
+            ((r[1][0] * v.x + r[1][1] * v.y) + r[1][2] * v.z) + origin.y,
+            ((r[2][0] * v.x + r[2][1] * v.y) + r[2][2] * v.z) + origin.z,
+        };
+    };
+
+    const uint32_t vcA = satA.vertexCount;
+    const uint32_t fcA = satA.faceCount;
+    const uint32_t vcB = satB.vertexCount;
+    const uint32_t fcB = satB.faceCount;
+    const uint32_t paddedVA = (vcA + 3u) & ~3u;
+    const uint32_t paddedFA = (fcA + 3u) & ~3u;
+    const uint32_t paddedVB = (vcB + 3u) & ~3u;
+    const uint32_t paddedFB = (fcB + 3u) & ~3u;
+
+    // Vertices and planes of B in the frame of A.
+    float bx[kMaxV];
+    float by[kMaxV];
+    float bz[kMaxV];
+    float bnx[kMaxF];
+    float bny[kMaxF];
+    float bnz[kMaxF];
+    float bnd[kMaxF];
+    {
+        simd::Float4 m[3][3];
+        simd::Float4 o[3];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                m[i][j] = simd::splat(r[i][j]);
+            }
+            o[i] = simd::splat(origin[i]);
+        }
+        for (uint32_t i = 0; i < paddedVB; i += 4) {
+            const simd::Float4 x = simd::load4(&satB.vertexX[i]);
+            const simd::Float4 y = simd::load4(&satB.vertexY[i]);
+            const simd::Float4 z = simd::load4(&satB.vertexZ[i]);
+            simd::store4(&bx[i], ((m[0][0] * x + m[0][1] * y) + m[0][2] * z) + o[0]);
+            simd::store4(&by[i], ((m[1][0] * x + m[1][1] * y) + m[1][2] * z) + o[1]);
+            simd::store4(&bz[i], ((m[2][0] * x + m[2][1] * y) + m[2][2] * z) + o[2]);
+        }
+        for (uint32_t i = 0; i < paddedFB; i += 4) {
+            const simd::Float4 x = simd::load4(&satB.planeX[i]);
+            const simd::Float4 y = simd::load4(&satB.planeY[i]);
+            const simd::Float4 z = simd::load4(&satB.planeZ[i]);
+            const simd::Float4 nx = (m[0][0] * x + m[0][1] * y) + m[0][2] * z;
+            const simd::Float4 ny = (m[1][0] * x + m[1][1] * y) + m[1][2] * z;
+            const simd::Float4 nz = (m[2][0] * x + m[2][1] * y) + m[2][2] * z;
+            simd::store4(&bnx[i], nx);
+            simd::store4(&bny[i], ny);
+            simd::store4(&bnz[i], nz);
+            simd::store4(&bnd[i], simd::load4(&satB.planeD[i]) + ((nx * o[0] + ny * o[1]) + nz * o[2]));
+        }
+    }
+    const cyskalyr::Vec3 centerA = satA.center;
+    const cyskalyr::Vec3 centerB = toFrameA(satB.center);
+
+    // dot(n, vertex) over padded structure-of-arrays vertices: every lane, to reduce with min or max.
+    auto projections = [](const float* x, const float* y, const float* z, uint32_t padded, const cyskalyr::Vec3& n,
+                          simd::Float4& outMin, simd::Float4& outMax) noexcept {
+        const simd::Float4 nx = simd::splat(n.x);
+        const simd::Float4 ny = simd::splat(n.y);
+        const simd::Float4 nz = simd::splat(n.z);
+        simd::Float4 lo = simd::splat(std::numeric_limits<float>::max());
+        simd::Float4 hi = simd::splat(-std::numeric_limits<float>::max());
+        for (uint32_t i = 0; i < padded; i += 4) {
+            const simd::Float4 d = (simd::load4(&x[i]) * nx + simd::load4(&y[i]) * ny) + simd::load4(&z[i]) * nz;
+            lo = (simd::min)(lo, d);
+            hi = (simd::max)(hi, d);
+        }
+        outMin = lo;
+        outMax = hi;
+    };
+    auto lowest = [](simd::Float4 v) noexcept {
+        float l[4];
+        simd::store4(l, v);
+        return (cyskalyr::min)((cyskalyr::min)(l[0], l[1]), (cyskalyr::min)(l[2], l[3]));
+    };
+    auto highest = [](simd::Float4 v) noexcept {
+        float l[4];
+        simd::store4(l, v);
+        return (cyskalyr::max)((cyskalyr::max)(l[0], l[1]), (cyskalyr::max)(l[2], l[3]));
+    };
+    auto minOverB = [&](const cyskalyr::Vec3& n) noexcept {
+        simd::Float4 lo, hi;
+        projections(bx, by, bz, paddedVB, n, lo, hi);
+        return lowest(lo);
+    };
+    auto minOverA = [&](const cyskalyr::Vec3& n) noexcept {
+        simd::Float4 lo, hi;
+        projections(satA.vertexX.data(), satA.vertexY.data(), satA.vertexZ.data(), paddedVA, n, lo, hi);
+        return lowest(lo);
+    };
+    auto maxOverA = [&](const cyskalyr::Vec3& n) noexcept {
+        simd::Float4 lo, hi;
+        projections(satA.vertexX.data(), satA.vertexY.data(), satA.vertexZ.data(), paddedVA, n, lo, hi);
+        return highest(hi);
+    };
+
+    // Faces. The separation along a face normal of A is the lowest vertex of B over that face. It is at most
+    // the height of the centre of B less the inner radius of B, so a face whose bound is under the best
+    // separation found so far can neither beat it nor separate the hulls: only the few faces turned to the other
+    // hull get the full projection.
+    float best = kLowest;
+    uint32_t bestFace = 0; // 0 .. fcA - 1: a face of A; fcA ..: a face of B
+    {
+        float height[kMaxF];
+        const simd::Float4 cx = simd::splat(centerB.x);
+        const simd::Float4 cy = simd::splat(centerB.y);
+        const simd::Float4 cz = simd::splat(centerB.z);
+        for (uint32_t i = 0; i < paddedFA; i += 4) {
+            const simd::Float4 h = ((simd::load4(&satA.planeX[i]) * cx + simd::load4(&satA.planeY[i]) * cy) + simd::load4(&satA.planeZ[i]) * cz)
+                - simd::load4(&satA.planeD[i]);
+            simd::store4(&height[i], h);
+        }
+        uint32_t first = 0;
+        for (uint32_t f = 1; f < fcA; ++f) {
+            if (height[f] > height[first]) first = f;
+        }
+        for (uint32_t k = 0; k < fcA; ++k) {
+            // The face the centre of B is highest over first, then the others in order.
+            const uint32_t f = (k == 0) ? first : ((k <= first) ? k - 1 : k);
+            if (k != 0 && height[f] - satB.innerRadius <= best) continue;
+            const cyskalyr::Vec3 n{satA.planeX[f], satA.planeY[f], satA.planeZ[f]};
+            const float sep = minOverB(n) - satA.planeD[f];
+            if (sep > specDist) {
+                separating = rotA * n;
+                return 0;
+            }
+            if (sep > best) {
+                best = sep;
+                bestFace = f;
+            }
+        }
+    }
+    {
+        float height[kMaxF];
+        const simd::Float4 cx = simd::splat(centerA.x);
+        const simd::Float4 cy = simd::splat(centerA.y);
+        const simd::Float4 cz = simd::splat(centerA.z);
+        for (uint32_t i = 0; i < paddedFB; i += 4) {
+            const simd::Float4 h = ((simd::load4(&bnx[i]) * cx + simd::load4(&bny[i]) * cy) + simd::load4(&bnz[i]) * cz) - simd::load4(&bnd[i]);
+            simd::store4(&height[i], h);
+        }
+        uint32_t first = 0;
+        for (uint32_t f = 1; f < fcB; ++f) {
+            if (height[f] > height[first]) first = f;
+        }
+        for (uint32_t k = 0; k < fcB; ++k) {
+            const uint32_t f = (k == 0) ? first : ((k <= first) ? k - 1 : k);
+            if (height[f] - satA.innerRadius <= best) continue;
+            const cyskalyr::Vec3 n{bnx[f], bny[f], bnz[f]};
+            const float sep = minOverA(n) - bnd[f];
+            if (sep > specDist) {
+                separating = rotA * (-n);
+                return 0;
+            }
+            if (sep > best + 1e-3f) { // cm
+                best = sep;
+                bestFace = fcA + f;
+            }
+        }
+    }
+
+    // The best face as a plane turned from A toward B: A is under it (up to the overlap), B over it.
+    const bool refIsA = bestFace < fcA;
+    cyskalyr::Vec3 planeN;
+    float planeD;
+    if (refIsA) {
+        planeN = {satA.planeX[bestFace], satA.planeY[bestFace], satA.planeZ[bestFace]};
+        planeD = satA.planeD[bestFace];
+    } else {
+        const uint32_t f = bestFace - fcA;
+        planeN = {-bnx[f], -bny[f], -bnz[f]};
+        planeD = -bnd[f];
+    }
+    float heightA[kMaxV];
+    float heightB[kMaxV];
+    {
+        const simd::Float4 nx = simd::splat(planeN.x);
+        const simd::Float4 ny = simd::splat(planeN.y);
+        const simd::Float4 nz = simd::splat(planeN.z);
+        const simd::Float4 nd = simd::splat(planeD);
+        for (uint32_t i = 0; i < paddedVA; i += 4) {
+            simd::store4(&heightA[i], ((simd::load4(&satA.vertexX[i]) * nx + simd::load4(&satA.vertexY[i]) * ny) + simd::load4(&satA.vertexZ[i]) * nz) - nd);
+        }
+        for (uint32_t i = 0; i < paddedVB; i += 4) {
+            simd::store4(&heightB[i], ((simd::load4(&bx[i]) * nx + simd::load4(&by[i]) * ny) + simd::load4(&bz[i]) * nz) - nd);
+        }
+    }
+
+    // Edges. When the best axis of two hulls is a cross product of edges, their closest points lie on those two
+    // edges, no farther apart than the overlap along any other axis (or than the distance of the hulls). Seen
+    // from the plane of the best face, which has A under it and B over it up to the overlap, both edges then
+    // reach within `margin` of the side of the other hull. The other edges are not looked at.
+    constexpr uint32_t kMaxNear = 64;
+    const float bestFaceSep = best;
+    const float margin = (cyskalyr::max)(specDist, -best) + 1e-3f; // cm
+    // With a face of A: heightA <= 0 and heightB >= best. With a face of B: heightB >= 0 and heightA <= -best.
+    const float lowestA = refIsA ? ((cyskalyr::min)(best, 0.0f) - margin) : -margin;
+    const float highestB = refIsA ? margin : ((cyskalyr::max)(-best, 0.0f) + margin);
+    uint16_t nearListA[ConvexHullShape::kSatMaxEdges];
+    uint16_t nearListB[ConvexHullShape::kSatMaxEdges];
+    uint32_t nearCountA = 0;
+    uint32_t nearCountB = 0;
+    {
+        // Written every time, kept when the edge is near: no branch on the outcome.
+        const ConvexHullShape::Edge* edges = satA.edges.data();
+        const uint32_t count = static_cast<uint32_t>(satA.edges.size());
+        for (uint32_t e = 0; e < count; ++e) {
+            nearListA[nearCountA] = static_cast<uint16_t>(e);
+            nearCountA += ((cyskalyr::max)(heightA[edges[e].v0], heightA[edges[e].v1]) >= lowestA) ? 1u : 0u;
+        }
+    }
+    {
+        const ConvexHullShape::Edge* edges = satB.edges.data();
+        const uint32_t count = static_cast<uint32_t>(satB.edges.size());
+        for (uint32_t e = 0; e < count; ++e) {
+            nearListB[nearCountB] = static_cast<uint16_t>(e);
+            nearCountB += ((cyskalyr::min)(heightB[edges[e].v0], heightB[edges[e].v1]) <= highestB) ? 1u : 0u;
+        }
+    }
+    if (nearCountA > kMaxNear || nearCountB > kMaxNear) return -1;
+
+    // The near edges of B as a structure of arrays: direction and normals of the two faces, padded to a multiple
+    // of four with null edges, which pass no test.
+    float dirBx[kMaxNear];
+    float dirBy[kMaxNear];
+    float dirBz[kMaxNear];
+    float n0Bx[kMaxNear];
+    float n0By[kMaxNear];
+    float n0Bz[kMaxNear];
+    float n1Bx[kMaxNear];
+    float n1By[kMaxNear];
+    float n1Bz[kMaxNear];
+    for (uint32_t i = 0; i < nearCountB; ++i) {
+        const ConvexHullShape::Edge& edge = satB.edges[nearListB[i]];
+        dirBx[i] = bx[edge.v1] - bx[edge.v0];
+        dirBy[i] = by[edge.v1] - by[edge.v0];
+        dirBz[i] = bz[edge.v1] - bz[edge.v0];
+        n0Bx[i] = bnx[edge.f0];
+        n0By[i] = bny[edge.f0];
+        n0Bz[i] = bnz[edge.f0];
+        n1Bx[i] = bnx[edge.f1];
+        n1By[i] = bny[edge.f1];
+        n1Bz[i] = bnz[edge.f1];
+    }
+    for (uint32_t i = nearCountB; i < ((nearCountB + 3u) & ~3u); ++i) {
+        dirBx[i] = dirBy[i] = dirBz[i] = 0.0f;
+        n0Bx[i] = n0By[i] = n0Bz[i] = 0.0f;
+        n1Bx[i] = n1By[i] = n1Bz[i] = 0.0f;
+    }
+
+    bool edgeFound = false;
+    float edgeSep = kLowest;
+    uint32_t edgeA = 0; // in the edges of A
+    uint32_t edgeB = 0; // in the edges of B
+    cyskalyr::Vec3 edgeAxis{};
+    const simd::Float4 zero = simd::zero();
+    const simd::Float4 one = simd::splat(1.0f);
+    for (uint32_t ia = 0; ia < nearCountA; ++ia) {
+        const ConvexHullShape::Edge& ea = satA.edges[nearListA[ia]];
+        const cyskalyr::Vec3 pointA = hullA.vertices()[ea.v0];
+        const cyskalyr::Vec3 dirA = hullA.vertices()[ea.v1] - pointA;
+        const float dirSqA = cyskalyr::lengthSquared(dirA);
+        const simd::Float4 dax = simd::splat(dirA.x);
+        const simd::Float4 day = simd::splat(dirA.y);
+        const simd::Float4 daz = simd::splat(dirA.z);
+        const simd::Float4 a0x = simd::splat(satA.planeX[ea.f0]);
+        const simd::Float4 a0y = simd::splat(satA.planeY[ea.f0]);
+        const simd::Float4 a0z = simd::splat(satA.planeZ[ea.f0]);
+        const simd::Float4 a1x = simd::splat(satA.planeX[ea.f1]);
+        const simd::Float4 a1y = simd::splat(satA.planeY[ea.f1]);
+        const simd::Float4 a1z = simd::splat(satA.planeZ[ea.f1]);
+        for (uint32_t ib = 0; ib < nearCountB; ib += 4) {
+            // The two edges make a face of the Minkowski difference when the arc between the normals of the
+            // faces of one crosses the arc between the opposite normals of the faces of the other. Four edges
+            // of B at a time; few pairs pass.
+            const simd::Float4 dbx = simd::load4(&dirBx[ib]);
+            const simd::Float4 dby = simd::load4(&dirBy[ib]);
+            const simd::Float4 dbz = simd::load4(&dirBz[ib]);
+            const simd::Float4 cba = (simd::load4(&n0Bx[ib]) * dax + simd::load4(&n0By[ib]) * day) + simd::load4(&n0Bz[ib]) * daz;
+            const simd::Float4 dba = (simd::load4(&n1Bx[ib]) * dax + simd::load4(&n1By[ib]) * day) + simd::load4(&n1Bz[ib]) * daz;
+            const simd::Float4 adc = (dbx * a0x + dby * a0y) + dbz * a0z;
+            const simd::Float4 bdc = (dbx * a1x + dby * a1y) + dbz * a1z;
+            const simd::Mask4 crossing = simd::cmpLt(cba * dba, zero) & simd::cmpLt(adc * bdc, zero) & simd::cmpLt(cba * bdc, zero);
+            if (!simd::anyTrue(crossing)) continue;
+            float lanes[4];
+            simd::store4(lanes, simd::select(crossing, one, zero));
+            for (uint32_t lane = 0; lane < 4; ++lane) {
+                if (lanes[lane] == 0.0f) continue;
+                const uint32_t k = ib + lane;
+                const cyskalyr::Vec3 dirB{dirBx[k], dirBy[k], dirBz[k]};
+                cyskalyr::Vec3 axis = cyskalyr::cross(dirA, dirB);
+                const float lenSq = cyskalyr::lengthSquared(axis);
+                if (lenSq <= 1e-6f * dirSqA * cyskalyr::lengthSquared(dirB)) continue;
+                axis = axis * (1.0f / cyskalyr::sqrt(lenSq));
+                if (cyskalyr::dot(axis, pointA - centerA) < 0.0f) axis = -axis; // away from A
+                // The gap between the two edges along the axis bounds the separation from above: the hulls
+                // reach at least as far as their edges.
+                const uint32_t vb = satB.edges[nearListB[k]].v0;
+                const float bound = cyskalyr::dot(axis, cyskalyr::Vec3{bx[vb], by[vb], bz[vb]} - pointA);
+                if (bound <= (cyskalyr::max)(edgeSep, bestFaceSep)) continue;
+                // The separation itself, from the full projections: right whatever the rounding of the tests
+                // above, which only chose the axis.
+                const float sep = minOverB(axis) - maxOverA(axis);
+                if (sep > specDist) {
+                    separating = rotA * axis;
+                    return 0;
+                }
+                if (sep > edgeSep) {
+                    edgeFound = true;
+                    edgeSep = sep;
+                    edgeA = nearListA[ia];
+                    edgeB = nearListB[k];
+                    edgeAxis = axis;
+                }
+            }
+        }
+    }
+
+    // Points are given in the frame of A.
+    auto push = [&](ContactManifold& m, const cyskalyr::Vec3& onA, const cyskalyr::Vec3& onB, float sep, uint32_t fid) noexcept {
+        const cyskalyr::Vec3 rel = onB - origin;
+        ContactPoint cp{};
+        cp.localPointA = onA;
+        cp.localPointB = {
+            (r[0][0] * rel.x + r[1][0] * rel.y) + r[2][0] * rel.z,
+            (r[0][1] * rel.x + r[1][1] * rel.y) + r[2][1] * rel.z,
+            (r[0][2] * rel.x + r[1][2] * rel.y) + r[2][2] * rel.z,
+        };
+        cp.worldPointA = tfA.translation + rotA * onA;
+        cp.worldPointB = tfA.translation + rotA * onB;
+        cp.separation = sep;
+        cp.featureId = fid;
+        m.addPoint(cp);
+    };
+    // The closest points of the two edges; false when they are farther apart than `reach`.
+    auto edgeContact = [&](ContactManifold& m, float reach) noexcept {
+        const ConvexHullShape::Edge& ea = satA.edges[edgeA];
+        const ConvexHullShape::Edge& eb = satB.edges[edgeB];
+        cyskalyr::Vec3 onA, onB;
+        closestPointsOnSegments(
+            hullA.vertices()[ea.v0], hullA.vertices()[ea.v1], cyskalyr::Vec3{bx[eb.v0], by[eb.v0], bz[eb.v0]},
+            cyskalyr::Vec3{bx[eb.v1], by[eb.v1], bz[eb.v1]}, onA, onB);
+        m.pointCount = 0;
+        if (cyskalyr::lengthSquared(onB - onA) > reach * reach) return false;
+        m.normal = fpm::normalizeOr(rotA * edgeAxis, cyskalyr::Vec3::unitZ(), 1e-6f);
+        push(m, onA, onB, cyskalyr::dot(onB - onA, edgeAxis), makeFeature(kFeatEdge, 0, edgeA * 381u + edgeB));
+        return true;
+    };
+    auto facePolygonOfB = [&](uint32_t faceIdx, ClipVert* outPoly) noexcept -> int {
+        const ConvexFace& face = hullB.faces()[faceIdx];
+        if (face.indexCount < 3) return 0;
+        const uint32_t total = face.indexCount;
+        const uint32_t cnt = (std::min)(total, static_cast<uint32_t>(kMaxFaceVerts));
+        for (uint32_t k = 0; k < cnt; ++k) {
+            const uint32_t src = (total <= static_cast<uint32_t>(kMaxFaceVerts))
+                ? k
+                : static_cast<uint32_t>((static_cast<uint64_t>(k) * total) / static_cast<uint64_t>(cnt));
+            const uint32_t vi = hullB.faceIndices()[face.firstIndex + src];
+            outPoly[k] = {cyskalyr::Vec3{bx[vi], by[vi], bz[vi]}, clipVertexId(k)};
+        }
+        return static_cast<int>(cnt);
+    };
+
+    // Face manifold: the incident face, the face of the other hull most turned against `toward` (a direction from
+    // A toward B), clipped by the sides of the reference face. Separations are measured from the reference face.
+    ContactManifold m{};
+    ClipVert refPoly[kMaxFaceVerts];
+    ClipVert incPoly[kMaxFaceVerts];
+    ClipVert bufA[kMaxClipVerts];
+    ClipVert bufB[kMaxClipVerts];
+    auto faceManifold = [&](bool refOnA, uint32_t refFace, const cyskalyr::Vec3& toward) noexcept {
+        const ClipVert* res = nullptr;
+        m.pointCount = 0;
+        if (refOnA) {
+            const cyskalyr::Vec3 n{satA.planeX[refFace], satA.planeY[refFace], satA.planeZ[refFace]};
+            const float d = satA.planeD[refFace];
+            m.normal = fpm::normalizeOr(rotA * n, cyskalyr::Vec3::unitZ(), 1e-6f);
+            uint32_t incFace = 0;
+            float incDot = std::numeric_limits<float>::max();
+            for (uint32_t f = 0; f < fcB; ++f) {
+                const float along = (bnx[f] * toward.x + bny[f] * toward.y) + bnz[f] * toward.z;
+                if (along < incDot) {
+                    incDot = along;
+                    incFace = f;
+                }
+            }
+            const int refCnt = hullFacePolygon(hullA, refFace, refPoly);
+            const int incCnt = facePolygonOfB(incFace, incPoly);
+            const int resCnt = (refCnt >= 3 && incCnt >= 3) ? clipAgainstReference(refPoly, refCnt, n, incPoly, incCnt, bufA, bufB, &res) : 0;
+            const uint32_t faces = (fold6(refFace) << 6) | fold6(incFace);
+            for (int k = 0; k < resCnt; ++k) {
+                const float sep = cyskalyr::dot(n, res[k].p) - d;
+                if (sep > specDist) continue;
+                push(m, res[k].p - n * sep, res[k].p, sep, makeFeature(kFeatPolyRefA, faces, res[k].id));
+            }
+        } else {
+            // Outward normal of the face of B: from B toward A.
+            const cyskalyr::Vec3 n{bnx[refFace], bny[refFace], bnz[refFace]};
+            const float d = bnd[refFace];
+            m.normal = fpm::normalizeOr(rotA * (-n), cyskalyr::Vec3::unitZ(), 1e-6f);
+            uint32_t incFace = 0;
+            float incDot = kLowest;
+            for (uint32_t f = 0; f < fcA; ++f) {
+                const float along = (satA.planeX[f] * toward.x + satA.planeY[f] * toward.y) + satA.planeZ[f] * toward.z;
+                if (along > incDot) {
+                    incDot = along;
+                    incFace = f;
+                }
+            }
+            const int refCnt = facePolygonOfB(refFace, refPoly);
+            const int incCnt = hullFacePolygon(hullA, incFace, incPoly);
+            const int resCnt = (refCnt >= 3 && incCnt >= 3) ? clipAgainstReference(refPoly, refCnt, n, incPoly, incCnt, bufA, bufB, &res) : 0;
+            const uint32_t faces = (fold6(refFace) << 6) | fold6(incFace);
+            for (int k = 0; k < resCnt; ++k) {
+                const float sep = cyskalyr::dot(n, res[k].p) - d;
+                if (sep > specDist) continue;
+                push(m, res[k].p, res[k].p - n * sep, sep, makeFeature(kFeatPolyRefB, faces, res[k].id));
+            }
+        }
+    };
+
+    // A contact is returned only when two points of the shapes witness it. The edges are looked at within a
+    // reach that supposes the shapes no farther apart than the speculative distance, or than their overlap: an
+    // axis left out could have separated shapes that are in truth farther apart. A point of a face manifold
+    // lies on one shape, straight over or under a point of the reference face of the other, at the distance
+    // of its separation; the two points of an edge contact are on the shapes too. When none is within that
+    // reach, the general path decides. A contact is thus never returned for shapes more than the speculative
+    // distance apart, which keeps the shortcuts taken before this test (pair cache, oriented bounds) without
+    // effect on the result.
+    const float witnessReach = (cyskalyr::max)(specDist, -(cyskalyr::max)(bestFaceSep, edgeFound ? edgeSep : bestFaceSep)) + 1e-3f; // cm
+    auto witnessed = [&]() noexcept {
+        for (uint8_t i = 0; i < m.pointCount; ++i) {
+            if (cyskalyr::abs(m.points[i].separation) <= witnessReach) return true;
+        }
+        return false;
+    };
+
+    if (!(edgeFound && edgeSep > bestFaceSep)) {
+        // A face is the best axis: the place of the contact, unless the two faces do not overlap seen along the
+        // axis. The hulls then face each other by a vertex or an edge, which the general path measures exactly.
+        faceManifold(refIsA, refIsA ? bestFace : bestFace - fcA, planeN);
+        if (!witnessed()) return -1;
+        out = m;
+        return 1;
+    }
+    // A cross product of edges is the best axis. As the general path does with the direction of a contact: the
+    // face of either hull most turned along it carries the manifold when it is within 45 degrees, which keeps
+    // the same face from one step to the next while the hulls rock between that face and its edge. Else, or
+    // when the faces do not overlap, the single point of the two edges.
+    {
+        constexpr float kMinAlign = 0.7f;
+        constexpr float kRefBias = 0.02f;
+        uint32_t faceOfA = 0;
+        float alignA = kLowest;
+        for (uint32_t f = 0; f < fcA; ++f) {
+            const float along = (satA.planeX[f] * edgeAxis.x + satA.planeY[f] * edgeAxis.y) + satA.planeZ[f] * edgeAxis.z;
+            if (along > alignA) {
+                alignA = along;
+                faceOfA = f;
+            }
+        }
+        uint32_t faceOfB = 0;
+        float alignB = kLowest;
+        for (uint32_t f = 0; f < fcB; ++f) {
+            const float along = -((bnx[f] * edgeAxis.x + bny[f] * edgeAxis.y) + bnz[f] * edgeAxis.z);
+            if (along > alignB) {
+                alignB = along;
+                faceOfB = f;
+            }
+        }
+        const bool refOnA = alignA + kRefBias >= alignB;
+        if ((refOnA ? alignA : alignB) >= kMinAlign) {
+            faceManifold(refOnA, refOnA ? faceOfA : faceOfB, edgeAxis);
+        }
+        if (!witnessed() && !edgeContact(m, witnessReach)) return -1;
+    }
+    out = m;
+    return 1;
+}
+
 bool collideConvexPair(
     const Shape& shapeA,
     const cyskalyr::RigidTransform& tfA,
     const Shape& shapeB,
     const cyskalyr::RigidTransform& tfB,
     float specDist,
-    ContactManifold& out) noexcept {
+    ContactManifold& out,
+    uint32_t* pairCache = nullptr,
+    bool* localPointsSet = nullptr) noexcept {
     const ShapeType tA = shapeA.type();
     const ShapeType tB = shapeB.type();
 
@@ -1787,8 +2792,23 @@ bool collideConvexPair(
                                      static_cast<const CapsuleShape&>(shapeB), tfB, specDist, out);
     }
     if (tA == ShapeType::Box && tB == ShapeType::Box) {
+        if (localPointsSet != nullptr) *localPointsSet = true;
         return collideBoxBox(static_cast<const BoxShape&>(shapeA), tfA,
-                             static_cast<const BoxShape&>(shapeB), tfB, specDist, out);
+                             static_cast<const BoxShape&>(shapeB), tfB, specDist, out, pairCache);
+    }
+    if (tA == ShapeType::Box && tB == ShapeType::Capsule) {
+        if (localPointsSet != nullptr) *localPointsSet = true;
+        return collideBoxCapsule(static_cast<const BoxShape&>(shapeA), tfA,
+                                 static_cast<const CapsuleShape&>(shapeB), tfB, specDist, out);
+    }
+    if (tA == ShapeType::Capsule && tB == ShapeType::Box) {
+        if (localPointsSet != nullptr) *localPointsSet = true;
+        if (collideBoxCapsule(static_cast<const BoxShape&>(shapeB), tfB,
+                              static_cast<const CapsuleShape&>(shapeA), tfA, specDist, out)) {
+            flipManifold(out);
+            return true;
+        }
+        return false;
     }
     ConvexView va{};
     va.shape = &shapeA;
@@ -1796,7 +2816,45 @@ bool collideConvexPair(
     ConvexView vb{};
     vb.shape = &shapeB;
     vb.tf = tfB;
-    return collideConvexGeneral(va, vb, specDist, false, out);
+    if (pairCache != nullptr && (*pairCache & kCacheDirection) != 0u) {
+        // The direction that separated the pair last time: when the supports of the two shapes along it are still
+        // clearly more than specDist apart, so are the shapes, and GJK (whose distance is never below the true
+        // one) would find no contact. The margin is far above the rounding of the two projections.
+        const cyskalyr::Vec3 n = decodeDirection(*pairCache);
+        const GjkConvex coreA = va.core();
+        const GjkConvex coreB = vb.core();
+        const float reachA = cyskalyr::dot(n, coreA.support(n));
+        const float reachB = cyskalyr::dot(n, coreB.support(-n));
+        const float gap = (reachB - reachA) - (coreA.radius + coreB.radius);
+        if (gap > specDist + 0.01f + 1e-5f * (cyskalyr::abs(reachA) + cyskalyr::abs(reachB))) {
+            return false;
+        }
+    }
+    if (orientedBoundsApart(shapeA, tfA, shapeB, tfB, specDist)) {
+        return false;
+    }
+    cyskalyr::Vec3 separating = cyskalyr::Vec3::zero();
+    if (tA == ShapeType::ConvexHull && tB == ShapeType::ConvexHull) {
+        const auto& hullA = static_cast<const ConvexHullShape&>(shapeA);
+        const auto& hullB = static_cast<const ConvexHullShape&>(shapeB);
+        const ConvexHullShape::SatData* satA = hullA.satData();
+        const ConvexHullShape::SatData* satB = hullB.satData();
+        if (satA != nullptr && satB != nullptr) {
+            const int result = collideHullHull(hullA, *satA, tfA, hullB, *satB, tfB, specDist, out, separating);
+            if (result >= 0) {
+                if (pairCache != nullptr) {
+                    *pairCache = (result == 1) ? 0u : encodeDirection(separating);
+                }
+                if (result == 1 && localPointsSet != nullptr) *localPointsSet = true;
+                return result == 1;
+            }
+        }
+    }
+    const bool hit = collideConvexGeneral(va, vb, specDist, false, out, pairCache != nullptr ? &separating : nullptr);
+    if (pairCache != nullptr) {
+        *pairCache = hit ? 0u : encodeDirection(separating);
+    }
+    return hit;
 }
 
 // ============================================================================
@@ -1884,7 +2942,7 @@ bool collideBoxTriangle(
     }
 
     ContactManifold m{};
-    m.normal = cyskalyr::normalizeOr(cyskalyr::transformDirection(tfBox, bestAxis), cyskalyr::Vec3::unitZ(), 1e-6f);
+    m.normal = fpm::normalizeOr(cyskalyr::transformDirection(tfBox, bestAxis), cyskalyr::Vec3::unitZ(), 1e-6f);
     const uint32_t triSide = (cyskalyr::dot(triN, bestAxis) <= 0.0f) ? 0u : 1u;
 
     if (bestType == 2) {
@@ -2058,6 +3116,309 @@ int collideCapsuleTriangle(
     return 1;
 }
 
+// Dedicated SAT hull-triangle (computed in the hull frame) with face clipping, as for a box. The axes are the
+// plane of the triangle, the faces of the hull, and the cross products of the edges that come close to each
+// other: the closest points of two penetrating polytopes whose best axis is such a cross product lie on those
+// two edges, no farther apart than the overlap along any other axis. Returns 1 for a contact, 0 for none and -1
+// when the caller must take the general path: the shapes face each other by a vertex or an edge that no axis of
+// the test describes.
+int collideHullTriangle(
+    const ConvexHullShape& hull,
+    const ConvexHullShape::SatData& sat,
+    const cyskalyr::RigidTransform& tfHull,
+    const cyskalyr::Vec3 w[3],
+    float specDist,
+    ContactManifold& out) noexcept {
+    namespace simd = cyskalyr::simd;
+    const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(tfHull.rotation);
+    cyskalyr::Vec3 t[3];
+    for (int k = 0; k < 3; ++k) {
+        const cyskalyr::Vec3 rel = w[k] - tfHull.translation;
+        t[k] = {cyskalyr::dot(rel, rot[0]), cyskalyr::dot(rel, rot[1]), cyskalyr::dot(rel, rot[2])};
+    }
+    cyskalyr::Vec3 triN = cyskalyr::cross(t[1] - t[0], t[2] - t[0]);
+    const float triNLenSq = cyskalyr::lengthSquared(triN);
+    if (triNLenSq <= 1e-4f) { // cm^4
+        return 0;
+    }
+    triN = triN * (1.0f / cyskalyr::sqrt(triNLenSq));
+
+    const uint32_t vc = sat.vertexCount;
+    const uint32_t fc = sat.faceCount;
+    const uint32_t paddedV = (vc + 3u) & ~3u;
+    const uint32_t paddedF = (fc + 3u) & ~3u;
+
+    // Axis 0: plane of the triangle. vertexPlane[i] is the height of vertex i over it.
+    float vertexPlane[ConvexHullShape::kSatMaxVertices];
+    {
+        const simd::Float4 nx = simd::splat(triN.x);
+        const simd::Float4 ny = simd::splat(triN.y);
+        const simd::Float4 nz = simd::splat(triN.z);
+        const simd::Float4 off = simd::splat(cyskalyr::dot(triN, t[0]));
+        for (uint32_t i = 0; i < paddedV; i += 4) {
+            const simd::Float4 d = ((simd::load4(&sat.vertexX[i]) * nx + simd::load4(&sat.vertexY[i]) * ny) + simd::load4(&sat.vertexZ[i]) * nz) - off;
+            simd::store4(&vertexPlane[i], d);
+        }
+    }
+    float minD = vertexPlane[0];
+    float maxD = vertexPlane[0];
+    for (uint32_t i = 1; i < vc; ++i) {
+        minD = (cyskalyr::min)(minD, vertexPlane[i]);
+        maxD = (cyskalyr::max)(maxD, vertexPlane[i]);
+    }
+    // From the hull toward the triangle: the hull is over the triangle (minD) or under it (-maxD).
+    const cyskalyr::Vec3 planeAxis = (minD >= -maxD) ? -triN : triN;
+    const float planeSep = (cyskalyr::max)(minD, -maxD);
+    if (planeSep > specDist) return 0;
+
+    // Axes 1..: faces of the hull. facePlane[k][f] is the height of vertex k of the triangle over face f.
+    // triEdgeOut[k] is how far edge k of the triangle (vertices k and k + 1) lies outside the faces of the hull: the
+    // largest, over the faces, of the height of its lower end.
+    float facePlane[3][ConvexHullShape::kSatMaxFaces];
+    float faceSep[ConvexHullShape::kSatMaxFaces];
+    float triEdgeOut[3];
+    {
+        simd::Float4 edgeOut[3] = {
+            simd::splat(-std::numeric_limits<float>::max()),
+            simd::splat(-std::numeric_limits<float>::max()),
+            simd::splat(-std::numeric_limits<float>::max()),
+        };
+        simd::Float4 tx[3];
+        simd::Float4 ty[3];
+        simd::Float4 tz[3];
+        for (int k = 0; k < 3; ++k) {
+            tx[k] = simd::splat(t[k].x);
+            ty[k] = simd::splat(t[k].y);
+            tz[k] = simd::splat(t[k].z);
+        }
+        for (uint32_t i = 0; i < paddedF; i += 4) {
+            const simd::Float4 nx = simd::load4(&sat.planeX[i]);
+            const simd::Float4 ny = simd::load4(&sat.planeY[i]);
+            const simd::Float4 nz = simd::load4(&sat.planeZ[i]);
+            const simd::Float4 nd = simd::load4(&sat.planeD[i]);
+            const simd::Float4 p0 = ((nx * tx[0] + ny * ty[0]) + nz * tz[0]) - nd;
+            const simd::Float4 p1 = ((nx * tx[1] + ny * ty[1]) + nz * tz[1]) - nd;
+            const simd::Float4 p2 = ((nx * tx[2] + ny * ty[2]) + nz * tz[2]) - nd;
+            simd::store4(&facePlane[0][i], p0);
+            simd::store4(&facePlane[1][i], p1);
+            simd::store4(&facePlane[2][i], p2);
+            const simd::Float4 m01 = (simd::min)(p0, p1);
+            const simd::Float4 m12 = (simd::min)(p1, p2);
+            simd::store4(&faceSep[i], (simd::min)(m01, p2));
+            edgeOut[0] = (simd::max)(edgeOut[0], m01);
+            edgeOut[1] = (simd::max)(edgeOut[1], m12);
+            edgeOut[2] = (simd::max)(edgeOut[2], (simd::min)(p2, p0));
+        }
+        for (int k = 0; k < 3; ++k) {
+            float lanes[4];
+            simd::store4(lanes, edgeOut[k]);
+            triEdgeOut[k] = (cyskalyr::max)((cyskalyr::max)(lanes[0], lanes[1]), (cyskalyr::max)(lanes[2], lanes[3]));
+        }
+    }
+    uint32_t hullFace = 0;
+    for (uint32_t f = 1; f < fc; ++f) {
+        if (faceSep[f] > faceSep[hullFace]) hullFace = f;
+    }
+    const float hullFaceSep = faceSep[hullFace];
+    if (hullFaceSep > specDist) return 0;
+    const float bestFaceSep = (cyskalyr::max)(planeSep, hullFaceSep);
+
+    // Cross products of an edge of the hull and an edge of the triangle. Only the pairs that make a face of the
+    // Minkowski difference matter: the direction where the hull rests on its edge (between the normals of the two
+    // faces of that edge) and the triangle on its own (perpendicular to it, on its outer side). Two prunings come
+    // first: an edge of the triangle must come within `margin` of the hull (it is dropped when it lies farther
+    // than that outside one face), and an edge of the hull within `margin` of the plane of the triangle, since
+    // the closest points of the two shapes lie on the two edges, no farther apart than the overlap along any
+    // other axis.
+    const float margin = (cyskalyr::max)(specDist, -bestFaceSep) + 1e-3f; // cm
+    bool edgeFound = false;
+    float edgeSep = -std::numeric_limits<float>::max();
+    uint32_t edgeIdx = 0;
+    uint32_t edgeHull = 0;
+    int edgeTri = 0;
+    cyskalyr::Vec3 edgeAxis{};
+    // vertexSide: bit 0 for a vertex more than margin over the plane of the triangle, bit 1 for one more than
+    // margin under it. faceTurn: 1 or 2 with the sign of dot(face normal, edge of the triangle), 0 for zero.
+    uint8_t vertexSide[ConvexHullShape::kSatMaxVertices];
+    uint8_t faceTurn[ConvexHullShape::kSatMaxFaces];
+    bool sidesKnown = false;
+    for (int k = 0; k < 3; ++k) {
+        if (triEdgeOut[k] > margin) continue;
+        if (!sidesKnown) {
+            sidesKnown = true;
+            for (uint32_t i = 0; i < vc; ++i) {
+                vertexSide[i] = static_cast<uint8_t>((vertexPlane[i] > margin ? 1u : 0u) | (vertexPlane[i] < -margin ? 2u : 0u));
+            }
+        }
+        const float* pa = facePlane[k];
+        const float* pb = facePlane[(k + 1) % 3];
+        for (uint32_t f = 0; f < fc; ++f) {
+            const float turn = pb[f] - pa[f];
+            faceTurn[f] = static_cast<uint8_t>((turn < 0.0f ? 1u : 0u) | (turn > 0.0f ? 2u : 0u));
+        }
+
+        const cyskalyr::Vec3 triEdge = t[(k + 1) % 3] - t[k];
+        const float triEdgeSq = cyskalyr::lengthSquared(triEdge);
+        const cyskalyr::Vec3 outward = cyskalyr::cross(triEdge, triN); // in the plane, away from the triangle
+        for (size_t e = 0; e < sat.edges.size(); ++e) {
+            const ConvexHullShape::Edge& edge = sat.edges[e];
+            // The edge of the hull must come near the plane, and dot(face normal, triEdge) must change sign
+            // between its two faces: a direction between the two normals is then perpendicular to the edge of
+            // the triangle.
+            if (((vertexSide[edge.v0] & vertexSide[edge.v1]) != 0u) | ((faceTurn[edge.f0] | faceTurn[edge.f1]) != 3u)) continue;
+            const float w0 = cyskalyr::abs(pb[edge.f1] - pa[edge.f1]);
+            const float w1 = cyskalyr::abs(pb[edge.f0] - pa[edge.f0]);
+            const cyskalyr::Vec3 between{
+                w0 * sat.planeX[edge.f0] + w1 * sat.planeX[edge.f1],
+                w0 * sat.planeY[edge.f0] + w1 * sat.planeY[edge.f1],
+                w0 * sat.planeZ[edge.f0] + w1 * sat.planeZ[edge.f1],
+            };
+            // The triangle rests on its edge for the directions on the outer side of that edge only.
+            if (!(cyskalyr::dot(between, outward) < 0.0f)) continue;
+            const cyskalyr::Vec3 hullEdge = hull.vertices()[edge.v1] - hull.vertices()[edge.v0];
+            cyskalyr::Vec3 ax = cyskalyr::cross(hullEdge, triEdge);
+            const float lenSq = cyskalyr::lengthSquared(ax);
+            if (lenSq <= 1e-6f * cyskalyr::lengthSquared(hullEdge) * triEdgeSq) continue;
+            ax = ax * (1.0f / cyskalyr::sqrt(lenSq));
+            if (cyskalyr::dot(ax, between) < 0.0f) ax = -ax; // from the hull toward the triangle
+            // The separation along the axis from the full projections: right whatever the rounding of the tests
+            // above, which only chose the axis.
+            float hullMin = 0.0f;
+            float hullMax = 0.0f;
+            hullProjection(sat, ax, hullMin, hullMax);
+            const float sep = (cyskalyr::min)(cyskalyr::dot(ax, t[0]), (cyskalyr::min)(cyskalyr::dot(ax, t[1]), cyskalyr::dot(ax, t[2]))) - hullMax;
+            if (sep > specDist) return 0;
+            if (sep > edgeSep) {
+                edgeFound = true;
+                edgeSep = sep;
+                edgeIdx = static_cast<uint32_t>(e) * 3u + static_cast<uint32_t>(k);
+                edgeHull = static_cast<uint32_t>(e);
+                edgeTri = k;
+                edgeAxis = ax;
+            }
+        }
+    }
+    auto toWorld = [&](const cyskalyr::Vec3& p) noexcept { return tfHull.translation + rot * p; };
+    // The closest points of the two edges; false when they are farther apart than `reach`.
+    auto edgeContact = [&](ContactManifold& m, float reach) noexcept {
+        const ConvexHullShape::Edge& edge = sat.edges[edgeHull];
+        cyskalyr::Vec3 onHull, onTri;
+        closestPointsOnSegments(hull.vertices()[edge.v0], hull.vertices()[edge.v1], t[edgeTri], t[(edgeTri + 1) % 3], onHull, onTri);
+        m.pointCount = 0;
+        if (cyskalyr::lengthSquared(onTri - onHull) > reach * reach) return false;
+        m.normal = fpm::normalizeOr(rot * edgeAxis, cyskalyr::Vec3::unitZ(), 1e-6f);
+        pushPoint(m, toWorld(onHull), toWorld(onTri), cyskalyr::dot(onTri - onHull, edgeAxis), makeFeature(kFeatEdge, 0, edgeIdx));
+        return true;
+    };
+
+    ContactManifold m{};
+    ClipVert facePoly[kMaxFaceVerts];
+    ClipVert bufA[kMaxClipVerts];
+    ClipVert bufB[kMaxClipVerts];
+    const ClipVert triPoly[3] = {{t[0], clipVertexId(0)}, {t[1], clipVertexId(1)}, {t[2], clipVertexId(2)}};
+    // Reference = the triangle, seen from the side of the hull (`axis` is its normal turned from the hull toward
+    // it); incident = the face of the hull most turned along `toward`.
+    auto triangleReference = [&](const cyskalyr::Vec3& axis, const cyskalyr::Vec3& toward) noexcept {
+        m.pointCount = 0;
+        m.normal = fpm::normalizeOr(rot * axis, cyskalyr::Vec3::unitZ(), 1e-6f);
+        const cyskalyr::Vec3 refN = -axis;
+        uint32_t incFace = 0;
+        float incDot = -std::numeric_limits<float>::max();
+        for (uint32_t f = 0; f < fc; ++f) {
+            const float d = (sat.planeX[f] * toward.x + sat.planeY[f] * toward.y) + sat.planeZ[f] * toward.z;
+            if (d > incDot) {
+                incDot = d;
+                incFace = f;
+            }
+        }
+        const ClipVert* res = nullptr;
+        const int cnt = hullFacePolygon(hull, incFace, facePoly);
+        const int resCnt = (cnt >= 3) ? clipAgainstReference(triPoly, 3, refN, facePoly, cnt, bufA, bufB, &res) : 0;
+        const float refOff = cyskalyr::dot(refN, t[0]);
+        const uint32_t triSide = (cyskalyr::dot(triN, axis) <= 0.0f) ? 0u : 1u;
+        const uint32_t faces = (triSide << 6) | fold6(incFace);
+        for (int r = 0; r < resCnt; ++r) {
+            const float sep = cyskalyr::dot(refN, res[r].p) - refOff;
+            if (sep > specDist) continue;
+            pushPoint(m, toWorld(res[r].p), toWorld(res[r].p - refN * sep), sep, makeFeature(kFeatPolyRefB, faces, res[r].id));
+        }
+    };
+    // Reference = a face of the hull (outward = its normal); incident = the triangle.
+    auto hullFaceReference = [&](uint32_t face) noexcept {
+        const cyskalyr::Vec3 faceN{sat.planeX[face], sat.planeY[face], sat.planeZ[face]};
+        m.pointCount = 0;
+        m.normal = fpm::normalizeOr(rot * faceN, cyskalyr::Vec3::unitZ(), 1e-6f);
+        const float faceOff = sat.planeD[face];
+        const ClipVert* res = nullptr;
+        const int cnt = hullFacePolygon(hull, face, facePoly);
+        const int resCnt = (cnt >= 3) ? clipAgainstReference(facePoly, cnt, faceN, triPoly, 3, bufA, bufB, &res) : 0;
+        const uint32_t triSide = (cyskalyr::dot(triN, faceN) <= 0.0f) ? 0u : 1u;
+        const uint32_t faces = (fold6(face) << 6) | triSide;
+        for (int r = 0; r < resCnt; ++r) {
+            const float sep = cyskalyr::dot(faceN, res[r].p) - faceOff;
+            if (sep > specDist) continue;
+            pushPoint(m, toWorld(res[r].p - faceN * sep), toWorld(res[r].p), sep, makeFeature(kFeatPolyRefA, faces, res[r].id));
+        }
+    };
+
+    // A contact is returned only when two points of the shapes witness it, as for two hulls: a point of a face
+    // manifold is at the distance of its separation from the other shape, the two points of an edge contact are
+    // on the shapes. When none is within the reach the edges were looked at with, the general path decides.
+    const float witnessReach = (cyskalyr::max)(specDist, -(cyskalyr::max)(bestFaceSep, edgeFound ? edgeSep : bestFaceSep)) + 1e-3f; // cm
+    auto witnessed = [&]() noexcept {
+        for (uint8_t i = 0; i < m.pointCount; ++i) {
+            if (cyskalyr::abs(m.points[i].separation) <= witnessReach) return true;
+        }
+        return false;
+    };
+
+    if (!(edgeFound && edgeSep > bestFaceSep)) {
+        // A face is the best axis: the place of the contact, unless the faces do not overlap seen along the axis.
+        // The plane of the triangle is preferred to a face of the hull that is hardly better (0.1 cm): that face
+        // is tried next. Else the shapes face each other by a vertex or an edge, which the general path measures
+        // exactly.
+        if (hullFaceSep > planeSep + 1e-1f) { // cm
+            hullFaceReference(hullFace);
+        } else {
+            triangleReference(planeAxis, planeAxis);
+            if (!witnessed() && hullFaceSep > planeSep) hullFaceReference(hullFace);
+        }
+        if (!witnessed()) return -1;
+        out = m;
+        return 1;
+    }
+    // A cross product of edges is the best axis. As the general path does with the direction of a contact: the
+    // triangle, or the face of the hull most turned along the axis, carries the manifold when it is within 45
+    // degrees, which keeps the same face from one step to the next while the hull rocks between that face and
+    // its edge. Else, or when the faces do not overlap, the single point of the two edges.
+    {
+        constexpr float kMinAlign = 0.7f;
+        constexpr float kRefBias = 0.02f;
+        uint32_t faceOfHull = 0;
+        float alignHull = -std::numeric_limits<float>::max();
+        for (uint32_t f = 0; f < fc; ++f) {
+            const float along = (sat.planeX[f] * edgeAxis.x + sat.planeY[f] * edgeAxis.y) + sat.planeZ[f] * edgeAxis.z;
+            if (along > alignHull) {
+                alignHull = along;
+                faceOfHull = f;
+            }
+        }
+        const float alongTri = cyskalyr::dot(triN, edgeAxis);
+        const float alignTri = cyskalyr::abs(alongTri);
+        const bool refOnHull = alignHull > alignTri + kRefBias;
+        if ((refOnHull ? alignHull : alignTri) >= kMinAlign) {
+            if (refOnHull) {
+                hullFaceReference(faceOfHull);
+            } else {
+                triangleReference(alongTri >= 0.0f ? triN : -triN, edgeAxis);
+            }
+        }
+        if (!witnessed() && !edgeContact(m, witnessReach)) return -1;
+    }
+    out = m;
+    return 1;
+}
+
 bool collideConvexTriangle(
     const Shape& convex,
     const cyskalyr::RigidTransform& tfC,
@@ -2068,7 +3429,7 @@ bool collideConvexTriangle(
     const cyskalyr::Vec3& w0 = w[0];
     const cyskalyr::Vec3& w1 = w[1];
     const cyskalyr::Vec3& w2 = w[2];
-    const cyskalyr::Vec3 triNormal = cyskalyr::normalizeOr(cyskalyr::cross(w1 - w0, w2 - w0), cyskalyr::Vec3::zero(), 1e-6f);
+    const cyskalyr::Vec3 triNormal = fpm::normalizeOr(cyskalyr::cross(w1 - w0, w2 - w0), cyskalyr::Vec3::zero(), 1e-6f);
     if (cyskalyr::lengthSquared(triNormal) <= 1e-12f) {
         return false;
     }
@@ -2118,8 +3479,16 @@ bool collideConvexTriangle(
         int res = -1;
         if (convex.type() == ShapeType::Capsule) {
             res = collideCapsuleTriangle(static_cast<const CapsuleShape&>(convex), tfC, w, specDist, m);
+        } else if (convex.type() == ShapeType::ConvexHull) {
+            const auto& hull = static_cast<const ConvexHullShape&>(convex);
+            if (const ConvexHullShape::SatData* sat = hull.satData()) {
+                res = collideHullTriangle(hull, *sat, tfC, w, specDist, m);
+            }
         }
         if (res < 0) {
+            if (orientedBoundsApartFromTriangle(convex, tfC, w, specDist)) {
+                return false;
+            }
             ConvexView va{};
             va.shape = &convex;
             va.tf = tfC;
@@ -2203,7 +3572,8 @@ void collideRecursive(
     const cyskalyr::RigidTransform& tfB,
     float specDist,
     uint32_t ctx,
-    std::vector<ContactManifold>& outManifolds) {
+    std::vector<ContactManifold>& outManifolds,
+    uint32_t* pairCache = nullptr) {
     // 1. Compound decomposition. Children are culled by AABB first; contact local points are converted back
     //    to the BODY frame after the recursion (the solver rotates them with the body rotation), and the child
     //    index is mixed into the feature ids so sibling children never share a warm-start slot.
@@ -2249,8 +3619,11 @@ void collideRecursive(
     // 2. Convex vs Convex
     if (shapeA.isConvex() && shapeB.isConvex()) {
         ContactManifold m{};
-        if (collideConvexPair(shapeA, tfA, shapeB, tfB, specDist, m)) {
-            finalizeLocalPoints(m, tfA, tfB);
+        bool localPointsSet = false;
+        if (collideConvexPair(shapeA, tfA, shapeB, tfB, specDist, m, pairCache, &localPointsSet)) {
+            if (!localPointsSet) {
+                finalizeLocalPoints(m, tfA, tfB);
+            }
             applyContext(m, ctx);
             outManifolds.push_back(m);
         }
@@ -2410,33 +3783,14 @@ void collideShapes(
     const cyskalyr::RigidTransform& tfB,
     float specDist,
     std::vector<ContactManifold>& outManifolds,
-    uint8_t& separatingAxisCache) {
-    const bool boxes = shapeA.type() == ShapeType::Box && shapeB.type() == ShapeType::Box;
-    if (!boxes) {
+    uint32_t& separatingAxisCache) {
+    // Two convex shapes give one manifold at most: no feature id to make unique, and the cache is theirs (two
+    // boxes keep the axis that separated them, other shapes the direction).
+    if (shapeA.isConvex() && shapeB.isConvex()) {
+        collideRecursive(shapeA, tfA, shapeB, tfB, specDist, 0u, outManifolds, &separatingAxisCache);
+    } else {
         collideShapes(shapeA, tfA, shapeB, tfB, specDist, outManifolds);
-        return;
     }
-    const auto& boxA = static_cast<const BoxShape&>(shapeA);
-    const auto& boxB = static_cast<const BoxShape&>(shapeB);
-    // collideBoxBox rejects the pair as soon as one axis separates it by more than specDist, whatever the axis:
-    // the axis that did last time usually still does (Gregorius' SAT cache), and testing it first gives the same
-    // answer as the full test.
-    const uint8_t cached = separatingAxisCache;
-    if (cached >= 1u && cached <= 15u && boxBoxAxisSeparation(boxA, tfA, boxB, tfB, cached - 1) > specDist) {
-        return;
-    }
-    const size_t start = outManifolds.size();
-    collideShapes(shapeA, tfA, shapeB, tfB, specDist, outManifolds);
-    uint8_t axis = 0;
-    if (outManifolds.size() == start) {
-        for (int k = 0; k < 15; ++k) {
-            if (boxBoxAxisSeparation(boxA, tfA, boxB, tfB, k) > specDist) {
-                axis = static_cast<uint8_t>(k + 1);
-                break;
-            }
-        }
-    }
-    separatingAxisCache = axis;
 }
 
 } // namespace cyphys

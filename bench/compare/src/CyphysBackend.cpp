@@ -65,7 +65,7 @@ public:
     std::string description() const override {
         std::ostringstream s;
         s << "Cyphys " << cyphys::versionString() << " (TGS Soft, f64 positions, deterministic="
-          << (CYPHYS_DETERMINISTIC ? "on /fp:strict" : "off") << ", SIMD "
+          << (CYPHYS_DETERMINISTIC ? "on" : "off, cyskalyr::fast") << ", SIMD "
           << cyphys::backendName(simd_ == cyphys::CpuBackend::automatic ? cyphys::resolveBackend() : simd_) << ")";
         return s.str();
     }

@@ -37,6 +37,13 @@ void check(bool cond, const char* expr, int line) {
 
 constexpr float kDt = 1.0f / 60.0f;
 constexpr double kPositionTolerance = 0.01; // cm
+// The cubes of the stack are dropped exactly one over the other: in exact arithmetic they never leave the vertical
+// axis. Their sideways position is rounding alone, amplified by the solver (up to 0.11 cm in the reference), and
+// it follows the last bits of the contact points: the box against box test computed in the frame of a box (after
+// 0.4.0) gives other last bits than the world-frame one of the reference, and a drift of the same size (0.12 cm,
+// 0.06 cm away from the reference). It is compared within twice the drift of the reference, still far below
+// what a unit or axis error does. The heights, which gravity and the contacts decide, keep the 0.01 cm.
+constexpr double kStackLateralTolerance = 0.25; // cm
 constexpr double kSpeedTolerance = 0.01;    // cm/s
 constexpr double kAxisTolerance = 1e-5;     // unit vectors
 
@@ -128,21 +135,26 @@ void testStack() {
     for (int i = 0; i < 5; ++i) {
         cubes.push_back(addBox(world, {50.0f, 50.0f, 50.0f}, {0.0, 0.0, 50.0 + 102.0 * i}, true, 1.0f, 0.7f));
     }
-    Deviation dev;
+    Deviation height;
+    Deviation lateral;
+    double drift = 0.0;
     int sample = 0;
     for (int f = 1; f <= 120; ++f) {
         world.step(kDt);
         if (f % 20 != 0) continue;
         for (size_t k = 0; k < cubes.size(); ++k) {
             const cyskalyr::DVec3 p = world.getBodyTransform(cubes[k]).translation;
-            dev.add(p.x, kStackReference[sample][3 * k + 0]);
-            dev.add(p.y, kStackReference[sample][3 * k + 1]);
-            dev.add(p.z, kStackReference[sample][3 * k + 2]);
+            lateral.add(p.x, kStackReference[sample][3 * k + 0]);
+            lateral.add(p.y, kStackReference[sample][3 * k + 1]);
+            height.add(p.z, kStackReference[sample][3 * k + 2]);
+            drift = std::fmax(drift, std::fmax(std::fabs(p.x), std::fabs(p.y)));
         }
         ++sample;
     }
-    std::printf("stack: worst position deviation %.3g cm\n", dev.worst);
-    CHECK(dev.worst <= kPositionTolerance);
+    std::printf("stack: worst height deviation %.3g cm, lateral %.3g cm (drift from the axis %.3g cm)\n", height.worst,
+                lateral.worst, drift);
+    CHECK(height.worst <= kPositionTolerance);
+    CHECK(lateral.worst <= kStackLateralTolerance);
 }
 
 // 2. Hinge pendulum: 1 m arm released horizontal, hinge about the right axis, 120 frames.

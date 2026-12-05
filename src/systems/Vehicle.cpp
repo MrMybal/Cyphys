@@ -2,6 +2,7 @@
 #include "cyphys/systems/Vehicle.h"
 
 #include <cmath>
+#include <utility>
 
 namespace cyphys {
 
@@ -177,7 +178,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         ws.brakeImpulse = 0.0f;
     }
     if (brakeAmt > 0.0f) {
-        const auto& bodies = world_.bodies();
+        const auto& bodies = std::as_const(world_).bodies();
         const uint32_t ci = desc_.chassisBody.index;
         const float invMass = bodies.invMass[ci];
         if (invMass > 0.0f) {

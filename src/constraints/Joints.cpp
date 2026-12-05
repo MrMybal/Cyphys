@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/world/PhysicsWorld.h"
+#include "core/FpMode.h"
 
 #include <algorithm>
 #include <bit>
@@ -14,9 +15,12 @@ constexpr uint32_t kMotorRowMask = (7u << 6) | (7u << 15);
 
 // Signed rotation vector of qFrameB relative to qFrameA, expressed in frame A's local axes.
 cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskalyr::Quat& qFrameB) noexcept {
-    const cyskalyr::Quat qRel = cyskalyr::normalizeOr(cyskalyr::conjugate(qFrameA) * qFrameB, cyskalyr::Quat::identity(), 1e-6f);
+    const cyskalyr::Quat qRel = fpm::normalizeOr(fpm::multiply(cyskalyr::conjugate(qFrameA), qFrameB), cyskalyr::Quat::identity(), 1e-6f);
     return cyskalyr::rotationVector(qRel); // shortest way
 }
+
+/// The motion of a static or kinematic side of a joint: no displacement since the beginning of the step.
+const SolverBodyMotion kRestMotion{};
 
 inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const cyskalyr::Vec3& n, const cyskalyr::Vec3& jA, const cyskalyr::Vec3& jB) noexcept {
     const float k = (A.invMass + B.invMass) * cyskalyr::dot(n, n) + cyskalyr::dot(jA, A.invI * jA) + cyskalyr::dot(jB, B.invI * jB);
@@ -44,7 +48,7 @@ inline cyskalyr::Mat3 pointMatrix(const SolverBody& A, const SolverBody& B, cons
     const float m = A.invMass + B.invMass;
     const cyskalyr::Mat3 sA = skewMatrix(rA);
     const cyskalyr::Mat3 sB = skewMatrix(rB);
-    return cyskalyr::Mat3::fromScale(cyskalyr::Vec3{m, m, m}) - sA * A.invI * sA - sB * B.invI * sB;
+    return cyskalyr::Mat3::fromScale(cyskalyr::Vec3{m, m, m}) - sA * A.invI.toMat3() * sA - sB * B.invI.toMat3() * sB;
 }
 
 } // namespace
@@ -227,6 +231,7 @@ void JointManager::prepareSubset(const IslandSolveContext& ctx, const uint32_t* 
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];
         cache.prepared = false;
+        cache.poseFresh = false;
         const JointSlot& s = slots_[si];
         if (!s.alive || s.broken) continue;
         prepareJoint(s, cache, ctx);
@@ -240,7 +245,11 @@ void JointManager::warmStartSubset(const IslandSolveContext& ctx, const uint32_t
         const uint32_t si = activePairToSlot_[ci];
         JointCache& cache = caches_[si];
         if (!cache.prepared) continue;
-        refreshJoint(slots_[si], cache);
+        // Poses only change in the position integration, which refreshSubset follows: from the second substep on
+        // the cache is already that of the current poses, and computing it again would give the same values.
+        if (!cache.poseFresh) {
+            refreshJoint(slots_[si], cache);
+        }
         if (ctx.warmStarting) {
             warmStartJoint(cache);
         }
@@ -268,6 +277,7 @@ void JointManager::refreshSubset(const IslandSolveContext& ctx, const uint32_t* 
         // Called right after the biased iterations of a substep: record the substep load for break evaluation.
         accumulateJointLoad(cache, ctx.invH);
         refreshJoint(slots_[si], cache);
+        cache.poseFresh = true;
     }
 }
 
@@ -327,6 +337,8 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     };
     c.a = bind(iA, dynA, c.proxyA);
     c.b = bind(iB, dynB, c.proxyB);
+    c.motionA = dynA ? ctx.motions + ctx.bodyToLocal[iA] : &kRestMotion;
+    c.motionB = dynB ? ctx.motions + ctx.bodyToLocal[iB] : &kRestMotion;
 
     const cyskalyr::Quat qA = bodies.rotationAt(iA);
     const cyskalyr::Quat qB = bodies.rotationAt(iB);
@@ -339,7 +351,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     c.deltaCenter = cyskalyr::Vec3(centerB - centerA);
     c.qFA0 = cyskalyr::normalizeOr(qA * desc.localFrameA.rotation, cyskalyr::Quat::identity(), 1e-6f);
     c.qFB0 = cyskalyr::normalizeOr(qB * desc.localFrameB.rotation, cyskalyr::Quat::identity(), 1e-6f);
-    c.sumInvI = c.a->invI + c.b->invI;
+    c.sumInvI = c.a->invI.toMat3() + c.b->invI.toMat3();
 
     const float h = ctx.h;
     const float maxHertz = 0.25f * ctx.invH;
@@ -348,6 +360,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
 
     // Active rows (depend on the description only).
     uint32_t mask = 0;
+    c.type = desc.type;
     c.usePoint = false;
     c.angBlock = 0;
     auto setRow = [&](uint32_t r, RowKind kind, float target = 0.0f, float maxImpulse = 0.0f) {
@@ -481,10 +494,12 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
     const JointDesc& desc = slot.desc;
     const SolverBody& A = *c.a;
     const SolverBody& B = *c.b;
+    const SolverBodyMotion& motionA = *c.motionA;
+    const SolverBodyMotion& motionB = *c.motionB;
 
-    c.rA = cyskalyr::rotate(A.dq, c.r0A);
-    c.rB = cyskalyr::rotate(B.dq, c.r0B);
-    c.d = c.deltaCenter + (B.dp - A.dp) + (c.rB - c.rA);
+    c.rA = fpm::rotate(motionA.dq, c.r0A);
+    c.rB = fpm::rotate(motionB.dq, c.r0B);
+    c.d = c.deltaCenter + (motionB.dp - motionA.dp) + (c.rB - c.rA);
 
     if (c.usePoint) {
         c.pointKinv = InertiaTensor::invert(pointMatrix(A, B, c.rA, c.rB));
@@ -509,10 +524,10 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
     };
     auto has = [&](uint32_t r) noexcept { return (c.rowMask & (1u << r)) != 0; };
 
-    if (desc.type == JointType::Point) {
+    if (c.type == JointType::Point) {
         return;
     }
-    if (desc.type == JointType::Distance) {
+    if (c.type == JointType::Distance) {
         const float len = cyskalyr::length(c.d);
         const cyskalyr::Vec3 u = (len > kLengthEpsilon) ? (c.d * (1.0f / len)) : cyskalyr::Vec3::unitZ();
         if (has(kRowLinUpper)) {
@@ -524,12 +539,12 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         return;
     }
 
-    const cyskalyr::Quat qFA = cyskalyr::normalizeOr(A.dq * c.qFA0, cyskalyr::Quat::identity(), 1e-6f);
-    const cyskalyr::Quat qFB = cyskalyr::normalizeOr(B.dq * c.qFB0, cyskalyr::Quat::identity(), 1e-6f);
+    const cyskalyr::Quat qFA = fpm::normalizeOr(fpm::multiply(motionA.dq, c.qFA0), cyskalyr::Quat::identity(), 1e-6f);
+    const cyskalyr::Quat qFB = fpm::normalizeOr(fpm::multiply(motionB.dq, c.qFB0), cyskalyr::Quat::identity(), 1e-6f);
     c.frameA = cyskalyr::Mat3::fromQuat(qFA);
     const cyskalyr::Vec3 angles = computeRelativeAngles(qFA, qFB);
 
-    switch (desc.type) {
+    switch (c.type) {
     case JointType::Fixed:
         c.angC = c.frameA * angles;
         break;
@@ -573,13 +588,13 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         break;
     }
     case JointType::ConeTwist: {
-        cyskalyr::Quat qRel = cyskalyr::normalizeOr(cyskalyr::conjugate(qFA) * qFB, cyskalyr::Quat::identity(), 1e-6f);
+        cyskalyr::Quat qRel = fpm::normalizeOr(fpm::multiply(cyskalyr::conjugate(qFA), qFB), cyskalyr::Quat::identity(), 1e-6f);
         if (qRel.w < 0.0f) qRel = -qRel;
         const cyskalyr::SwingTwist parts = cyskalyr::swingTwist(qRel, cyskalyr::Vec3::unitX());
         const cyskalyr::Quat qSwing = parts.swing;
         cyskalyr::Quat qTwist = parts.twist;
         if (qTwist.w < 0.0f) qTwist = -qTwist;
-        const float twist = 2.0f * cyskalyr::atan2(qTwist.x, qTwist.w);
+        const float twist = 2.0f * fpm::atan2(qTwist.x, qTwist.w);
         const cyskalyr::Vec3 twistAxis = c.frameA.c0;
         setAngRow(kRowAng, twistAxis, twist - desc.twistLowerLimit, 1.0f);
         setAngRow(kRowAngUpper, twistAxis, desc.twistUpperLimit - twist, -1.0f);
@@ -604,7 +619,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         }
 
         if (c.useDrive) {
-            const cyskalyr::Quat qTarget = cyskalyr::normalizeOr(qFA * desc.targetRelativeRotation, cyskalyr::Quat::identity(), 1e-6f);
+            const cyskalyr::Quat qTarget = fpm::normalizeOr(fpm::multiply(qFA, desc.targetRelativeRotation), cyskalyr::Quat::identity(), 1e-6f);
             c.driveFrame = cyskalyr::Mat3::fromQuat(qTarget);
             const cyskalyr::Vec3 err = computeRelativeAngles(qTarget, qFB);
             for (int ax = 0; ax < 3; ++ax) {

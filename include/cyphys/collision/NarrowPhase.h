@@ -49,7 +49,8 @@ struct ContactManifold {
 };
 
 /// Generates contact manifold(s) between shapeA and shapeB in island-local coordinates.
-/// Supports analytical primitives, Box-Box SAT+clipping, GJK+EPA for general convexes,
+/// Supports analytical primitives (box against capsule included), separating axes with face clipping for two
+/// boxes, two convex hulls and a box or a hull against a triangle, GJK+EPA for the other convex pairs,
 /// CompoundShape, HeightFieldShape, and TriangleMeshShape with anti-ghost active-edge filtering.
 void collideShapes(
     const Shape& shapeA,
@@ -59,9 +60,10 @@ void collideShapes(
     float speculativeDistance,
     std::vector<ContactManifold>& outManifolds);
 
-/// Same as above, with a separating-axis cache for the pair: one byte the caller keeps between steps (0 for a
-/// new pair). When the axis that separated two boxes last time still separates them by more than the
-/// speculative distance, the pair is rejected without the full test; the result is the same as without it.
+/// Same as above, with a separating-axis cache for the pair: one word the caller keeps between steps (0 for a
+/// new pair). When the axis that separated two boxes last time, or the direction that separated two other convex
+/// shapes, still separates them by more than the speculative distance, the pair is rejected without the full
+/// test; the result is the same as without it.
 void collideShapes(
     const Shape& shapeA,
     const cyskalyr::RigidTransform& tfA,
@@ -69,6 +71,6 @@ void collideShapes(
     const cyskalyr::RigidTransform& tfB,
     float speculativeDistance,
     std::vector<ContactManifold>& outManifolds,
-    uint8_t& separatingAxisCache);
+    uint32_t& separatingAxisCache);
 
 } // namespace cyphys

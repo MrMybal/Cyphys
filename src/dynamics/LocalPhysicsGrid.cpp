@@ -1,6 +1,8 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
 
+#include <utility>
+
 namespace cyphys {
 
 LocalPhysicsGrid::LocalPhysicsGrid(const LocalGridConfig& config)
@@ -87,7 +89,7 @@ BodyId LocalPhysicsGrid::transferBodyToWorld(BodyId localBodyId, PhysicsWorld& g
     if (!localWorld_.isBodyValid(localBodyId)) {
         return BodyId::invalid();
     }
-    const auto& src = localWorld_.bodies();
+    const auto& src = std::as_const(localWorld_).bodies();
     const uint32_t idx = localBodyId.index;
     const cyskalyr::WorldRigidTransform localTf{src.positionAt(idx), src.rotationAt(idx)};
     const cyskalyr::Vec3 localVel = src.linearVelocityAt(idx);
@@ -120,7 +122,7 @@ BodyId LocalPhysicsGrid::transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld
     if (!globalWorld.isBodyValid(globalBodyId)) {
         return BodyId::invalid();
     }
-    const auto& src = globalWorld.bodies();
+    const auto& src = std::as_const(globalWorld).bodies();
     const uint32_t idx = globalBodyId.index;
     const cyskalyr::WorldRigidTransform worldTf{src.positionAt(idx), src.rotationAt(idx)};
     const cyskalyr::Vec3 worldVel = src.linearVelocityAt(idx);

@@ -1,6 +1,7 @@
 // Regression tests for the Dynamics fixes from the 2026-11 code audit.
 #include "cyphys/Cyphys.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -357,7 +358,7 @@ void testVariableDtWarmStart() {
     CHECK(maxDz < 0.5);
 }
 
-// 5b. Warm-start table: grows instead of dropping impulses, evicts stale entries.
+// 5b. Warm-start cache: keeps every impulse whatever the contact count, evicts stale entries.
 void testWarmTableGrowth() {
     BodyStorage storage(12000);
     BodyDesc floor;
@@ -365,7 +366,7 @@ void testWarmTableGrowth() {
     floor.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{100.0f, 100.0f, 100.0f});
     const BodyId floorId = storage.allocate(floor);
     auto sphere = std::make_shared<SphereShape>(50.0f);
-    constexpr uint32_t kBodies = 10000; // 10000 points > 16384 / 2: the initial table must grow
+    constexpr uint32_t kBodies = 10000;
     std::vector<ContactManifold> manifolds;
     manifolds.reserve(kBodies);
     for (uint32_t i = 0; i < kBodies; ++i) {
@@ -396,10 +397,10 @@ void testWarmTableGrowth() {
         const size_t count = builder.build(storage, manifolds, noPairs, islands);
         solver.solveIslands(storage, manifolds, islands, count, cyskalyr::Vec3{0.0f, 0.0f, -981.0f}, kDt, stepIndex, settings, js);
     }
-    std::printf("  warm table: entries=%zu capacity %zu -> %zu\n", solver.warmStartEntryCount(), initialCapacity,
+    std::printf("  warm cache: entries=%zu capacity %zu -> %zu\n", solver.warmStartEntryCount(), initialCapacity,
                 solver.warmStartCapacity());
     CHECK(solver.warmStartEntryCount() == kBodies);
-    CHECK(solver.warmStartCapacity() >= 2 * kBodies);
+    CHECK(solver.warmStartCapacity() >= kBodies);
     // Warm-started impulses are found again (resting sphere: impulse ~ m g h per substep).
     const float expected = (1.0f / storage.invMass[manifolds[0].indexB]) * 981.0f * kDt / 4.0f;
     CHECK(std::fabs(manifolds[0].points[0].normalImpulse - expected) < 0.25f * expected);
@@ -408,7 +409,7 @@ void testWarmTableGrowth() {
     manifolds.resize(10);
     const size_t count = builder.build(storage, manifolds, noPairs, islands);
     solver.solveIslands(storage, manifolds, islands, count, cyskalyr::Vec3{0.0f, 0.0f, -981.0f}, kDt, 64, settings, js);
-    std::printf("  warm table after eviction: entries=%zu\n", solver.warmStartEntryCount());
+    std::printf("  warm cache after eviction: entries=%zu\n", solver.warmStartEntryCount());
     CHECK(solver.warmStartEntryCount() == 10);
 }
 
@@ -760,7 +761,56 @@ void testRotatingGrid() {
 
 } // namespace
 
+// ---------------------------------------------------------------------------------------------------------------
+// Solver body: the inverse inertia on six numbers
+
+void testSymmetricInertia() {
+    // A solver body is one cache line, its motion another.
+    CHECK(sizeof(SolverBody) == 64);
+    CHECK(alignof(SolverBody) == 64);
+    CHECK(sizeof(SolverBodyMotion) == 64);
+
+    uint32_t state = 0x1234567u;
+    auto next = [&state](float lo, float hi) noexcept {
+        state = state * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(state >> 8) / 16777216.0f);
+    };
+    float worstAsymmetry = 0.0f;
+    float worstError = 0.0f;
+    bool sameBits = true;
+    bool exactlySymmetric = true;
+    for (int i = 0; i < 2000; ++i) {
+        // The world inverse inertia of a box in a random orientation, as BodyStorage computes it.
+        const cyskalyr::Vec3 axis{next(-1.0f, 1.0f), next(-1.0f, 1.0f), next(0.1f, 1.0f)};
+        const cyskalyr::Quat q = cyskalyr::Quat::fromAxisAngle(cyskalyr::normalize(axis), next(-3.0f, 3.0f));
+        const cyskalyr::Mat3 local = InertiaTensor::box(next(1.0f, 500.0f), {next(5.0f, 80.0f), next(5.0f, 80.0f), next(5.0f, 80.0f)}).inverse();
+        const cyskalyr::Mat3 world = InertiaTensor::rotateInvInertia(cyskalyr::Mat3::fromQuat(q), local);
+        const float scale = (std::max)({std::fabs(world.c0.x), std::fabs(world.c1.y), std::fabs(world.c2.z)});
+        worstAsymmetry = (std::max)({worstAsymmetry, std::fabs(world.c0.y - world.c1.x) / scale,
+                                     std::fabs(world.c0.z - world.c2.x) / scale, std::fabs(world.c1.z - world.c2.y) / scale});
+
+        const SymMat3 sym = SymMat3::fromUpper(world);
+        const cyskalyr::Mat3 full = sym.toMat3();
+        exactlySymmetric = exactlySymmetric && full.c0.y == full.c1.x && full.c0.z == full.c2.x && full.c1.z == full.c2.y;
+        exactlySymmetric = exactlySymmetric && full.c0.x == world.c0.x && full.c1.y == world.c1.y && full.c2.z == world.c2.z;
+        const cyskalyr::Vec3 v{next(-50.0f, 50.0f), next(-50.0f, 50.0f), next(-50.0f, 50.0f)};
+        const cyskalyr::Vec3 a = sym * v;
+        const cyskalyr::Vec3 b = full * v;
+        sameBits = sameBits && a.x == b.x && a.y == b.y && a.z == b.z;
+        const cyskalyr::Vec3 c = world * v;
+        worstError = (std::max)(worstError, cyskalyr::length(a - c) / (scale * cyskalyr::length(v)));
+    }
+    std::printf("  symmetric inertia: asymmetry of R I R^T %.2e, error of the six numbers %.2e (relative)\n",
+                static_cast<double>(worstAsymmetry), static_cast<double>(worstError));
+    CHECK(exactlySymmetric);
+    CHECK(sameBits);           // the six numbers times a vector: the operations of Mat3 times a vector
+    CHECK(worstAsymmetry < 1e-5f);
+    CHECK(worstError < 1e-5f); // dropping the terms under the diagonal moves a product by rounding only
+}
+
 int main() {
+    std::printf("[solver body]\n");
+    testSymmetricInertia();
     std::printf("[restitution]\n");
     testRestitution();
     testSpeculativeLanding();

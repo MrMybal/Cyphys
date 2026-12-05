@@ -4,7 +4,7 @@
 
 | CMake Target | Responsibility | Dependencies |
 | --- | --- | --- |
-| `Cyphys::Runtime` | SoA rigid bodies, lock-free `ReadSnapshot`, `WorkStealingJobSystem`, LWC double DBVT broad-phase, analytical + GJK/EPA + SAT narrow-phase, TGS Soft solver, CCD TOI cast, Joints, `LocalPhysicsGrid`, Character/Ragdoll/Vehicle/XPBD/Destruction, SIMD kernels (`src/simd/`). | C++20 STL only |
+| `Cyphys::Runtime` | SoA rigid bodies, lock-free `ReadSnapshot`, `WorkStealingJobSystem`, LWC double DBVT broad-phase, analytical + GJK/EPA + SAT narrow-phase, TGS Soft solver, CCD TOI cast, Joints, `LocalPhysicsGrid`, Character/Ragdoll/Vehicle/XPBD/Destruction. | C++20 STL only |
 | `Cyphys::Cook` | Deterministic 3D Quickhull + convex decomposition + Mirtich exact inertia (`ConvexCooker`), SAH BVH2 → BVH4/BVH8 + active-edge flagging (`BvhCooker`), portable `.cyphys` codec (`BinaryCodec`). | `Cyphys::Runtime` |
 | `Cyphys::CyprismeBridge` *(opt-in)* | Extracts collision/visibility geometry from `CyprismeAsset`, cooks Cyphys shapes, reads/writes `.cyphys` blobs in `.cyprisme` `UserChunks` (`CPHS`/`CPHC`/`CPHV`). | `Cyphys::Cook`, `Cyprisme::Runtime` |
 | `Cyphys::Cyphys` | Umbrella interface target combining `Runtime` + `Cook`. | — |

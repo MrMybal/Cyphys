@@ -32,13 +32,13 @@ Create a `PhysicsWorld`, add bodies and advance the simulation with a fixed time
 
 Cyphys uses Cyngine's frame and unit, like every Cyngine library: +X forward, +Y right, +Z up (left-handed), 1 unit = 1 cm. Masses are in kg and times in s, so velocities are in cm/s, gravity is (0, 0, -981) cm/s², forces are in kg·cm/s² (1 N = 100), torques in kg·cm²/s² (1 N·m = 10⁴), moments of inertia in kg·cm² and densities in kg/cm³ (water: 10⁻³). `cyphys/core/Units.h` lists every derived unit.
 
-Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed timestep; it is not a guarantee across all architectures and compilers.
+Determinism requires `CYPHYS_DETERMINISTIC=ON`, identical inputs and a fixed timestep; it is not a guarantee across all architectures and compilers. `CYPHYS_DETERMINISTIC=OFF` keeps the same compiler options and runs the hot paths on CySkalyr's `cyskalyr::fast` functions: faster, and the same from run to run and for every thread count on one build, but not bit-exact across builds or machines ([docs/Determinism.md](docs/Determinism.md)).
 
 ---
 
 ## Installation
 
-Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.11.1 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CyInsightLib headers are reused from the host or an installed package, otherwise fetched from its [public repository](https://github.com/MrMybal/CyInsightLib) at a pinned revision (0.1.1) (also when tracing is OFF).
+Prerequisites: a C++20 compiler, CMake 3.24 or later and, on Windows, Visual Studio 2022 with C++ tools. Runtime and Cook build on [CySkalyr](https://github.com/MrMybal/CySkalyr) 0.12.0 (Cyngine's maths) and [CySokl](https://github.com/MrMybal/CySokl) 0.3.1 (its foundation library). CMake finds them, in this order, in `CYPHYS_CYSKALYR_PREFIX` (one prefix holding both), in `CySkalyr_DIR` / `CMAKE_PREFIX_PATH`, or in the install prefixes of sibling `CySkalyr/` and `CySokl/` checkouts (`build/install`, `install-shared`, `install-linux`...). CyInsightLib headers are reused from the host or an installed package, otherwise fetched from its [public repository](https://github.com/MrMybal/CyInsightLib) at a pinned revision (0.1.1) (also when tracing is OFF).
 
 ```sh
 git clone https://github.com/MrMybal/Cyphys.git
@@ -48,6 +48,8 @@ cmake --build --preset windows-x64-tests --parallel
 ctest --test-dir build/windows-x64-tests -C Release --output-on-failure
 cmake --install build/windows-x64-tests --config Release --prefix build/install
 ```
+
+With Cyngine's Clang (clang-cl 23.1.7 and Ninja from `../CyngineCore/Toolchains`, installed by `cybuild tools install`), the presets `windows-x64-clang` (deterministic) and `windows-x64-clang-fast` (`CYPHYS_DETERMINISTIC=OFF`) build the tests the same way; their tests run with `ctest --test-dir build/windows-x64-clang`.
 
 In your consuming project:
 

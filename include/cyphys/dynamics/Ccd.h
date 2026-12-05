@@ -43,12 +43,19 @@ class CcdSystem {
 public:
     /// Performs linear TOI sweeps for all fast CCD-enabled dynamic bodies over dt.
     /// Clamps body motion to first TOI and resolves elastic/frictional impact impulses.
+    ///
+    /// `candidates`, when given, lists in increasing order the slots worth looking at (the awake bodies, see
+    /// BodyStorage::collectMoving) so that sleeping bodies cost nothing; the result is the same as without it,
+    /// a body woken by an impact being visited in its turn too. `woken` receives the slots of the sleeping
+    /// bodies an impact woke.
     void resolveFastBodies(
         BodyStorage& bodies,
         const SceneQueries& queries,
         float dt,
         const CcdSettings& settings,
-        std::vector<CcdImpact>* outImpacts = nullptr) const;
+        std::vector<CcdImpact>* outImpacts = nullptr,
+        const std::vector<uint32_t>* candidates = nullptr,
+        std::vector<uint32_t>* woken = nullptr) const;
 };
 
 } // namespace cyphys

@@ -105,6 +105,32 @@
       "cacheVariables": {
         "CYPHYS_CYSKALYR_SHARED": "ON"
       }
+    },
+    {
+      "name": "windows-x64-clang",
+      "displayName": "clang-cl 23.1.7 (Cyngine toolchain), Ninja, Release, deterministic",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-clang",
+      "environment": {
+        "PATH": "${sourceDir}/../CyngineCore/Toolchains/clang/23.1.7/Win64/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "${sourceDir}/../CyngineCore/Toolchains/clang/23.1.7/Win64/bin/clang-cl.exe",
+        "CMAKE_MAKE_PROGRAM": "${sourceDir}/../CyngineCore/Toolchains/ninja/1.13.2/Win64/ninja.exe",
+        "CYPHYS_DETERMINISTIC": "ON",
+        "CYPHYS_ENABLE_SIMD": "ON",
+        "CYPHYS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-clang-fast",
+      "displayName": "clang-cl 23.1.7, hot paths on cyskalyr::fast (not bit-exact across builds)",
+      "inherits": "windows-x64-clang",
+      "binaryDir": "${sourceDir}/build/windows-x64-clang-fast",
+      "cacheVariables": {
+        "CYPHYS_DETERMINISTIC": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -159,6 +185,14 @@
     {
       "name": "portable-shared-tests",
       "configurePreset": "portable-shared-tests"
+    },
+    {
+      "name": "windows-x64-clang",
+      "configurePreset": "windows-x64-clang"
+    },
+    {
+      "name": "windows-x64-clang-fast",
+      "configurePreset": "windows-x64-clang-fast"
     }
   ]
 }

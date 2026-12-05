@@ -78,6 +78,122 @@ ConvexHullShape::ConvexHullShape(
             }
         }
     }
+    buildSatData();
+}
+
+void ConvexHullShape::buildSatData() {
+    const size_t vc = vertices_.size();
+    const size_t fc = faces_.size();
+    if (vc < 4 || fc < 4 || vc > kSatMaxVertices || fc > kSatMaxFaces) {
+        return;
+    }
+    for (const cyskalyr::Vec3& v : vertices_) {
+        if (!cyskalyr::isFinite(v.x) || !cyskalyr::isFinite(v.y) || !cyskalyr::isFinite(v.z)) return;
+    }
+    const cyskalyr::Vec3 size = bounds_.size();
+    // A face merged from triangles up to about 2 degrees apart keeps its vertices this close to its plane.
+    const float planeTolerance = 0.05f * (size.x + size.y + size.z) + 1e-3f;
+
+    SatData data;
+    std::vector<float> offsets(fc, 0.0f);
+    // Directed edges of the face polygons, with their face: a closed surface holds each one once, with its
+    // reverse.
+    struct DirectedEdge {
+        uint32_t from;
+        uint32_t to;
+        uint32_t face;
+    };
+    std::vector<DirectedEdge> directed;
+    for (size_t f = 0; f < fc; ++f) {
+        const ConvexFace& face = faces_[f];
+        const cyskalyr::Vec3& n = face.normal;
+        const float lenSq = cyskalyr::lengthSquared(n);
+        if (!(lenSq > 0.998f && lenSq < 1.002f)) return;
+        if (face.indexCount < 3 || static_cast<size_t>(face.firstIndex) + face.indexCount > faceIndices_.size()) return;
+        float offset = -std::numeric_limits<float>::max();
+        for (const cyskalyr::Vec3& v : vertices_) {
+            offset = (cyskalyr::max)(offset, cyskalyr::dot(n, v));
+        }
+        offsets[f] = offset;
+        cyskalyr::Vec3 newell = cyskalyr::Vec3::zero();
+        for (uint32_t k = 0; k < face.indexCount; ++k) {
+            const uint32_t a = faceIndices_[face.firstIndex + k];
+            const uint32_t b = faceIndices_[face.firstIndex + (k + 1) % face.indexCount];
+            if (a >= vc || b >= vc || a == b) return;
+            if (offset - cyskalyr::dot(n, vertices_[a]) > planeTolerance) return; // polygon not in the face plane
+            newell += cyskalyr::cross(vertices_[a], vertices_[b]);
+            directed.push_back(DirectedEdge{a, b, static_cast<uint32_t>(f)});
+        }
+        if (!(cyskalyr::dot(newell, n) > 0.0f)) return; // wound the other way, or degenerate
+    }
+    const auto before = [](const DirectedEdge& x, const DirectedEdge& y) noexcept {
+        return x.from != y.from ? x.from < y.from : x.to < y.to;
+    };
+    std::sort(directed.begin(), directed.end(), before);
+    for (size_t i = 1; i < directed.size(); ++i) {
+        if (directed[i].from == directed[i - 1].from && directed[i].to == directed[i - 1].to) return;
+    }
+    std::vector<uint8_t> onFace(vc, 0);
+    for (const DirectedEdge& e : directed) {
+        const auto reverse = std::lower_bound(directed.begin(), directed.end(), DirectedEdge{e.to, e.from, 0u}, before);
+        if (reverse == directed.end() || reverse->from != e.to || reverse->to != e.from) return;
+        onFace[e.from] = 1;
+        if (e.from < e.to) {
+            data.edges.push_back(Edge{static_cast<uint16_t>(e.from), static_cast<uint16_t>(e.to),
+                                      static_cast<uint16_t>(e.face), static_cast<uint16_t>(reverse->face)});
+        }
+    }
+    for (size_t v = 0; v < vc; ++v) {
+        if (onFace[v] == 0) return; // a vertex inside the hull
+    }
+    if (data.edges.size() > kSatMaxEdges) return;
+
+    const size_t paddedV = (vc + 3) & ~size_t{3};
+    const size_t paddedF = (fc + 3) & ~size_t{3};
+    data.vertexX.resize(paddedV);
+    data.vertexY.resize(paddedV);
+    data.vertexZ.resize(paddedV);
+    for (size_t i = 0; i < paddedV; ++i) {
+        const cyskalyr::Vec3& v = vertices_[i < vc ? i : 0];
+        data.vertexX[i] = v.x;
+        data.vertexY[i] = v.y;
+        data.vertexZ[i] = v.z;
+    }
+    data.planeX.resize(paddedF);
+    data.planeY.resize(paddedF);
+    data.planeZ.resize(paddedF);
+    data.planeD.resize(paddedF);
+    for (size_t i = 0; i < paddedF; ++i) {
+        const size_t f = i < fc ? i : 0;
+        data.planeX[i] = faces_[f].normal.x;
+        data.planeY[i] = faces_[f].normal.y;
+        data.planeZ[i] = faces_[f].normal.z;
+        data.planeD[i] = offsets[f];
+    }
+    // The centre of mass, or failing that the mean of the vertices, with its distance to the nearest plane.
+    cyskalyr::Vec3 mean = cyskalyr::Vec3::zero();
+    for (const cyskalyr::Vec3& v : vertices_) {
+        mean += v;
+    }
+    mean = mean * (1.0f / static_cast<float>(vc));
+    const cyskalyr::Vec3 candidates[2] = {centerOfMass_, mean};
+    for (const cyskalyr::Vec3& c : candidates) {
+        float inner = std::numeric_limits<float>::max();
+        for (size_t f = 0; f < fc; ++f) {
+            inner = (cyskalyr::min)(inner, offsets[f] - cyskalyr::dot(faces_[f].normal, c));
+        }
+        if (inner > data.innerRadius) { // false for NaN
+            data.center = c;
+            data.innerRadius = inner;
+        }
+    }
+    if (!(data.innerRadius > 0.0f)) {
+        data.center = mean;
+        data.innerRadius = 0.0f;
+    }
+    data.vertexCount = static_cast<uint32_t>(vc);
+    data.faceCount = static_cast<uint32_t>(fc);
+    satData_ = std::move(data);
 }
 
 cyskalyr::Vec3 ConvexHullShape::support(const cyskalyr::Vec3& dir) const noexcept {

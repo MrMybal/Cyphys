@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace cyphys {
 
@@ -114,7 +115,7 @@ void CharacterController::probeGround(bool allowSnap) {
 }
 
 bool CharacterController::depenetrate() {
-    auto& bodies = world_.bodies();
+    const auto& bodies = std::as_const(world_).bodies();
     bool moved = false;
     for (uint32_t iter = 0; iter < settings_.depenetrationIterations; ++iter) {
         const cyskalyr::WorldRigidTransform tf{position_, cyskalyr::Quat::identity()};
@@ -246,7 +247,7 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const cyskalyr::Vec3&
     if (settings_.pushStrength <= 0.0f || !world_.isBodyValid(hitBody)) {
         return;
     }
-    if (world_.bodies().motionType[hitBody.index] != MotionType::Dynamic) {
+    if (std::as_const(world_).bodies().motionType[hitBody.index] != MotionType::Dynamic) {
         return;
     }
     // Never push the body the character stands on: it already carries the character (step 1 of update()),
@@ -274,7 +275,7 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
 
     // 1. Carry character with moving ground platform (kinematic or dynamic)
     if (groundState_ == GroundState::OnGround && world_.isBodyValid(groundBodyId_)) {
-        const auto mt = world_.bodies().motionType[groundBodyId_.index];
+        const auto mt = std::as_const(world_).bodies().motionType[groundBodyId_.index];
         if (mt != MotionType::Static) {
             const cyskalyr::Vec3 platV = world_.getBodyLinearVelocity(groundBodyId_);
             position_ += cyskalyr::DVec3(platV) * static_cast<double>(dt);

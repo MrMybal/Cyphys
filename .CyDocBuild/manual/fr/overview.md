@@ -7,7 +7,7 @@ order: 0
 sourceRevision: 6
 ---
 
-Cyphys 0.4.0 est une bibliothèque physique 3D en C++20 pour les jeux, moteurs et outils. Runtime et Cook reposent sur la base commune de Cyngine, CySokl 0.3.1 (types de base) et CySkalyr 0.11.1 (maths), et n'ont besoin de rien d'autre. Le rendu reste à la charge de l'application hôte.
+Cyphys 0.4.0 est une bibliothèque physique 3D en C++20 pour les jeux, moteurs et outils. Runtime et Cook reposent sur la base commune de Cyngine, CySokl 0.3.1 (types de base) et CySkalyr 0.12.0 (maths), et n'ont besoin de rien d'autre. Le rendu reste à la charge de l'application hôte.
 
 ## Commencer {#start}
 

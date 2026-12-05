@@ -88,6 +88,8 @@ endif()
 
 At the end of every `PhysicsWorld::step(dt)`, Cyphys publishes a lock-free **triple-buffered** snapshot. The physics thread never writes into the buffer the reader holds, so `Cyveyl` reads transforms without tearing and without stalling physics. Contract: a single consumer thread calls `readSnapshot()`; the returned view stays valid until that consumer calls `readSnapshot()` again. Bodies created since the last step appear in the next published snapshot.
 
+A snapshot holds every body, but a step only rewrites the entries of the bodies that changed since its buffer was last written: those that could move, those of the islands solved and those changed through the `PhysicsWorld` API. The whole buffer is rewritten when more than a quarter of the bodies can move or changed, when a body was created or destroyed, and after a call to the non-const `PhysicsWorld::bodies()`, whose writes are not tracked (to read the body arrays, use the const overload: `std::as_const(world).bodies()`). A reference to the body arrays kept across steps must not be used to move a sleeping or static body: `setBodyTransform` does it, and updates the collision proxies too.
+
 ```cpp
 #include <cyphys/world/PhysicsWorld.h>
 
