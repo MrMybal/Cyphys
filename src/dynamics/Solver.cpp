@@ -281,7 +281,12 @@ void TgsSoftSolver::warmLookup(std::vector<ContactManifold>& manifolds, float h,
     }
     warmNext_.pairCount = warmChunks_[0].pairsOut;
     warmNext_.pointCount = warmChunks_[0].pointsOut;
-    std::swap(warm_, warmNext_);
+    // Swap the storage itself: moving the aggregate constructs temporary vectors and allocates
+    // their iterator proxies in MSVC Debug on every step.
+    warm_.pairs.swap(warmNext_.pairs);
+    warm_.points.swap(warmNext_.points);
+    std::swap(warm_.pairCount, warmNext_.pairCount);
+    std::swap(warm_.pointCount, warmNext_.pointCount);
 }
 
 void TgsSoftSolver::warmWriteBack(const std::vector<ContactManifold>& manifolds, uint64_t stepIndex,

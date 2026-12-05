@@ -2,6 +2,7 @@
 #include "cyphys/dynamics/Ccd.h"
 
 #include <cmath>
+#include <optional>
 
 namespace cyphys {
 
@@ -49,8 +50,11 @@ void CcdSystem::resolveFastBodies(
 
     const uint32_t n = bodies.slotCount();
     const uint32_t maxIterations = (settings.maxToiIterations > 0u) ? settings.maxToiIterations : 1u;
-    std::vector<uint32_t> wokenHere; // allocates only if an impact wakes a body and the caller keeps no list
-    std::vector<uint32_t>& wokenSlots = woken != nullptr ? *woken : wokenHere;
+    // Even an empty vector allocates an iterator proxy in MSVC Debug. Construct the fallback
+    // only when the caller did not provide its reusable scratch list.
+    std::optional<std::vector<uint32_t>> wokenHere;
+    if (woken == nullptr) wokenHere.emplace();
+    std::vector<uint32_t>& wokenSlots = woken != nullptr ? *woken : *wokenHere;
     const size_t firstWoken = wokenSlots.size();
     const auto resolveBody = [&](uint32_t i) {
         if (!bodies.alive[i] || bodies.motionType[i] != MotionType::Dynamic) return;
