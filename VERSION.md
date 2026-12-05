@@ -1,6 +1,6 @@
-# Cyphys 0.4.0
+# Cyphys 0.5.0
 
-Source version: **0.4.0**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.5.0**. No Alpha, Beta or Stable designation is established for this version.
 
 ## Available in the source tree
 
@@ -11,7 +11,7 @@ Source version: **0.4.0**. No Alpha, Beta or Stable designation is established f
 - Optional integration with Cyprisme and a bilingual offline manual generated with CyDoc 0.2.0.
 - Optional CyInsightLib tracing of Cyphys' own code (`CYPHYS_TRACE`, OFF by default).
 
-## After 0.4.0 (not released yet)
+## Changes in 0.5.0: quantised mesh BVH, dedicated narrow-phase tests, lighter solver bodies, worlds mostly asleep
 
 - **Requires CySkalyr 0.12.0** (`find_package(CySkalyr 0.12.0)`), still with CySokl 0.3.1. CySkalyr 0.12.0 changes no result, so neither does this update; with a shared CySkalyr the library loaded is now `cyskalyr` 0.12 (its SOVERSION changed): rebuild against the new prefixes.
 - **Results change, for two reasons.** The dedicated narrow-phase tests at the end of this list (box against box, box against capsule, convex hulls) give other contacts than 0.4.0, and the solver keeps the inverse inertia of a body on six numbers (last items): of the ten scenes of `bench/compare`, every one with boxes, capsules or hulls in contact has a new state hash, still the same at each run and for 1 and 8 threads. The items before them change no result: they were checked one by one against the state hashes of 0.4.0 on those scenes, in the deterministic mode.

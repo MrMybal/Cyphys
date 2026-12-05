@@ -1,6 +1,6 @@
-# Cyphys 0.4.0
+# Cyphys 0.5.0
 
-Version des sources : **0.4.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
+Version des sources : **0.5.0**. Aucun statut Alpha, Beta ou Stable n'est établi pour cette version.
 
 ## Disponible dans les sources
 
@@ -11,7 +11,7 @@ Version des sources : **0.4.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
 - Suivi CyInsightLib optionnel du code de Cyphys (`CYPHYS_TRACE`, OFF par défaut).
 
-## Après la 0.4.0 (pas encore publié)
+## Changements de la 0.5.0 : BVH de maillage quantifié, tests dédiés de phase étroite, corps de solveur allégés, mondes surtout endormis
 
 - **Nécessite CySkalyr 0.12.0** (`find_package(CySkalyr 0.12.0)`), toujours avec CySokl 0.3.1. CySkalyr 0.12.0 ne change aucun résultat, cette mise à jour non plus ; avec un CySkalyr partagé, la bibliothèque chargée est désormais `cyskalyr` 0.12 (sa SOVERSION a changé) : reconstruisez contre les nouveaux préfixes.
 - **Les résultats changent, pour deux raisons.** Les tests dédiés de la phase étroite en fin de liste (boîte contre boîte, boîte contre capsule, enveloppes convexes) donnent d'autres contacts que la 0.4.0, et le solveur garde l'inertie inverse d'un corps sur six nombres (derniers points) : parmi les dix scènes de `bench/compare`, toutes celles où des boîtes, des capsules ou des enveloppes se touchent ont une nouvelle empreinte d'état, toujours la même à chaque exécution et pour 1 et 8 threads. Les points qui les précèdent ne changent aucun résultat : ils ont été vérifiés un par un contre les empreintes d'état de la 0.4.0 sur ces scènes, en mode déterministe.
