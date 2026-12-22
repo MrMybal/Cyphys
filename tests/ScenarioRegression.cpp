@@ -6,6 +6,7 @@
 
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/collision/TriangleMeshShape.h"
+#include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/world/PhysicsWorld.h"
 
@@ -198,6 +199,106 @@ void slotRecycledTwice() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Heavy or slender things held by a joint (B2)
+
+/// The angle, in degrees, between where an axis of the body was and where it is.
+float lean(const PhysicsWorld& world, BodyId id, const Quat& start, const Vec3& localAxis) {
+    const Vec3 now = cyskalyr::rotate(world.getBodyTransform(id).rotation, localAxis);
+    const Vec3 then = cyskalyr::rotate(start, localAxis);
+    return std::acos(cyskalyr::clamp(cyskalyr::dot(now, then), -1.0f, 1.0f)) * 57.29578f;
+}
+
+/// A gate on a vertical hinge along its left side: the hinge alone keeps it upright. The locks must hold it the same
+/// way whatever its mass: 100,000 t is a dam gate.
+void heavyGates() {
+    struct Gate { float mass; Vec3 half; };
+    const Gate gates[] = {{20.0f, {50, 5, 100}},     {200.0f, {100, 10, 100}}, {400.0f, {100, 10, 100}},
+                          {1500.0f, {250, 20, 150}}, {2.0e4f, {300, 30, 300}}, {1.0e8f, {300, 30, 300}}};
+    for (const Gate& gate : gates) {
+        PhysicsWorld world(config());
+        cyphys::JointManager joints(world);
+        const BodyId post = add(world, MotionType::Static, box(5, 5, 5), at(-gate.half.x - 10, 0, 300));
+        const BodyId door = add(world, MotionType::Dynamic, box(gate.half.x, gate.half.y, gate.half.z), at(0, 0, 300), gate.mass);
+        cyphys::JointDesc d;
+        d.type = cyphys::JointType::Hinge;
+        d.bodyA = post;
+        d.bodyB = door;
+        d.localFrameA.translation = {10, 0, 0};
+        d.localFrameB.translation = {-gate.half.x, 0, 0};
+        // The hinge turns about the X axis of its frame: that axis is set upright.
+        d.localFrameA.rotation = d.localFrameB.rotation = Quat::fromAxisAngle(Vec3::unitY(), -0.5f * cyskalyr::kPi);
+        CHECK(joints.createJoint(d).valid());
+        float worst = 0.0f;
+        for (int i = 0; i < 180; ++i) {
+            world.step(kDt);
+            worst = (std::max)(worst, lean(world, door, Quat::identity(), Vec3::unitZ()));
+        }
+        CHECK(worst < 0.5f);
+        CHECK(std::fabs(height(world, door) - 300.0) < 2.0);
+    }
+}
+
+/// The same gate on a horizontal hinge, held up by the limit of the hinge: one angular row carries the weight.
+void heavyGateOnItsLimit() {
+    for (const float mass : {2.0e4f, 1.0e8f}) {
+        PhysicsWorld world(config());
+        cyphys::JointManager joints(world);
+        const BodyId post = add(world, MotionType::Static, box(5, 5, 5), at(-310, 0, 300));
+        const BodyId door = add(world, MotionType::Dynamic, box(300, 30, 300), at(0, 0, 300), mass);
+        cyphys::JointDesc d;
+        d.type = cyphys::JointType::Hinge;
+        d.bodyA = post;
+        d.bodyB = door;
+        d.localFrameA.translation = {10, 0, 0};
+        d.localFrameB.translation = {-300, 0, 0};
+        d.localFrameA.rotation = d.localFrameB.rotation = Quat::fromAxisAngle(Vec3::unitZ(), 0.5f * cyskalyr::kPi);
+        d.enableLimits = true;
+        d.lowerLimit = -0.1f;
+        d.upperLimit = 0.1f;
+        CHECK(joints.createJoint(d).valid());
+        run(world, 180);
+        const float angle = lean(world, door, Quat::identity(), Vec3::unitX());
+        CHECK(angle > 5.0f && angle < 6.5f); // 0.1 rad is 5.7 degrees
+    }
+}
+
+/// Poles held at one end, 2 cm across and up to 20 m long: they answer a twist a million times more than a bend.
+void longPoles() {
+    const Quat turns[] = {Quat::fromAxisAngle(Vec3::unitY(), 0.5f * cyskalyr::kPi),
+                          Quat::fromAxisAngle(cyskalyr::normalize(Vec3{0.3f, 1.0f, 0.2f}), 1.2f)};
+    for (const cyphys::JointType type : {cyphys::JointType::Fixed, cyphys::JointType::Slider}) {
+        for (const float length : {200.0f, 1000.0f, 2000.0f}) {
+            for (const Quat& turn : turns) {
+                PhysicsWorld world(config());
+                cyphys::JointManager joints(world);
+                const Vec3 axis = cyskalyr::rotate(turn, Vec3::unitZ());
+                const Vec3 centre = axis * (0.5f * length + 3.0f);
+                const BodyId socket = add(world, MotionType::Static, box(1, 1, 1), at(0, 0, 1500));
+                const BodyId pole = add(world, MotionType::Dynamic, std::make_shared<cyphys::CylinderShape>(1.0f, 0.5f * length),
+                                        at(centre.x, centre.y, 1500 + centre.z, turn), 20.0f);
+                cyphys::JointDesc d;
+                d.type = type;
+                d.bodyA = socket;
+                d.bodyB = pole;
+                d.localFrameA.translation = axis * 3.0f;
+                d.localFrameB.translation = {0, 0, -0.5f * length};
+                d.localFrameB.rotation = cyskalyr::conjugate(turn);
+                d.enableLimits = type == cyphys::JointType::Slider;
+                d.lowerLimit = -1.0f;
+                d.upperLimit = 1.0f;
+                CHECK(joints.createJoint(d).valid());
+                float worst = 0.0f;
+                for (int i = 0; i < 180; ++i) {
+                    world.step(kDt);
+                    worst = (std::max)(worst, lean(world, pole, turn, Vec3::unitZ()));
+                }
+                CHECK(worst < 0.5f);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 struct Scenario {
     const char* name;
@@ -210,6 +311,9 @@ const Scenario kScenarios[] = {
     {"box floor swapped under crates", [] { swappedFloor(false); }},
     {"mesh floor swapped under crates", [] { swappedFloor(true); }},
     {"slot recycled twice", slotRecycledTwice},
+    {"heavy gates on a hinge", heavyGates},
+    {"heavy gate held by its limit", heavyGateOnItsLimit},
+    {"long poles held at one end", longPoles},
 };
 
 } // namespace

@@ -14,6 +14,7 @@ Version des sources : **0.5.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 ## Après la 0.5.0 : corrections de l'audit du 22 décembre 2026 (pas encore publié)
 
 - **B1 — Un corps créé dans l'emplacement d'un corps détruit depuis le dernier pas reçoit ses contacts.** La recherche incrémentale de paires gardait l'identifiant du corps détruit et oubliait les changements de son emplacement : le nouveau corps n'avait aucune paire tant qu'il ne sortait pas des bornes élargies de son mandataire, et tombait à travers un sol en maillage. La recherche se fait maintenant par emplacement.
+- **B2 — Les portes lourdes et les longs poteaux restent sur leur articulation (les résultats ne changent que là où le blocage était perdu).** Les deux rangées qui tiennent l'axe d'une charnière étaient abandonnées sous un déterminant fixe de 1e-12 : un portail de 2 x 2 m lâchait son axe à partir d'environ 300 kg. Le test est maintenant relatif aux termes de la matrice. Le même genre de seuil disparaît des rangées seules (limites, moteurs et entraînements angulaires, perdus au-delà de 1e12 kg.cm^2) et s'abaisse pour le blocage angulaire des articulations fixes et des glissières (un poteau de 10 m et 2 cm de diamètre était lâché). **API :** `InertiaTensor::invert` accepte ce seuil en argument optionnel.
 
 ## Changements de la 0.5.0 : BVH de maillage quantifié, tests dédiés de phase étroite, corps de solveur allégés, mondes surtout endormis
 

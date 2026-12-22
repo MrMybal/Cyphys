@@ -14,6 +14,7 @@ Source version: **0.5.0**. No Alpha, Beta or Stable designation is established f
 ## After 0.5.0: corrections of the audit of 22 December 2026 (not released yet)
 
 - **B1 — A body created into the slot of one destroyed since the last step gets its contacts.** The incremental pair search kept the identifier of the destroyed body and dropped the changes of its slot: the new body had no pair until it left the fat bounds of its proxy, and fell through a mesh floor. The search now goes by slot.
+- **B2 — Heavy doors and long poles stay on their joint (results change only where the locks were lost).** The two rows that hold the axis of a hinge were dropped below a fixed determinant of 1e-12: a gate of 2 x 2 m let go of its axis from about 300 kg. The test is now relative to the terms of the matrix. The same kind of threshold is gone from the single rows (angular limits, motors and drives, lost beyond 1e12 kg.cm^2) and lowered for the angular lock of fixed joints and sliders (a pole of 10 m and 2 cm across was let go). **API:** `InertiaTensor::invert` takes the threshold as an optional argument.
 
 ## Changes in 0.5.0: quantised mesh BVH, dedicated narrow-phase tests, lighter solver bodies, worlds mostly asleep
 

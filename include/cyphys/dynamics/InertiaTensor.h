@@ -106,8 +106,9 @@ struct InertiaTensor {
 
     /// Inverse of an inertia-like matrix, computed in f64 with a singularity test relative to the largest
     /// element, so that tiny but well-conditioned tensors (a 1 cm pebble) are inverted correctly. The zero
-    /// matrix for a singular or non-finite input.
-    [[nodiscard]] static cyskalyr::Mat3 invert(const cyskalyr::Mat3& m) noexcept {
+    /// matrix for a singular or non-finite input: a determinant that is not above `singular` times the cube of the
+    /// largest element.
+    [[nodiscard]] static cyskalyr::Mat3 invert(const cyskalyr::Mat3& m, double singular = 1.0e-10) noexcept {
         const cyskalyr::DMat3 d(m);
         double scale = 0.0;
         for (const cyskalyr::DVec3& column : {d.c0, d.c1, d.c2}) {
@@ -118,7 +119,7 @@ struct InertiaTensor {
             }
         }
         if (scale == 0.0) return cyskalyr::Mat3::zero();
-        if (!(cyskalyr::abs(cyskalyr::determinant(d)) > 1.0e-10 * scale * scale * scale)) {
+        if (!(cyskalyr::abs(cyskalyr::determinant(d)) > singular * scale * scale * scale)) {
             return cyskalyr::Mat3::zero();
         }
         return cyskalyr::Mat3(cyskalyr::inverse(d));

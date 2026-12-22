@@ -22,9 +22,25 @@ cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskal
 /// The motion of a static or kinematic side of a joint: no displacement since the beginning of the step.
 const SolverBodyMotion kRestMotion{};
 
+// How much the two bodies answer an impulse on a row is an inverse mass on a linear row and an inverse inertia on an
+// angular one, and the inertia of a gate or of a ship goes from 1e6 to beyond 1e12 kg.cm^2. A row is therefore dropped
+// only when nothing answers it at all, never below a threshold with a unit; whether a block of rows can be inverted
+// is judged against its own terms.
+constexpr float kNoResponse = 1e-30f;
+
+/// Least determinant of the two rows that hold the axis of a hinge, as a fraction of the product of its diagonal:
+/// about the rounding error of that determinant. A bar held at mid turn gets there when it is some 5,000 times longer
+/// than thick.
+constexpr float kHingeSingular = 1e-7f;
+
+/// Same thing for the three rows that hold an orientation, against the cube of the largest term. The two bending axes
+/// of a bar answer (thickness / length)^2 less than its own axis, and both are in the determinant: with the 1e-10
+/// that suits a mass matrix, a pole of 10 m and 2 cm across would be let go.
+constexpr double kAngularBlockSingular = 1e-13;
+
 inline float rowEffectiveMass(const SolverBody& A, const SolverBody& B, const cyskalyr::Vec3& n, const cyskalyr::Vec3& jA, const cyskalyr::Vec3& jB) noexcept {
     const float k = (A.invMass + B.invMass) * cyskalyr::dot(n, n) + cyskalyr::dot(jA, A.invI * jA) + cyskalyr::dot(jB, B.invI * jB);
-    return (k > 1e-12f) ? (1.0f / k) : 0.0f;
+    return (k > kNoResponse) ? (1.0f / k) : 0.0f;
 }
 
 inline void applyLinearImpulse(SolverBody& A, SolverBody& B, const cyskalyr::Vec3& rA, const cyskalyr::Vec3& rB, const cyskalyr::Vec3& P) noexcept {
@@ -456,7 +472,7 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         c.driveMaxImpulse = desc.maxDriveTorque * h;
     }
     if (c.angBlock == 3) {
-        c.angKinv = InertiaTensor::invert(c.sumInvI);
+        c.angKinv = InertiaTensor::invert(c.sumInvI, kAngularBlockSingular);
     }
 
     // Warm start: rescale the accumulated impulses to the new substep length (impulse = force * h).
@@ -557,7 +573,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         const float k12 = cyskalyr::dot(b1, Ib2);
         const float k22 = cyskalyr::dot(b2, Ib2);
         const float det = k11 * k22 - k12 * k12;
-        const float invDet = (cyskalyr::abs(det) > 1e-12f) ? (1.0f / det) : 0.0f;
+        const float invDet = (det > kHingeSingular * (k11 * k22)) ? (1.0f / det) : 0.0f;
         c.hingeK[0] = k22 * invDet;
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
@@ -625,7 +641,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             for (int ax = 0; ax < 3; ++ax) {
                 const cyskalyr::Vec3 axis = c.driveFrame[ax];
                 const float k = cyskalyr::dot(axis, c.sumInvI * axis) + c.driveGamma;
-                c.driveMass[ax] = (k > 1e-12f) ? (1.0f / k) : 0.0f;
+                c.driveMass[ax] = (k > kNoResponse) ? (1.0f / k) : 0.0f;
                 c.driveBias[ax] = err[ax] * c.driveBiasCoeff;
             }
         }
