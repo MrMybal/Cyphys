@@ -134,8 +134,9 @@ public:
     /// Without `changes`, only checks the bodies of the state; with it, takes them (after a check that went well).
     bool readState(StateReader& in, StateChanges* changes);
 
-    /// Computes inverse mass, local inverse inertia and local center of mass for slot idx from its shape.
-    void computeMassProperties(uint32_t idx, float massOverride) noexcept;
+    /// Computes inverse mass, local inverse inertia and local center of mass for slot idx from its shape. A mass > 0
+    /// becomes the one given to the body; without it, the last one given counts (massOverride).
+    void computeMassProperties(uint32_t idx, float newMassOverride = 0.0f) noexcept;
 
     [[nodiscard]] BodyId allocate(const BodyDesc& desc);
     bool destroy(BodyId id);
@@ -238,6 +239,9 @@ public:
     AlignedBuffer<float> torqueZ;
 
     AlignedBuffer<float> invMass;
+    /// The mass given to the body (kg), 0 when it comes from its shape and its density. Kept while the body is not
+    /// dynamic, and its inverse mass 0.
+    AlignedBuffer<float> massOverride;
     AlignedBuffer<float> linearDamping;
     AlignedBuffer<float> angularDamping;
     AlignedBuffer<float> gravityFactor;

@@ -106,7 +106,7 @@ BodyId LocalPhysicsGrid::transferBodyToWorld(BodyId localBodyId, PhysicsWorld& g
     desc.visibilityShape = src.visibilityShapes[idx];
     desc.material = src.materials[idx];
     desc.filter = src.filters[idx];
-    desc.massOverride = (src.invMass[idx] > 1e-12f) ? (1.0f / src.invMass[idx]) : 0.0f;
+    desc.massOverride = src.massOverride[idx];
     desc.linearDamping = src.linearDamping[idx];
     desc.angularDamping = src.angularDamping[idx];
     desc.gravityFactor = src.gravityFactor[idx];
@@ -139,7 +139,7 @@ BodyId LocalPhysicsGrid::transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld
     desc.visibilityShape = src.visibilityShapes[idx];
     desc.material = src.materials[idx];
     desc.filter = src.filters[idx];
-    desc.massOverride = (src.invMass[idx] > 1e-12f) ? (1.0f / src.invMass[idx]) : 0.0f;
+    desc.massOverride = src.massOverride[idx];
     desc.linearDamping = src.linearDamping[idx];
     desc.angularDamping = src.angularDamping[idx];
     desc.gravityFactor = src.gravityFactor[idx];

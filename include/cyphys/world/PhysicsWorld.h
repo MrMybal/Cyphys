@@ -65,6 +65,8 @@ public:
     void wakeBody(BodyId id);
 
     /// Transitions a body between Static, Kinematic, and Dynamic (recomputing mass/inertia and broad-phase layer).
+    /// A body made dynamic weighs `massOverride` when it is > 0, or else what was last given to it (this argument or
+    /// BodyDesc::massOverride), or else what its density says.
     void setBodyMotionType(BodyId id, MotionType newType, float massOverride = 0.0f);
 
     /// Refreshes broad-phase and scene-query bounds after in-place deformable shape mutation (e.g. BVH refit).

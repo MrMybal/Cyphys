@@ -11,6 +11,7 @@
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
+#include "cyphys/dynamics/LocalPhysicsGrid.h"
 #include "cyphys/systems/CharacterController.h"
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/systems/XpbdSoftBody.h"
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1448,6 +1450,55 @@ void terrainWithPit() {
     }
 }
 
+/// A script takes an object by making it kinematic, or fixes it, and lets go of it: it weighs what it did. So does it
+/// after a ride in a moving frame.
+void objectTakenAndReleased() {
+    PhysicsWorld world(config());
+    const auto massOf = [](const PhysicsWorld& w, BodyId id) {
+        const float inverse = w.bodies().invMass[id.index];
+        return inverse > 0.0f ? 1.0f / inverse : 0.0f;
+    };
+    const BodyId given = add(world, MotionType::Dynamic, box(40, 40, 40), at(0, 0, 100), 80.0f);
+    BodyDesc d = bodyDesc(MotionType::Dynamic, box(40, 40, 40), at(200, 0, 100));
+    d.material.density = 2.0e-4f; // 200 kg/m^3: 102.4 kg
+    const BodyId dense = world.createBody(d);
+    const cyskalyr::Mat3 inertia = std::as_const(world).bodies().localInvInertia[given.index];
+    for (const MotionType held : {MotionType::Kinematic, MotionType::Static}) {
+        for (const BodyId id : {given, dense}) {
+            world.setBodyMotionType(id, held);
+            CHECK(massOf(world, id) == 0.0f);
+            run(world, 5);
+            world.setBodyMotionType(id, MotionType::Dynamic);
+        }
+        CHECK(std::abs(massOf(world, given) - 80.0f) < 1e-3f);
+        CHECK(std::abs(massOf(world, dense) - 102.4f) < 1e-3f);
+        CHECK(std::as_const(world).bodies().localInvInertia[given.index].c0.x == inertia.c0.x);
+    }
+    // A mass given later replaces the first one, for good.
+    world.setBodyMotionType(given, MotionType::Dynamic, 30.0f);
+    world.setBodyMotionType(given, MotionType::Kinematic);
+    world.setBodyMotionType(given, MotionType::Dynamic);
+    CHECK(std::abs(massOf(world, given) - 30.0f) < 1e-3f);
+
+    // Into a ship while it is held, released there, held again, out of the ship, released.
+    cyphys::LocalPhysicsGrid ship;
+    world.setBodyMotionType(given, MotionType::Kinematic);
+    const BodyId aboard = ship.transferBodyFromWorld(given, world);
+    ship.localWorld().setBodyMotionType(aboard, MotionType::Dynamic);
+    CHECK(std::abs(massOf(ship.localWorld(), aboard) - 30.0f) < 1e-3f);
+    ship.localWorld().setBodyMotionType(aboard, MotionType::Kinematic);
+    const BodyId back = ship.transferBodyToWorld(aboard, world);
+    world.setBodyMotionType(back, MotionType::Dynamic);
+    CHECK(std::abs(massOf(world, back) - 30.0f) < 1e-3f);
+
+    // The slot of a heavy body does not make the next one heavy.
+    world.destroyBody(back);
+    const BodyId next = add(world, MotionType::Kinematic, box(50, 50, 50), at(0, 0, 100));
+    CHECK(next.index == back.index);
+    world.setBodyMotionType(next, MotionType::Dynamic);
+    CHECK(std::abs(massOf(world, next) - 1.0f) < 1e-3f); // of the default density
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -1478,6 +1529,7 @@ const Scenario kScenarios[] = {
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
     {"sleeping crate taken by a script", crateTakenAsleep},
+    {"object taken and released", objectTakenAndReleased},
     {"sleepers whose support goes", supportGoes},
     {"sleepers met by something new", newNeighbours},
     {"lamp asleep on its anchor", lampAsleep},

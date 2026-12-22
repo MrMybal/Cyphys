@@ -30,6 +30,7 @@ BodyStorage::BodyStorage(size_t initialCapacity) {
     torqueY.reserve(initialCapacity);
     torqueZ.reserve(initialCapacity);
     invMass.reserve(initialCapacity);
+    massOverride.reserve(initialCapacity);
     linearDamping.reserve(initialCapacity);
     angularDamping.reserve(initialCapacity);
     gravityFactor.reserve(initialCapacity);
@@ -73,6 +74,7 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
         forceX.push_back(0.0f); forceY.push_back(0.0f); forceZ.push_back(0.0f);
         torqueX.push_back(0.0f); torqueY.push_back(0.0f); torqueZ.push_back(0.0f);
         invMass.push_back(0.0f);
+        massOverride.push_back(0.0f);
         linearDamping.push_back(0.0f);
         angularDamping.push_back(0.0f);
         gravityFactor.push_back(1.0f);
@@ -122,6 +124,7 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
     visibilityShapes[idx] = desc.visibilityShape;
     userData[idx] = desc.userData;
 
+    massOverride[idx] = 0.0f; // not that of the last body of this slot
     computeMassProperties(idx, desc.massOverride);
 
     updateWorldInertia(idx);
@@ -129,7 +132,11 @@ BodyId BodyStorage::allocate(const BodyDesc& desc) {
     return BodyId{idx, generations[idx]};
 }
 
-void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexcept {
+void BodyStorage::computeMassProperties(uint32_t idx, float newMassOverride) noexcept {
+    if (newMassOverride > 0.0f) {
+        massOverride[idx] = newMassOverride;
+    }
+    const float givenMass = massOverride[idx];
     localCom[idx] = cyskalyr::Vec3::zero();
     if (motionType[idx] != MotionType::Dynamic) {
         invMass[idx] = 0.0f;
@@ -144,14 +151,14 @@ void BodyStorage::computeMassProperties(uint32_t idx, float massOverride) noexce
     float mass = mp.mass;
     cyskalyr::Mat3 inertiaMat = mp.inertia.matrix;
     const bool shapeMassValid = cyskalyr::isFinite(mp.mass) && mp.mass > 0.0f;
-    if (massOverride > 0.0f) {
+    if (givenMass > 0.0f) {
         if (shapeMassValid) {
-            inertiaMat = inertiaMat * (massOverride / mp.mass);
+            inertiaMat = inertiaMat * (givenMass / mp.mass);
         } else {
             // No usable shape mass: inertia of a 1 m (100 cm) radius sphere scaled by the override mass, kg.cm^2.
-            inertiaMat = cyskalyr::Mat3::fromScale(cyskalyr::Vec3{4000.0f * massOverride, 4000.0f * massOverride, 4000.0f * massOverride});
+            inertiaMat = cyskalyr::Mat3::fromScale(cyskalyr::Vec3{4000.0f * givenMass, 4000.0f * givenMass, 4000.0f * givenMass});
         }
-        mass = massOverride;
+        mass = givenMass;
     } else if (!shapeMassValid) {
         mass = 1.0f;
         inertiaMat = cyskalyr::Mat3::fromScale(cyskalyr::Vec3{4000.0f, 4000.0f, 4000.0f}); // kg.cm^2
@@ -224,6 +231,7 @@ void visitArrays(Bodies& b, Visit&& visit) {
     visit(b.torqueY, uint8_t{0});
     visit(b.torqueZ, uint8_t{0});
     visit(b.invMass, uint8_t{0});
+    visit(b.massOverride, uint8_t{0});
     visit(b.linearDamping, uint8_t{0});
     visit(b.angularDamping, uint8_t{0});
     visit(b.gravityFactor, uint8_t{0});
