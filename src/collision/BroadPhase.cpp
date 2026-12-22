@@ -732,7 +732,7 @@ void MultiLayerBroadPhase::markPairsDirty(BodyId id) {
     }
     if (pairDirty_[id.index] == 0) {
         pairDirty_[id.index] = 1;
-        pairDirtyList_.push_back(id);
+        pairDirtyList_.push_back(id.index);
     }
 }
 
@@ -861,8 +861,8 @@ void MultiLayerBroadPhase::computeOverlappingPairs(std::vector<BroadPhasePair>& 
     } else if (!pairDirtyList_.empty()) {
         updateChangedPairs();
     }
-    for (const BodyId id : pairDirtyList_) {
-        pairDirty_[id.index] = 0;
+    for (const uint32_t slot : pairDirtyList_) {
+        pairDirty_[slot] = 0;
     }
     pairDirtyList_.clear();
     trackPairs_ = true;
@@ -883,7 +883,9 @@ void MultiLayerBroadPhase::updateChangedPairs() {
     auto push = [this](BodyId x, BodyId y) {
         freshPairs_.push_back(x < y ? BroadPhasePair{x, y} : BroadPhasePair{y, x});
     };
-    for (const BodyId id : pairDirtyList_) {
+    for (const uint32_t slot : pairDirtyList_) {
+        // The body that holds the slot now, which may not be the one it was marked for.
+        const BodyId id{slot, slot < proxies_.size() ? proxies_[slot].generation : 0u};
         const ProxyEntry* const it = findProxy(id);
         if (it == nullptr) continue; // removed: its pairs are dropped below
         const ProxyEntry& e = *it;

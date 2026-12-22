@@ -222,7 +222,8 @@ private:
     void computeAllPairs(IJobSystem* jobs);
     void computeAllPairsInto(std::vector<BroadPhasePair>& outPairs, IJobSystem* jobs);
     void updateChangedPairs();
-    /// Records that the pairs of `id` may have changed (layers Dynamic and Static only, once pairs are tracked).
+    /// Records that the pairs of the body slot of `id` may have changed (layers Dynamic and Static only, once pairs
+    /// are tracked).
     void markPairsDirty(BodyId id);
 
     std::array<Dbvt, static_cast<size_t>(BroadPhaseLayer::Count)> trees_;
@@ -250,7 +251,9 @@ private:
     mutable std::vector<BroadPhasePair> mergeScratch_;
     mutable std::vector<size_t> runBounds_;
 
-    // Persistent pairs: the last result, and the proxies changed since (by BodyId index).
+    // Persistent pairs: the last result, and the proxies changed since. The changes are kept by body slot, not by
+    // BodyId: between two searches a slot may go from one body to another, and it is the one there at the time of
+    // the search whose pairs are wanted.
     std::vector<BroadPhasePair> pairs_;
     std::vector<uint32_t> pairCache_;
     std::vector<BroadPhasePair> freshPairs_;
@@ -258,7 +261,7 @@ private:
     std::vector<uint32_t> oldCache_;
     std::vector<uint32_t> cacheScratch_;
     std::vector<uint8_t> pairDirty_;
-    std::vector<BodyId> pairDirtyList_;
+    std::vector<uint32_t> pairDirtyList_;
     /// Set by the first computeOverlappingPairs: a broad phase that never searches pairs tracks nothing.
     bool trackPairs_ = false;
 };

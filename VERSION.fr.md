@@ -11,6 +11,10 @@ Version des sources : **0.5.0**. Aucun statut Alpha, Beta ou Stable n'est établ
 - Intégration optionnelle avec Cyprisme et manuel bilingue hors ligne généré avec CyDoc 0.2.0.
 - Suivi CyInsightLib optionnel du code de Cyphys (`CYPHYS_TRACE`, OFF par défaut).
 
+## Après la 0.5.0 : corrections de l'audit du 22 décembre 2026 (pas encore publié)
+
+- **B1 — Un corps créé dans l'emplacement d'un corps détruit depuis le dernier pas reçoit ses contacts.** La recherche incrémentale de paires gardait l'identifiant du corps détruit et oubliait les changements de son emplacement : le nouveau corps n'avait aucune paire tant qu'il ne sortait pas des bornes élargies de son mandataire, et tombait à travers un sol en maillage. La recherche se fait maintenant par emplacement.
+
 ## Changements de la 0.5.0 : BVH de maillage quantifié, tests dédiés de phase étroite, corps de solveur allégés, mondes surtout endormis
 
 - **Nécessite CySkalyr 0.12.0** (`find_package(CySkalyr 0.12.0)`), toujours avec CySokl 0.3.1. CySkalyr 0.12.0 ne change aucun résultat, cette mise à jour non plus ; avec un CySkalyr partagé, la bibliothèque chargée est désormais `cyskalyr` 0.12 (sa SOVERSION a changé) : reconstruisez contre les nouveaux préfixes.

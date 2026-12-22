@@ -11,6 +11,10 @@ Source version: **0.5.0**. No Alpha, Beta or Stable designation is established f
 - Optional integration with Cyprisme and a bilingual offline manual generated with CyDoc 0.2.0.
 - Optional CyInsightLib tracing of Cyphys' own code (`CYPHYS_TRACE`, OFF by default).
 
+## After 0.5.0: corrections of the audit of 22 December 2026 (not released yet)
+
+- **B1 — A body created into the slot of one destroyed since the last step gets its contacts.** The incremental pair search kept the identifier of the destroyed body and dropped the changes of its slot: the new body had no pair until it left the fat bounds of its proxy, and fell through a mesh floor. The search now goes by slot.
+
 ## Changes in 0.5.0: quantised mesh BVH, dedicated narrow-phase tests, lighter solver bodies, worlds mostly asleep
 
 - **Requires CySkalyr 0.12.0** (`find_package(CySkalyr 0.12.0)`), still with CySokl 0.3.1. CySkalyr 0.12.0 changes no result, so neither does this update; with a shared CySkalyr the library loaded is now `cyskalyr` 0.12 (its SOVERSION changed): rebuild against the new prefixes.
