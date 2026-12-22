@@ -11,6 +11,7 @@
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
+#include "cyphys/systems/Vehicle.h"
 #include "cyphys/systems/XpbdSoftBody.h"
 #include "cyphys/world/PhysicsWorld.h"
 
@@ -650,6 +651,134 @@ void clothTouches() {
     CHECK(falls(dropCloth(pawn, hair)));
 }
 
+/// A car of 1,200 kg on four wheels, its chassis centred on (x, 0, z).
+struct Car {
+    BodyId chassis;
+    cyphys::VehicleController controller;
+
+    Car(PhysicsWorld& world, double x, double z) : chassis(addChassis(world, x, z)), controller(world, describe(chassis)) {}
+
+    void drive(PhysicsWorld& world, const cyphys::VehicleInput& input, int steps) {
+        for (int i = 0; i < steps; ++i) {
+            controller.update(input, kDt);
+            world.step(kDt);
+        }
+    }
+
+private:
+    static BodyId addChassis(PhysicsWorld& world, double x, double z) {
+        BodyDesc d;
+        d.motionType = MotionType::Dynamic;
+        d.shape = box(200, 90, 35);
+        d.transform = at(x, 0, z);
+        d.massOverride = 1200.0f;
+        d.linearDamping = 0.0f; // the air stands still: it would hold back the car on a fast ferry
+        d.filter.channel = cyphys::CollisionChannel::Vehicle;
+        return world.createBody(d);
+    }
+    static cyphys::VehicleDesc describe(BodyId chassis) {
+        cyphys::VehicleDesc d;
+        d.chassisBody = chassis;
+        for (int i = 0; i < 4; ++i) {
+            cyphys::WheelDesc wheel;
+            wheel.chassisAttachment = {(i < 2) ? 130.0f : -130.0f, (i % 2 == 0) ? -85.0f : 85.0f, -20.0f};
+            wheel.isSteerable = i < 2;
+            wheel.antiRollPairIndex = i ^ 1;
+            d.wheels.push_back(wheel);
+        }
+        return d;
+    }
+};
+
+const cyphys::VehicleInput kBraked{0.0f, 1.0f, 0.0f, true};
+
+/// B9: a braked car goes with the ferry it stands on, and drives on it as on the ground.
+void carOnFerry() {
+    PhysicsWorld world(config(1));
+    const BodyId ferry = add(world, MotionType::Kinematic, box(5000, 600, 50), at(0, 0, -50));
+    Car car(world, 0, 95);
+    car.drive(world, kBraked, 120);
+    const auto onFerry = [&] { return world.getBodyTransform(car.chassis).translation - world.getBodyTransform(ferry).translation; };
+
+    const cyskalyr::DVec3 parked = onFerry();
+    for (int i = 0; i < 60; ++i) { // from 0 to 2 m/s in 1 s
+        world.setBodyLinearVelocity(ferry, {200.0f * static_cast<float>(i + 1) / 60.0f, 0, 0});
+        car.drive(world, kBraked, 1);
+    }
+    car.drive(world, kBraked, 240);
+    CHECK(cyskalyr::length(onFerry() - parked) < 5.0);
+    CHECK(std::fabs(world.getBodyLinearVelocity(car.chassis).x - 200.0f) < 1.0f);
+    CHECK(world.getBodyTransform(ferry).translation.x > 800.0);
+
+    // The same throttle gives the same speed on the ferry at 20 m/s as on the shore, in the same gear.
+    PhysicsWorld shore(config(1));
+    (void)add(shore, MotionType::Static, box(50000, 600, 50), at(0, 0, -50));
+    Car reference(shore, 0, 95);
+    reference.drive(shore, kBraked, 120);
+    world.setBodyLinearVelocity(ferry, {2000, 0, 0});
+    world.setBodyLinearVelocity(car.chassis, {2000, 0, 0});
+    car.drive(world, kBraked, 60);
+    const cyphys::VehicleInput throttle{0.5f, 0.0f, 0.0f, false};
+    car.drive(world, throttle, 60);
+    reference.drive(shore, throttle, 60);
+    const float relative = world.getBodyLinearVelocity(car.chassis).x - 2000.0f;
+    CHECK(relative > 100.0f && std::fabs(relative - reference.controller.forwardSpeed()) < 5.0f);
+    CHECK(car.controller.currentGear() == reference.controller.currentGear());
+}
+
+/// B9: what a car takes from a dynamic body, that body receives: a car lands and brakes on a raft adrift, without
+/// gravity of its own. The momentum of the two is that of the start, plus the weight of the car.
+void carOnRaft() {
+    for (const float mass : {1500.0f, 2000.0f, 10000.0f}) {
+        PhysicsWorld world(config(1));
+        BodyDesc d = bodyDesc(MotionType::Dynamic, box(1500, 300, 20), at(0, 0, -20), mass);
+        d.gravityFactor = 0.0f;
+        d.linearDamping = 0.0f;
+        d.angularDamping = 0.0f;
+        const BodyId raft = world.createBody(d);
+        Car car(world, 0, 90);
+        world.setBodyLinearVelocity(car.chassis, {600, 0, 0});
+        car.drive(world, kBraked, 90);
+        const Vec3 vCar = world.getBodyLinearVelocity(car.chassis);
+        const Vec3 vRaft = world.getBodyLinearVelocity(raft);
+        const float along = (1200.0f * vCar.x + mass * vRaft.x) / (1200.0f * 600.0f);
+        const float down = (1200.0f * vCar.z + mass * vRaft.z) / (1200.0f * -981.0f * 1.5f);
+        CHECK(along > 0.99f && along < 1.01f);
+        CHECK(down > 0.99f && down < 1.01f);
+        CHECK(std::fabs(vCar.x - vRaft.x) < 25.0f); // stopped on it (both turn a little about the other)
+    }
+}
+
+/// B9: on plates lying on the ground, light or heavy, a car still holds on a slope, gathers speed and brakes, and no
+/// plate is thrown away.
+void carOnLoosePlates() {
+    for (const float mass : {10.0f, 100.0f, 1000.0f}) {
+        cyphys::PhysicsWorldConfig cfg = config(1);
+        cfg.gravity = {981.0f * std::sin(0.1f), 0, -981.0f * std::cos(0.1f)};
+        PhysicsWorld world(cfg);
+        (void)add(world, MotionType::Static, box(20000, 2000, 50), at(0, 0, -50));
+        std::vector<BodyId> plates;
+        for (int i = -3; i < 25; ++i) {
+            plates.push_back(add(world, MotionType::Dynamic, box(95, 150, 3), at(200.0 * i, 0, 3), mass));
+        }
+        run(world, 10);
+        Car car(world, 0, 95);
+        car.drive(world, kBraked, 120);
+        const double parked = world.getBodyTransform(car.chassis).translation.x;
+        car.drive(world, kBraked, 120);
+        CHECK(std::fabs(world.getBodyTransform(car.chassis).translation.x - parked) < 6.0);
+        car.drive(world, {0.4f, 0.0f, 0.0f, false}, 90);
+        CHECK(car.controller.forwardSpeed() > 400.0f);
+        car.drive(world, kBraked, 150);
+        CHECK(std::fabs(car.controller.forwardSpeed()) < 10.0f);
+        CHECK(lean(world, car.chassis, Quat::identity(), Vec3::unitZ()) < 3.0f);
+        for (const BodyId plate : plates) {
+            const cyskalyr::DVec3 p = world.getBodyTransform(plate).translation;
+            CHECK(p.z > 0.0 && p.z < 30.0 && std::fabs(p.y) < 300.0);
+        }
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -673,6 +802,9 @@ const Scenario kScenarios[] = {
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
     {"cloth on what it should touch", clothTouches},
+    {"car on a ferry", carOnFerry},
+    {"car on a raft", carOnRaft},
+    {"car on loose plates", carOnLoosePlates},
 };
 
 } // namespace

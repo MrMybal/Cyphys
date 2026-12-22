@@ -34,6 +34,9 @@ struct WheelState {
     float angularVelocity = 0.0f;
     cyskalyr::DVec3 contactPoint = cyskalyr::DVec3::zero();
     cyskalyr::Vec3 contactNormal = cyskalyr::Vec3::unitZ();
+    /// The body the wheel stands on, and its velocity at the contact point (cm/s): the tire works against it.
+    BodyId groundBody = BodyId::invalid();
+    cyskalyr::Vec3 groundVelocity = cyskalyr::Vec3::zero();
     /// Steered wheel forward axis projected on the contact plane (brake constraint axis).
     cyskalyr::Vec3 longitudinalAxis = cyskalyr::Vec3::unitX();
     /// Brake impulse bound for this update: min(brake torque / radius, longitudinal grip * load) * dt.
@@ -63,7 +66,8 @@ struct VehicleDesc {
 
 /// Raycast-suspension wheeled vehicle controller with multi-gear transmission, reverse, tire friction circle,
 /// anti-roll bars and velocity-constraint brakes (exact stop and static hold on slopes, limited by brake
-/// torque and tire grip).
+/// torque and tire grip). Tires and brakes work against the velocity of the body under each wheel, and a dynamic
+/// body receives the opposite of the forces of the wheels: a car rides a ferry, weighs on a raft, pushes it back.
 class VehicleController {
 public:
     VehicleController(PhysicsWorld& world, const VehicleDesc& desc);
@@ -81,6 +85,7 @@ private:
     std::vector<WheelState> wheelStates_;
     float engineRpm_ = 900.0f;
     int currentGear_ = 1;
+    float groundSpeed_ = 0.0f; // of what the wheels stood on last, along the chassis' forward axis
 };
 
 } // namespace cyphys

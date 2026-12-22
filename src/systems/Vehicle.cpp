@@ -6,6 +6,36 @@
 
 namespace cyphys {
 
+namespace {
+
+cyskalyr::DVec3 centerOfMass(const BodyStorage& bodies, uint32_t i) noexcept {
+    return bodies.positionAt(i) + cyskalyr::DVec3(cyskalyr::rotate(bodies.rotationAt(i), bodies.localCom[i]));
+}
+
+cyskalyr::Vec3 velocityAt(const BodyStorage& bodies, uint32_t i, const cyskalyr::DVec3& point) noexcept {
+    if (bodies.motionType[i] == MotionType::Static) return cyskalyr::Vec3::zero();
+    const cyskalyr::Vec3 r = cyskalyr::Vec3(point - centerOfMass(bodies, i));
+    return bodies.linearVelocityAt(i) + cyskalyr::cross(bodies.angularVelocityAt(i), r);
+}
+
+/// How much velocity along `axis` a unit impulse along it gives to that point of the body (1/kg).
+float inverseMassAlong(const BodyStorage& bodies, uint32_t i, const cyskalyr::DVec3& point, const cyskalyr::Vec3& axis) noexcept {
+    if (bodies.motionType[i] != MotionType::Dynamic) return 0.0f;
+    const cyskalyr::Vec3 r = cyskalyr::Vec3(point - centerOfMass(bodies, i));
+    const cyskalyr::Vec3 rxa = cyskalyr::cross(r, axis);
+    return bodies.invMass[i] + cyskalyr::dot(axis, cyskalyr::cross(bodies.worldInvInertia[i] * rxa, r));
+}
+
+/// The part of the impulse of a tire that a dynamic body under it receives in return: all of it, unless the body is
+/// lighter there than the chassis, when it is taken as being as heavy. The forces of the tires are computed ahead of
+/// the step, without knowing what holds the body: they would throw a plank back and forth under a car, and a car
+/// braking on it would no more stop than on ice.
+float groundShare(float chassisInvMass, float groundInvMass) noexcept {
+    return groundInvMass > chassisInvMass ? chassisInvMass / groundInvMass : 1.0f;
+}
+
+} // namespace
+
 VehicleController::VehicleController(PhysicsWorld& world, const VehicleDesc& desc)
     : world_(world), desc_(desc), wheelStates_(desc.wheels.size()) {}
 
@@ -32,7 +62,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     const bool reversing = throttle < 0.0f;
 
     // 1. Update simple automatic multi-gear transmission
-    const float fwdSpeed = forwardSpeed();
+    const float fwdSpeed = forwardSpeed() - groundSpeed_; // the wheels turn with the speed relative to the ground
     const int numGears = static_cast<int>(desc_.gearRatios.size());
     if (reversing) {
         currentGear_ = 1;
@@ -73,6 +103,10 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     qf.ignoreBody = desc_.chassisBody;
 
     // 2. Raycast suspension pass for all wheels
+    const auto& bodies = std::as_const(world_).bodies();
+    const uint32_t ci = desc_.chassisBody.index;
+    float groundSpeed = 0.0f;
+    int groundedCount = 0;
     for (size_t i = 0; i < desc_.wheels.size(); ++i) {
         const auto& wd = desc_.wheels[i];
         auto& ws = wheelStates_[i];
@@ -87,6 +121,10 @@ void VehicleController::update(const VehicleInput& input, float dt) {
             ws.inContact = true;
             ws.contactPoint = hit.position;
             ws.contactNormal = cyskalyr::normalizeOr(hit.normal, up, 1e-6f);
+            ws.groundBody = hit.bodyId;
+            ws.groundVelocity = velocityAt(bodies, hit.bodyId.index, hit.position);
+            groundSpeed += cyskalyr::dot(ws.groundVelocity, cyskalyr::rotate(chassisTf.rotation, cyskalyr::Vec3::unitX()));
+            ++groundedCount;
             const float curLen = (cyskalyr::max)(0.0f, hit.distance - wd.wheelRadius);
             ws.compression = cyskalyr::clamp(wd.suspensionRestLength - curLen, 0.0f, wd.suspensionRestLength);
             if (!wasInContact) {
@@ -100,8 +138,25 @@ void VehicleController::update(const VehicleInput& input, float dt) {
             ws.inContact = false;
             ws.compression = 0.0f;
             ws.suspensionForce = 0.0f;
+            ws.groundBody = BodyId::invalid();
+            ws.groundVelocity = cyskalyr::Vec3::zero();
         }
     }
+    if (groundedCount > 0) {
+        groundSpeed_ = groundSpeed / static_cast<float>(groundedCount);
+    }
+
+    const cyskalyr::DVec3 com = centerOfMass(bodies, ci);
+    const auto wheelLoad = [this](size_t i) noexcept { // suspension and anti-roll bar
+        const auto& wd = desc_.wheels[i];
+        const auto& ws = wheelStates_[i];
+        if (wd.antiRollPairIndex < 0 || static_cast<size_t>(wd.antiRollPairIndex) >= wheelStates_.size()) {
+            return ws.suspensionForce;
+        }
+        const float pairComp = wheelStates_[static_cast<size_t>(wd.antiRollPairIndex)].compression;
+        const float antiRollF = (ws.compression - pairComp) * desc_.antiRollStiffness;
+        return cyskalyr::clamp(ws.suspensionForce + antiRollF, 0.0f, wd.maxSuspensionForce);
+    };
 
     // 3. Anti-roll bar + tire longitudinal & lateral friction circle impulses
     for (size_t i = 0; i < desc_.wheels.size(); ++i) {
@@ -109,19 +164,15 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         auto& ws = wheelStates_[i];
         if (!ws.inContact) continue;
 
-        float suspF = ws.suspensionForce;
-        if (wd.antiRollPairIndex >= 0 && static_cast<size_t>(wd.antiRollPairIndex) < wheelStates_.size()) {
-            const float pairComp = wheelStates_[static_cast<size_t>(wd.antiRollPairIndex)].compression;
-            const float antiRollF = (ws.compression - pairComp) * desc_.antiRollStiffness;
-            suspF = cyskalyr::clamp(suspF + antiRollF, 0.0f, wd.maxSuspensionForce);
-        }
+        const float suspF = wheelLoad(i);
 
         // Apply suspension normal impulse
         world_.applyImpulseAtPoint(desc_.chassisBody, ws.contactNormal * (suspF * dt), ws.contactPoint);
+        const bool dynamicGround = bodies.motionType[ws.groundBody.index] == MotionType::Dynamic;
 
-        // Compute wheel contact velocity & steered wheel frame
-        const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - chassisTf.translation);
-        const cyskalyr::Vec3 wheelVel = chassisVel + cyskalyr::cross(chassisAngVel, r);
+        // Compute wheel contact velocity (relative to the ground) & steered wheel frame
+        const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - com);
+        const cyskalyr::Vec3 wheelVel = chassisVel + cyskalyr::cross(chassisAngVel, r) - ws.groundVelocity;
         // A positive steer angle turns about +Z (up), from +X (forward) toward +Y (right).
         const cyskalyr::Quat steerQ = cyskalyr::Quat::fromAxisAngle(cyskalyr::Vec3::unitZ(), ws.steerAngle);
         const cyskalyr::Vec3 wheelFwd = cyskalyr::rotate(chassisTf.rotation * steerQ, cyskalyr::Vec3::unitX());
@@ -162,6 +213,13 @@ void VehicleController::update(const VehicleInput& input, float dt) {
 
         const cyskalyr::Vec3 tireForce = fwdPlane * fLong + rightPlane * fLat;
         world_.applyImpulseAtPoint(desc_.chassisBody, tireForce * dt, ws.contactPoint);
+        if (dynamicGround) {
+            const cyskalyr::Vec3 along = cyskalyr::normalizeOr(tireForce, fwdPlane, 1e-6f);
+            const float share = groundShare(
+                inverseMassAlong(bodies, ci, ws.contactPoint, along),
+                inverseMassAlong(bodies, ws.groundBody.index, ws.contactPoint, along));
+            world_.applyImpulseAtPoint(ws.groundBody, tireForce * (-dt * share), ws.contactPoint);
+        }
 
         ws.longitudinalAxis = fwdPlane;
         ws.brakeImpulseLimit = (brakeAmt > 0.0f)
@@ -171,19 +229,14 @@ void VehicleController::update(const VehicleInput& input, float dt) {
     }
 
     // 4. Brakes as a velocity constraint (sequential impulses with accumulated clamping): each braked wheel
-    //    drives the longitudinal velocity of its contact point to zero *after* this step's gravity, so a
+    //    drives the longitudinal velocity of its contact point to that of the ground *after* this step's gravity, so a
     //    stopped car is held statically on a slope and a moving one decelerates without overshooting into
     //    reverse. The impulse is bounded by the brake torque and by the tire grip (static friction).
     for (auto& ws : wheelStates_) {
         ws.brakeImpulse = 0.0f;
     }
     if (brakeAmt > 0.0f) {
-        const auto& bodies = std::as_const(world_).bodies();
-        const uint32_t ci = desc_.chassisBody.index;
-        const float invMass = bodies.invMass[ci];
-        if (invMass > 0.0f) {
-            const cyskalyr::Mat3 invInertia = bodies.worldInvInertia[ci];
-            const cyskalyr::DVec3 com = chassisTf.translation + cyskalyr::DVec3(cyskalyr::rotate(chassisTf.rotation, bodies.localCom[ci]));
+        if (bodies.invMass[ci] > 0.0f) {
             const cyskalyr::Vec3 gravityDv = world_.gravity() * dt;
             constexpr int kBrakeIterations = 4;
             for (int it = 0; it < kBrakeIterations; ++it) {
@@ -191,21 +244,37 @@ void VehicleController::update(const VehicleInput& input, float dt) {
                     if (!ws.inContact || ws.brakeImpulseLimit <= 0.0f) continue;
                     const cyskalyr::Vec3 r = cyskalyr::Vec3(ws.contactPoint - com);
                     const cyskalyr::Vec3& axis = ws.longitudinalAxis;
-                    const cyskalyr::Vec3 rxa = cyskalyr::cross(r, axis);
-                    const float k = invMass + cyskalyr::dot(axis, cyskalyr::cross(invInertia * rxa, r));
-                    if (k <= 1e-12f) continue;
+                    const uint32_t gi = ws.groundBody.index;
+                    const float kChassis = inverseMassAlong(bodies, ci, ws.contactPoint, axis);
+                    if (kChassis <= 1e-12f) continue;
+                    const float kGround = inverseMassAlong(bodies, gi, ws.contactPoint, axis);
+                    const float share = groundShare(kChassis, kGround);
+                    const float k = kChassis + kGround * share;
                     const cyskalyr::Vec3 v = world_.getBodyLinearVelocity(desc_.chassisBody);
                     const cyskalyr::Vec3 w = world_.getBodyAngularVelocity(desc_.chassisBody);
-                    const float err = cyskalyr::dot(v + cyskalyr::cross(w, r) + gravityDv, axis);
+                    const float err = cyskalyr::dot(v + cyskalyr::cross(w, r) + gravityDv - velocityAt(bodies, gi, ws.contactPoint), axis);
                     const float oldImp = ws.brakeImpulse;
                     ws.brakeImpulse = cyskalyr::clamp(oldImp - err / k, -ws.brakeImpulseLimit, ws.brakeImpulseLimit);
                     const float dImp = ws.brakeImpulse - oldImp;
                     if (dImp != 0.0f) {
                         world_.applyImpulseAtPoint(desc_.chassisBody, axis * dImp, ws.contactPoint);
+                        world_.applyImpulseAtPoint(ws.groundBody, axis * (-dImp * share), ws.contactPoint);
                     }
                 }
             }
         }
+    }
+
+    // 5. The load of the wheels on the dynamic bodies under them. Last: it also turns a loose body, which the contacts
+    //    of that body then prevent, and the brakes would take that for a motion of the ground.
+    for (size_t i = 0; i < wheelStates_.size(); ++i) {
+        const auto& ws = wheelStates_[i];
+        if (!ws.inContact) continue;
+        const float k = inverseMassAlong(bodies, ws.groundBody.index, ws.contactPoint, ws.contactNormal);
+        if (k <= 0.0f) continue;
+        // The spring pushes the ground no further in a step than it is compressed.
+        const float impulse = (cyskalyr::min)(wheelLoad(i) * dt, ws.compression / (dt * k));
+        world_.applyImpulseAtPoint(ws.groundBody, ws.contactNormal * -impulse, ws.contactPoint);
     }
 }
 
