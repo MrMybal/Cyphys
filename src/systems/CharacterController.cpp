@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/CharacterController.h"
 #include "cyphys/world/SavedState.h"
+#include "dynamics/PointVelocity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -280,12 +281,19 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
     //    sweep start in contact (fraction 0) and the character would stick or tunnel.
     depenetrate();
 
-    // 1. Carry character with moving ground platform (kinematic or dynamic)
+    // 1. Carry the character with the platform it stands on (kinematic or dynamic): its feet go where the point of the
+    //    platform under them goes, turning with it. A straight step along the velocity of that point would leave the
+    //    circle a little at every update, and end off the turntable.
     if (groundState_ == GroundState::OnGround && world_.isBodyValid(groundBodyId_)) {
         const auto mt = std::as_const(world_).bodies().motionType[groundBodyId_.index];
         if (mt != MotionType::Static) {
-            const cyskalyr::Vec3 platV = world_.getBodyLinearVelocity(groundBodyId_);
-            position_ += cyskalyr::DVec3(platV) * static_cast<double>(dt);
+            const auto& bodies = std::as_const(world_).bodies();
+            const uint32_t ground = groundBodyId_.index;
+            const cyskalyr::DVec3 feet = position_
+                - cyskalyr::DVec3(groundNormal_ * settings_.radius + cyskalyr::Vec3{0.0f, 0.0f, settings_.halfHeight});
+            const cyskalyr::Vec3 arm(feet - centerOfMass(bodies, ground));
+            const cyskalyr::Quat turn = cyskalyr::integrateRotation(cyskalyr::Quat::identity(), bodies.angularVelocityAt(ground), dt);
+            position_ += cyskalyr::DVec3(bodies.linearVelocityAt(ground) * dt + (cyskalyr::rotate(turn, arm) - arm));
         }
     }
 

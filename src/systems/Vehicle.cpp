@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/world/SavedState.h"
+#include "dynamics/PointVelocity.h"
 
 #include <cmath>
 #include <utility>
@@ -8,16 +9,6 @@
 namespace cyphys {
 
 namespace {
-
-cyskalyr::DVec3 centerOfMass(const BodyStorage& bodies, uint32_t i) noexcept {
-    return bodies.positionAt(i) + cyskalyr::DVec3(cyskalyr::rotate(bodies.rotationAt(i), bodies.localCom[i]));
-}
-
-cyskalyr::Vec3 velocityAt(const BodyStorage& bodies, uint32_t i, const cyskalyr::DVec3& point) noexcept {
-    if (bodies.motionType[i] == MotionType::Static) return cyskalyr::Vec3::zero();
-    const cyskalyr::Vec3 r = cyskalyr::Vec3(point - centerOfMass(bodies, i));
-    return bodies.linearVelocityAt(i) + cyskalyr::cross(bodies.angularVelocityAt(i), r);
-}
 
 /// How much velocity along `axis` a unit impulse along it gives to that point of the body (1/kg).
 float inverseMassAlong(const BodyStorage& bodies, uint32_t i, const cyskalyr::DVec3& point, const cyskalyr::Vec3& axis) noexcept {

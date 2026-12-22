@@ -1556,6 +1556,88 @@ void objectTakenAndReleased() {
     CHECK(std::abs(massOf(world, next) - 1.0f) < 1e-3f); // of the default density
 }
 
+/// What stands on something that turns turns with it: a character, whatever its place, a crate and a cloth. The
+/// character neither drifts outwards nor falls through what tilts, and still walks where it is told.
+void standingOnWhatTurns() {
+    constexpr float kSpin = 0.5f; // rad/s
+    const auto turned = [](const cyskalyr::DVec3& p) {
+        const double angle = std::atan2(p.y, p.x);
+        return angle < -0.1 ? angle + 2.0 * cyskalyr::kPi : angle;
+    };
+    for (const bool mesh : {false, true}) {
+        PhysicsWorld world(config());
+        const ShapePtr top = mesh ? gridMesh(20, 50.0f, 20.0f) : ShapePtr(std::make_shared<cyphys::CylinderShape>(500.0f, 20.0f));
+        const BodyId table = add(world, MotionType::Kinematic, top, at(0, 0, -20));
+        world.setBodyAngularVelocity(table, {0, 0, kSpin});
+        const BodyId crate = add(world, MotionType::Dynamic, box(20, 20, 20), at(200, 0, 20), 20.0f);
+        cyphys::CharacterController near(world, {100, 0, 92});
+        cyphys::CharacterController far(world, {400, 0, 92});
+        cyphys::XpbdSoftBody cloth({280, -20, 4});
+        cloth.buildClothGrid(5, 5, 10.0f, 0.05f, 0.0f, 1e-4f, false);
+        near.update({}, kDt); // to find the ground
+        far.update({}, kDt);
+        run(world, 1);
+        const double before = turned(world.getBodyTransform(crate).translation);
+        for (int i = 0; i < 600; ++i) { // 10 s: 5 rad
+            near.update({}, kDt);
+            far.update({}, kDt);
+            cloth.step(world, kDt);
+            world.step(kDt);
+        }
+        CHECK(std::abs(turned(near.position()) - 5.0) < 0.02);
+        CHECK(std::abs(turned(far.position()) - 5.0) < 0.02);
+        CHECK(std::abs(std::hypot(near.position().x, near.position().y) - 100.0) < 0.5);
+        CHECK(std::abs(std::hypot(far.position().x, far.position().y) - 400.0) < 0.5);
+        CHECK(near.isGrounded() && far.isGrounded());
+        CHECK(std::abs(turned(world.getBodyTransform(crate).translation) - before - 5.0) < 0.1);
+        CHECK(std::abs(turned(cloth.particleWorldPosition(12)) - 5.0) < 0.1);
+
+        // Two seconds of walk along +X, on a table that turned 1 rad meanwhile.
+        const cyskalyr::DVec3 start = near.position();
+        cyskalyr::DVec3 expected = start;
+        for (int i = 0; i < 120; ++i) {
+            near.update({100, 0, 0}, kDt);
+            world.step(kDt);
+            const double c = std::cos(kSpin * kDt);
+            const double s = std::sin(kSpin * kDt);
+            expected = {c * expected.x - s * expected.y + 100.0 * kDt, s * expected.x + c * expected.y, 0.0};
+        }
+        CHECK(std::hypot(near.position().x - expected.x, near.position().y - expected.y) < 1.0);
+    }
+    {
+        // A bridge that tips up, hinged 4 m away: the character goes up with it.
+        PhysicsWorld world(config());
+        const BodyId bridge = add(world, MotionType::Kinematic, box(500, 200, 10), at(0, 0, -10));
+        cyphys::CharacterController walker(world, {400, 0, 92});
+        walker.update({}, kDt);
+        world.setBodyAngularVelocity(bridge, {0, -0.2f, 0}); // the end at +X goes up at 80 cm/s
+        for (int i = 0; i < 120; ++i) {
+            walker.update({}, kDt);
+            world.step(kDt);
+            CHECK(walker.isGrounded());
+        }
+        const auto feet = cyskalyr::inverseTransformPoint(world.getBodyTransform(bridge), walker.position() - cyskalyr::DVec3{0, 0, 90});
+        CHECK(std::abs(feet.x - 400.0) < 10.0);
+        CHECK(walker.position().z > 92.0 + 400.0 * std::sin(0.4) - 5.0);
+    }
+    {
+        // A ball fast enough for the continuous detection, on the blade of a fan: it takes the speed of the blade there.
+        PhysicsWorld world(config());
+        world.setGravity(Vec3::zero());
+        const BodyId blade = add(world, MotionType::Kinematic, box(10, 200, 50), at(0, 0, 0));
+        world.setBodyAngularVelocity(blade, {0, 0, 5.0f}); // 500 cm/s towards the ball where it hits
+        BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::SphereShape>(5.0f), at(100, -100, 0), 0.5f);
+        d.enableCcd = true;
+        d.linearDamping = 0.0f;
+        d.material.restitution = 0.8f;
+        d.material.friction = 0.0f;
+        d.linearVelocity = {-9000, 0, 0};
+        const BodyId ball = world.createBody(d);
+        run(world, 1);
+        CHECK(std::abs(world.getBodyLinearVelocity(ball).x - (0.8f * 9500.0f + 500.0f)) < 50.0f);
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -1595,6 +1677,7 @@ const Scenario kScenarios[] = {
     {"cloth on what it should touch", clothTouches},
     {"through what only blocks the view", throughSightBlockers},
     {"walking into loose objects", walkingIntoObjects},
+    {"standing on what turns", standingOnWhatTurns},
     {"car on a ferry", carOnFerry},
     {"car on a raft", carOnRaft},
     {"car on loose plates", carOnLoosePlates},

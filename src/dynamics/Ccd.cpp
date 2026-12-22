@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Ccd.h"
+#include "dynamics/PointVelocity.h"
 
 #include <cmath>
 #include <optional>
@@ -147,14 +148,15 @@ void CcdSystem::resolveFastBodies(
             const float safeFrac = (cyskalyr::max)(0.0f, hitFraction - skinFrac);
             bodies.setPositionAt(i, startTf.translation + cyskalyr::DVec3(disp) * static_cast<double>(safeFrac));
 
-            // Elastic/frictional impact impulse against the hit body (linear, at the center of mass).
+            // Elastic/frictional impact impulse against the hit body (linear, at the center of mass), from the velocity
+            // of the point it is hit at.
             cyskalyr::Vec3 hitVel = cyskalyr::Vec3::zero();
             float invMassHit = 0.0f;
             float restitution = bodies.materials[i].restitution;
             float friction = bodies.materials[i].friction;
             float threshold = bodies.materials[i].restitutionThreshold;
             if (hitIdx != kInvalidIndex) {
-                hitVel = bodies.linearVelocityAt(hitIdx);
+                hitVel = velocityAt(bodies, hitIdx, hitPoint);
                 invMassHit = bodies.invMass[hitIdx];
                 restitution = (cyskalyr::max)(restitution, bodies.materials[hitIdx].restitution);
                 const float product = friction * bodies.materials[hitIdx].friction;
@@ -182,7 +184,7 @@ void CcdSystem::resolveFastBodies(
                     const cyskalyr::Vec3 totalImp = impN + impT;
                     bodies.setLinearVelocityAt(i, vel + totalImp * bodies.invMass[i]);
                     if (hitIdx != kInvalidIndex && invMassHit > 0.0f) {
-                        bodies.setLinearVelocityAt(hitIdx, hitVel - totalImp * invMassHit);
+                        bodies.setLinearVelocityAt(hitIdx, bodies.linearVelocityAt(hitIdx) - totalImp * invMassHit);
                         if (bodies.sleeping[hitIdx] != 0) wokenSlots.push_back(hitIdx);
                         bodies.sleeping[hitIdx] = 0;
                         bodies.sleepTimer[hitIdx] = 0.0f;

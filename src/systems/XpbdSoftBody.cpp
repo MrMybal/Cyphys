@@ -5,6 +5,7 @@
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/world/SavedState.h"
+#include "dynamics/PointVelocity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -438,6 +439,8 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
         const cyskalyr::Aabb& bodyBox = cand.localBox;
         const float bodyInvMass = bodies.invMass[bi];
         const cyskalyr::Vec3 bodyVel = bodies.linearVelocityAt(bi);
+        const cyskalyr::Vec3 bodySpin = bodies.angularVelocityAt(bi);
+        const cyskalyr::Vec3 bodyCentre = cyskalyr::Vec3(centerOfMass(bodies, bi) - origin_);
 
         for (size_t pi = 0; pi < particles_.size(); ++pi) {
             auto& pt = particles_[pi];
@@ -584,7 +587,8 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
 
             // Surface tangential friction opposing sliding displacement
             if (settings_.friction > 0.0f) {
-                const cyskalyr::Vec3 relDisp = (pt.position + corr - pt.prevPosition) - bodyVel * subDt;
+                const cyskalyr::Vec3 surfaceVel = bodyVel + cyskalyr::cross(bodySpin, pt.position - bodyCentre);
+                const cyskalyr::Vec3 relDisp = (pt.position + corr - pt.prevPosition) - surfaceVel * subDt;
                 const cyskalyr::Vec3 tangDisp = relDisp - pushNormal * cyskalyr::dot(relDisp, pushNormal);
                 const float tangLen = cyskalyr::length(tangDisp);
                 if (tangLen > 1e-12f) {
