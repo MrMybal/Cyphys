@@ -828,7 +828,7 @@ enum FeatureKind : uint32_t {
     kFeatPolyRefA = 8u,
     kFeatPolyRefB = 9u,
     kFeatCapsuleFace = 10u,
-    kFeatSampled = 11u,
+    // 11 was the sampled points of cylinders
     kFeatSphereTri = 12u,
 };
 
@@ -1093,7 +1093,7 @@ bool collideSphereCapsule(
 }
 
 // Two capsules side by side touch along a line: one point at each end of it, without which a log laid on two others
-// rocks for ever. The line is the stretch where the axes face each other, cut where their angle has opened the gap by
+// rocks for ever. So do cylinders, and the edges of polytopes (as a line without radius). The line is the stretch where the axes face each other, cut where their angle has opened the gap by
 // kCapsuleLineGap: it shrinks as the capsules turn across each other, down to the single closest point. The points
 // keep the distance along the normal, so an end that is still up is known before it lands.
 constexpr float kCapsuleLineGap = 0.05f; // cm
@@ -1861,7 +1861,40 @@ struct ConvexView {
     }
 };
 
-// Face of a polytope view whose outward normal is most aligned with dir. Returns vertex count (0 if none).
+/// The caps of a cylinder as polygons, fixed to it (cosine and sine of each corner). A cap passes at most 2 % of the
+/// radius beyond the sides.
+constexpr int kCapSides = 16;
+constexpr float kCapCorners[kCapSides][2] = {
+    {1.0f, 0.0f}, {0.92387953f, 0.38268343f}, {0.70710678f, 0.70710678f}, {0.38268343f, 0.92387953f},
+    {0.0f, 1.0f}, {-0.38268343f, 0.92387953f}, {-0.70710678f, 0.70710678f}, {-0.92387953f, 0.38268343f},
+    {-1.0f, 0.0f}, {-0.92387953f, -0.38268343f}, {-0.70710678f, -0.70710678f}, {-0.38268343f, -0.92387953f},
+    {0.0f, -1.0f}, {0.38268343f, -0.92387953f}, {0.70710678f, -0.70710678f}, {0.92387953f, -0.38268343f},
+};
+
+int cylinderCap(
+    const CylinderShape& cylinder,
+    const cyskalyr::RigidTransform& tf,
+    const cyskalyr::Vec3& dir,
+    ClipVert outPoly[kCapSides],
+    cyskalyr::Vec3& outN,
+    float& outOff,
+    uint32_t& outFaceId) noexcept {
+    const cyskalyr::Mat3 rot = cyskalyr::Mat3::fromQuat(tf.rotation);
+    const float side = (cyskalyr::dot(rot[2], dir) < 0.0f) ? -1.0f : 1.0f;
+    outFaceId = (side < 0.0f) ? 1u : 0u;
+    outN = rot[2] * side;
+    outOff = cyskalyr::dot(outN, tf.translation) + cylinder.halfHeight();
+    const cyskalyr::Vec3 center = tf.translation + outN * cylinder.halfHeight();
+    const cyskalyr::Vec3 x = rot[0] * cylinder.radius();
+    const cyskalyr::Vec3 y = rot[1] * cylinder.radius();
+    for (int k = 0; k < kCapSides; ++k) {
+        outPoly[k] = {center + x * kCapCorners[k][0] + y * kCapCorners[k][1], clipVertexId(static_cast<uint32_t>(k))};
+    }
+    return kCapSides;
+}
+
+// Face of a polytope view, or cap of a cylinder, whose outward normal is most aligned with dir. Returns the vertex
+// count (0 if none).
 int extractFace(
     const ConvexView& v,
     const cyskalyr::Vec3& dir,
@@ -1918,17 +1951,22 @@ int extractFace(
         outFaceId = static_cast<uint32_t>(bestIdx);
         return static_cast<int>(cnt);
     }
+    if (t == ShapeType::Cylinder) {
+        return cylinderCap(static_cast<const CylinderShape&>(*v.shape), v.tf, dir, outPoly, outN, outOff, outFaceId);
+    }
     return 0;
 }
 
-// Face-face clipping manifold between two polytopes. n points from A toward B.
+// Face-face clipping manifold between two polytopes, or caps of cylinders. n points from A toward B. Below minAlign
+// (cosine between n and the best face, 45 degrees by default) this is an edge contact.
 bool buildPolytopeManifold(
     const ConvexView& A,
     const ConvexView& B,
     const cyskalyr::Vec3& n,
     float specDist,
     bool preferB,
-    ContactManifold& out) noexcept {
+    ContactManifold& out,
+    float minAlign = 0.7f) noexcept {
     ClipVert faceA[kMaxFaceVerts];
     ClipVert faceB[kMaxFaceVerts];
     cyskalyr::Vec3 nA{}, nB{};
@@ -1941,11 +1979,10 @@ bool buildPolytopeManifold(
     }
     const float alignA = cyskalyr::dot(nA, n);
     const float alignB = -cyskalyr::dot(nB, n);
-    constexpr float kMinAlign = 0.7f;   // below ~45 degrees this is an edge contact
     constexpr float kRefBias = 0.02f;   // deterministic preference to avoid ref-face flip-flop
     const bool refIsA = preferB ? (alignA > alignB + kRefBias) : (alignA + kRefBias >= alignB);
     const float refAlign = refIsA ? alignA : alignB;
-    if (refAlign < kMinAlign) {
+    if (refAlign < minAlign) {
         return false;
     }
 
@@ -1985,7 +2022,35 @@ bool buildPolytopeManifold(
     return true;
 }
 
-// Capsule lying on a polytope face: clip the core segment against the face side planes (up to 2 points).
+/// The axis of a capsule or of a cylinder, and its radius.
+struct RoundAxis {
+    cyskalyr::Vec3 ends[2];
+    float radius;
+};
+
+RoundAxis roundAxis(const ConvexView& v) noexcept {
+    float halfHeight = 0.0f;
+    float radius = 0.0f;
+    if (v.isCapsule()) {
+        const auto& capsule = static_cast<const CapsuleShape&>(*v.shape);
+        halfHeight = capsule.halfHeight();
+        radius = capsule.radius();
+    } else {
+        const auto& cylinder = static_cast<const CylinderShape&>(*v.shape);
+        halfHeight = cylinder.halfHeight();
+        radius = cylinder.radius();
+    }
+    return {{cyskalyr::transformPoint(v.tf, {0.0f, 0.0f, -halfHeight}), cyskalyr::transformPoint(v.tf, {0.0f, 0.0f, halfHeight})}, radius};
+}
+
+/// From the axis of a cylinder to the line of its side that is furthest along dir (dir is not along the axis).
+cyskalyr::Vec3 cylinderSideOffset(const RoundAxis& axis, const cyskalyr::Vec3& dir) noexcept {
+    const cyskalyr::Vec3 along = fpm::normalizeOr(axis.ends[1] - axis.ends[0], cyskalyr::Vec3::zero(), 1e-6f);
+    return fpm::normalizeOr(dir - along * cyskalyr::dot(dir, along), dir, 1e-6f) * axis.radius;
+}
+
+// Capsule or cylinder lying on a polytope face or on the cap of a cylinder: clip the line of its side that faces it
+// against the face side planes (up to 2 points).
 bool buildCapsuleFaceManifold(
     const ConvexView& capV,
     const ConvexView& polyV,
@@ -1993,10 +2058,8 @@ bool buildCapsuleFaceManifold(
     const cyskalyr::Vec3& nAtoB,
     float specDist,
     ContactManifold& out) noexcept {
-    const auto& cap = static_cast<const CapsuleShape&>(*capV.shape);
-    const cyskalyr::Vec3 c0 = cyskalyr::transformPoint(capV.tf, {0.0f, 0.0f, -cap.halfHeight()});
-    const cyskalyr::Vec3 c1 = cyskalyr::transformPoint(capV.tf, {0.0f, 0.0f, cap.halfHeight()});
-    const cyskalyr::Vec3 seg = c1 - c0;
+    const RoundAxis axis = roundAxis(capV);
+    const cyskalyr::Vec3 seg = axis.ends[1] - axis.ends[0];
     const float segLenSq = cyskalyr::lengthSquared(seg);
     if (segLenSq <= 1e-4f) { // cm^2
         return false;
@@ -2013,6 +2076,9 @@ bool buildCapsuleFaceManifold(
     if (cyskalyr::abs(cyskalyr::dot(seg, faceN)) > 0.3f * cyskalyr::sqrt(segLenSq)) {
         return false; // not lying on the face: the single closest point is the right manifold
     }
+    const cyskalyr::Vec3 toSide = capV.isCylinder() ? cylinderSideOffset(axis, -faceN) : -faceN * axis.radius;
+    const cyskalyr::Vec3 c0 = axis.ends[0] + toSide;
+    const cyskalyr::Vec3 c1 = axis.ends[1] + toSide;
 
     cyskalyr::Vec3 centroid = cyskalyr::Vec3::zero();
     for (int i = 0; i < cnt; ++i) centroid += face[i].p;
@@ -2054,12 +2120,10 @@ bool buildCapsuleFaceManifold(
     const float ts[2] = {t0, t1};
     const uint32_t ids[2] = {id0, id1};
     for (int k = 0; k < 2; ++k) {
-        const cyskalyr::Vec3 core = c0 + seg * ts[k];
-        const float planeDist = cyskalyr::dot(faceN, core) - faceOff;
-        const float sep = planeDist - cap.radius();
+        const cyskalyr::Vec3 onCapsule = c0 + seg * ts[k];
+        const float sep = cyskalyr::dot(faceN, onCapsule) - faceOff;
         if (sep > specDist) continue;
-        const cyskalyr::Vec3 onCapsule = core - faceN * cap.radius();
-        const cyskalyr::Vec3 onPoly = core - faceN * planeDist;
+        const cyskalyr::Vec3 onPoly = onCapsule - faceN * sep;
         if (capsuleIsA) {
             pushPoint(m, onCapsule, onPoly, sep, makeFeature(kFeatCapsuleFace, faces, ids[k]));
         } else {
@@ -2068,6 +2132,126 @@ bool buildCapsuleFaceManifold(
     }
     if (m.pointCount == 0) {
         return false;
+    }
+    out = m;
+    return true;
+}
+
+/// The edge of the best face of a polytope toward dir that goes furthest that way.
+bool polytopeEdge(const ConvexView& v, const cyskalyr::Vec3& dir, cyskalyr::Vec3 (&outEnds)[2]) noexcept {
+    ClipVert face[kMaxFaceVerts];
+    cyskalyr::Vec3 faceN{};
+    float faceOff = 0.0f;
+    uint32_t faceId = 0;
+    const int count = extractFace(v, dir, face, faceN, faceOff, faceId);
+    if (count < 3) {
+        return false;
+    }
+    float best = -std::numeric_limits<float>::max();
+    for (int i = 0; i < count; ++i) {
+        const cyskalyr::Vec3& p = face[i].p;
+        const cyskalyr::Vec3& q = face[(i + 1) % count].p;
+        const float reach = (cyskalyr::min)(cyskalyr::dot(p, dir), cyskalyr::dot(q, dir));
+        if (reach > best) {
+            best = reach;
+            outEnds[0] = p;
+            outEnds[1] = q;
+        }
+    }
+    return true;
+}
+
+// Contacts of a cylinder. Its caps are flat, its side is straight: what it lays on another shape is a polygon or a
+// line, cut to the part that is above the other shape. A drum past the edge of a platform is carried by its overlap
+// only, and one that stands on a floor by the same points from one step to the next.
+bool buildCylinderManifold(
+    const ConvexView& A,
+    const ConvexView& B,
+    const ConvexDistanceResult& closest,
+    float specDist,
+    bool preferB,
+    ContactManifold& out) noexcept {
+    constexpr float kFaceAlign = 0.95f; // beyond 18 degrees, the closest points are on an edge
+    const cyskalyr::Vec3& n = closest.normal;
+    const auto isRound = [](const ConvexView& v) noexcept { return v.isCapsule() || v.isCylinder(); };
+    if (!((A.isPolytope() || isRound(A)) && (B.isPolytope() || isRound(B)))) {
+        return false; // a sphere: one point
+    }
+    // A cylinder shows its cap or its side, a capsule its side.
+    const auto axisDirection = [](const ConvexView& v) noexcept {
+        return cyskalyr::rotate(v.tf.rotation, cyskalyr::Vec3::unitZ());
+    };
+    const auto showsSide = [&](const ConvexView& v) noexcept {
+        return isRound(v) && (v.isCapsule() || cyskalyr::abs(cyskalyr::dot(axisDirection(v), n)) < 0.7f);
+    };
+    const bool sideA = showsSide(A);
+    const bool sideB = showsSide(B);
+
+    if (!sideA && !sideB) {
+        if (!buildPolytopeManifold(A, B, n, specDist, preferB, out, kFaceAlign)) {
+            return false;
+        }
+        // Tilted, the cylinder touches with the round of its rim, a little lower than the corners of the polygon.
+        float deepest = std::numeric_limits<float>::max();
+        for (uint8_t i = 0; i < out.pointCount; ++i) {
+            deepest = (cyskalyr::min)(deepest, out.points[i].separation);
+        }
+        const float rim = cyskalyr::dot(closest.pointB - closest.pointA, out.normal);
+        if (rim < deepest - 0.01f) { // cm
+            pushPoint(out, closest.pointA, closest.pointB, rim, makeFeature(kFeatGjkPoint, 0, 0));
+        }
+        return true;
+    }
+    if (!(sideA && sideB)
+        && buildCapsuleFaceManifold(sideA ? A : B, sideA ? B : A, sideA, n, specDist, out)) {
+        return true;
+    }
+
+    // Two lines: the sides of two round shapes, or a side against the edge of a polytope. The closest points of the two
+    // axes give the normal better than those of the round surfaces, known to about a degree.
+    RoundAxis lines[2];
+    const ConvexView* const views[2] = {&A, &B};
+    for (int i = 0; i < 2; ++i) {
+        if (isRound(*views[i])) {
+            lines[i] = roundAxis(*views[i]);
+        } else {
+            lines[i].radius = 0.0f;
+            if (!polytopeEdge(*views[i], (i == 0) ? n : -n, lines[i].ends)) {
+                return false;
+            }
+        }
+    }
+    cyskalyr::Vec3 cA, cB;
+    closestPointsOnSegments(lines[0].ends[0], lines[0].ends[1], lines[1].ends[0], lines[1].ends[1], cA, cB);
+    const float dist = cyskalyr::length(cB - cA);
+    if (dist <= kLengthEpsilon) {
+        return false;
+    }
+    ContactManifold m{};
+    m.normal = (cB - cA) * (1.0f / dist);
+    if (cyskalyr::dot(m.normal, n) < 0.99f) {
+        return false; // the closest points are elsewhere: on a cap, on another edge
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (views[i]->isCylinder()) {
+            if (cyskalyr::abs(cyskalyr::dot(axisDirection(*views[i]), m.normal)) > 0.1f) {
+                return false; // at the end of the line, on the rim
+            }
+            const cyskalyr::Vec3 toOther = (i == 0) ? m.normal : -m.normal;
+            const cyskalyr::Vec3 shift = cylinderSideOffset(lines[i], toOther) - toOther * lines[i].radius;
+            lines[i].ends[0] += shift;
+            lines[i].ends[1] += shift;
+            ((i == 0) ? cA : cB) += shift;
+        }
+    }
+    if (!pushCapsuleLine(lines[0].ends, lines[0].radius, lines[1].ends, lines[1].radius, cA, m.normal, dist, specDist, m)) {
+        const cyskalyr::Vec3 pA = cA + m.normal * lines[0].radius;
+        const cyskalyr::Vec3 pB = cB - m.normal * lines[1].radius;
+        const float separation = cyskalyr::dot(pB - pA, m.normal);
+        if (separation > specDist) {
+            return false;
+        }
+        pushPoint(m, pA, pB, separation, makeFeature(kFeatCapsuleCapsule, 0, 0));
     }
     out = m;
     return true;
@@ -2103,34 +2287,13 @@ bool collideConvexGeneral(
         }
     }
 
+    if ((A.isCylinder() || B.isCylinder()) && buildCylinderManifold(A, B, dr, specDist, preferB, out)) {
+        return true;
+    }
+
     out.pointCount = 0;
     out.normal = n;
     pushPoint(out, dr.pointA, dr.pointB, dr.separation, makeFeature(kFeatGjkPoint, 0, 0));
-
-    // Cylinders have flat caps but no polygonal faces: sample perturbed support pairs for a stable patch.
-    if (A.isCylinder() || B.isCylinder()) {
-        const GjkConvex fa = A.full();
-        const GjkConvex fb = B.full();
-        const cyskalyr::OrthonormalBasis basis = cyskalyr::stableOrthonormalBasis(n);
-        const cyskalyr::Vec3 t1 = basis.tangent;
-        const cyskalyr::Vec3 t2 = basis.bitangent;
-        const float eps = 0.04f;
-        const cyskalyr::Vec3 pertDirs[4] = {
-            cyskalyr::normalizeOr(n + t1 * eps, cyskalyr::Vec3::zero(), 1e-6f),
-            cyskalyr::normalizeOr(n - t1 * eps, cyskalyr::Vec3::zero(), 1e-6f),
-            cyskalyr::normalizeOr(n + t2 * eps, cyskalyr::Vec3::zero(), 1e-6f),
-            cyskalyr::normalizeOr(n - t2 * eps, cyskalyr::Vec3::zero(), 1e-6f),
-        };
-        const float depth = (cyskalyr::max)(0.0f, -dr.separation);
-        for (int k = 0; k < 4; ++k) {
-            const cyskalyr::Vec3 pA = fa.support(pertDirs[k]);
-            const cyskalyr::Vec3 pB = fb.support(-pertDirs[k]);
-            const float sep = cyskalyr::dot(pB - pA, n);
-            if (sep <= specDist && sep >= -depth - 5.0f) { // cm
-                pushPoint(out, pA, pA + n * sep, sep, makeFeature(kFeatSampled, 0, static_cast<uint32_t>(k)));
-            }
-        }
-    }
     return true;
 }
 

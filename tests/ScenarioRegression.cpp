@@ -347,7 +347,7 @@ void pileOfLogs() {
 // B5, B6: triangles of a level or a terrain seen one at a time
 
 /// A level floor of square cells, as a mesh or as a height field.
-void addGridFloor(PhysicsWorld& world, float cell, bool heightField) {
+void addGridFloor(PhysicsWorld& world, float cell, bool heightField, float friction = 0.0f) {
     constexpr uint32_t kCells = 80;
     const float corner = -0.5f * kCells * cell;
     BodyDesc d;
@@ -358,7 +358,7 @@ void addGridFloor(PhysicsWorld& world, float cell, bool heightField) {
     } else {
         d = bodyDesc(MotionType::Static, gridMesh(kCells, cell, 0.0f), at(0, 0, 0));
     }
-    d.material.friction = 0.0f;
+    d.material.friction = friction;
     (void)world.createBody(d);
 }
 
@@ -474,6 +474,7 @@ void fallAlongPlatform() {
         box(20, 20, 50),
         hullBox({-20, -20, -30}, {20, 20, 30}),
         std::make_shared<cyphys::CapsuleShape>(20.0f, 30.0f),
+        std::make_shared<cyphys::CylinderShape>(20.0f, 30.0f),
     };
     for (const int cells : {1, 16}) {
         const ShapePtr platform = stepMesh(300.0f, cells);
@@ -500,6 +501,82 @@ void fallAlongPlatform() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// B3: cylinders on flat things
+
+/// Drums and columns stand still on a level or a terrain, wherever they are put.
+void standingDrums() {
+    struct Drum { float radius; float halfHeight; };
+    for (const Drum drum : {Drum{30, 45}, Drum{25, 150}}) {
+        const ShapePtr shape = std::make_shared<cyphys::CylinderShape>(drum.radius, drum.halfHeight);
+        for (const bool heightField : {false, true}) {
+            for (const float cell : {25.0f, 100.0f, 400.0f}) {
+                PhysicsWorld world(config());
+                addGridFloor(world, cell, heightField, 0.6f);
+                std::vector<BodyId> drums;
+                std::vector<cyskalyr::DVec3> starts;
+                for (int i = 0; i < 40; ++i) { // over a square of 8 m, never twice at the same place of a cell
+                    const auto tf = at(-360 + 107.3 * (i % 8), -300 + 151.7 * (i / 8), drum.halfHeight + 0.5f);
+                    drums.push_back(add(world, MotionType::Dynamic, shape, tf, 50.0f));
+                    starts.push_back(tf.translation);
+                }
+                run(world, 300);
+                for (size_t i = 0; i < drums.size(); ++i) {
+                    CHECK(world.isBodySleeping(drums[i]));
+                    const auto moved = world.getBodyTransform(drums[i]).translation - starts[i];
+                    CHECK(std::hypot(moved.x, moved.y) < 0.5);
+                }
+            }
+        }
+    }
+}
+
+/// A drum whose centre is past the edge of a platform falls, whichever of the two was created first.
+void drumPastTheEdge() {
+    const ShapePtr drum = std::make_shared<cyphys::CylinderShape>(50.0f, 50.0f);
+    const ShapePtr platforms[] = {
+        box(100, 100, 20),
+        hullBox({-100, -100, -20}, {100, 100, 20}),
+        std::make_shared<cyphys::CylinderShape>(100.0f, 20.0f),
+        stepMesh(500.0f, 1),
+        stepMesh(500.0f, 16),
+    };
+    for (const ShapePtr& platform : platforms) {
+        const bool mesh = !platform->isConvex();
+        const auto platformAt = mesh ? at(0, 0, 0) : at(100, 0, 480);
+        for (const double past : {10.0, 40.0, 48.0}) {
+            for (const bool drumFirst : {false, true}) {
+                PhysicsWorld world(config());
+                BodyId id;
+                if (drumFirst) id = add(world, MotionType::Dynamic, drum, at(-past, 0, 550), 20.0f);
+                (void)add(world, MotionType::Static, platform, platformAt);
+                if (!drumFirst) id = add(world, MotionType::Dynamic, drum, at(-past, 0, 550), 20.0f);
+                run(world, 300);
+                CHECK(height(world, id) < 450.0);
+            }
+        }
+    }
+}
+
+/// Drums lying in a pile between two walls, side by side and on each other, come to rest.
+void pileOfDrums() {
+    for (const float yaw : {0.0f, 0.01f, 0.03f}) {
+        PhysicsWorld world(config());
+        (void)add(world, MotionType::Static, box(3000, 3000, 50), at(0, 0, -50));
+        (void)add(world, MotionType::Static, box(200, 10, 200), at(0, -100, 200));
+        (void)add(world, MotionType::Static, box(200, 10, 200), at(0, 100, 200));
+        const ShapePtr drum = std::make_shared<cyphys::CylinderShape>(28.0f, 60.0f);
+        std::vector<BodyId> drums;
+        for (int i = 0; i < 15; ++i) {
+            const Quat turn = Quat::fromAxisAngle(Vec3::unitZ(), i % 2 == 0 ? yaw : -yaw) * kLying;
+            drums.push_back(add(world, MotionType::Dynamic, drum, at(0, -58 + 58 * (i % 3), 35 + (i / 3) * 62, turn), 50.0f));
+        }
+        run(world, 1200);
+        CHECK(std::all_of(drums.begin(), drums.end(), [&world](BodyId id) { return world.isBodySleeping(id); }));
+        CHECK(std::all_of(drums.begin(), drums.end(), [&world](BodyId id) { return height(world, id) > 27.0; }));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 struct Scenario {
     const char* name;
@@ -520,6 +597,9 @@ const Scenario kScenarios[] = {
     {"crates sliding on a grid", slidingCrates},
     {"ball against a kerb", ballAgainstKerb},
     {"fall along a platform", fallAlongPlatform},
+    {"standing drums", standingDrums},
+    {"drum past the edge", drumPastTheEdge},
+    {"pile of drums", pileOfDrums},
 };
 
 } // namespace

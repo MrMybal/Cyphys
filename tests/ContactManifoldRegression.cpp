@@ -136,10 +136,138 @@ void capsulesSideBySide() {
     CHECK(lines > pairs / 3);
 }
 
+/// How far a point is outside of a box, a cylinder or a capsule (negative inside).
+float outside(const cyphys::Shape& shape, const cyskalyr::RigidTransform& tf, const Vec3& worldPoint) {
+    const Vec3 p = cyskalyr::inverseTransformPoint(tf, worldPoint);
+    switch (shape.type()) {
+    case cyphys::ShapeType::Box: {
+        const Vec3 h = static_cast<const cyphys::BoxShape&>(shape).halfExtents();
+        return (std::max)({std::fabs(p.x) - h.x, std::fabs(p.y) - h.y, std::fabs(p.z) - h.z});
+    }
+    case cyphys::ShapeType::Cylinder: {
+        const auto& c = static_cast<const cyphys::CylinderShape&>(shape);
+        return (std::max)(std::hypot(p.x, p.y) - c.radius(), std::fabs(p.z) - c.halfHeight());
+    }
+    default: {
+        const auto& c = static_cast<const cyphys::CapsuleShape&>(shape);
+        const float z = std::fabs(p.z) - c.halfHeight();
+        return cyskalyr::length(Vec3{p.x, p.y, (std::max)(z, 0.0f)}) - c.radius();
+    }
+    }
+}
+
+/// B3: every contact of a cylinder is on both shapes. Points past the edge of the other shape used to hold drums in
+/// the air, and changed from one step to the next.
+void cylinderContactsOnBothShapes() {
+    Random random(3);
+    int touching = 0;
+    int flat = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const cyphys::CylinderShape cylinder(random.between(5, 60), random.between(5, 60));
+        const cyphys::BoxShape box({random.between(5, 60), random.between(5, 60), random.between(5, 60)});
+        const cyphys::CylinderShape round(random.between(5, 60), random.between(5, 60));
+        const cyphys::CapsuleShape capsule(random.between(5, 60), random.between(5, 60));
+        const cyphys::Shape* const others[] = {&box, &round, &capsule};
+        const cyphys::Shape& other = *others[i % 3];
+
+        // One on the other along an axis of each, turned by nothing, little or anything.
+        const Quat quarter[] = {Quat::identity(), Quat::fromAxisAngle(Vec3::unitX(), 0.5f * cyskalyr::kPi), Quat::fromAxisAngle(Vec3::unitY(), 0.5f * cyskalyr::kPi)};
+        const float spin = random.between(-3.0f, 3.0f);
+        const float tilt = i % 4 == 0 ? 0.0f : std::pow(10.0f, random.between(-4.0f, 0.2f));
+        const Quat turn = Quat::fromAxisAngle(random.direction(), tilt) * Quat::fromAxisAngle(Vec3::unitZ(), spin);
+        const cyskalyr::RigidTransform tfA{{30, 10, 200}, cyskalyr::normalize(turn * quarter[(i / 12) % 3])};
+        cyskalyr::RigidTransform tfB{{30 + random.between(-60, 60), 10 + random.between(-60, 60), 0}, quarter[(i / 36) % 3]};
+        const float bottom = cyskalyr::transformPoint(tfA, cylinder.support(cyskalyr::inverseTransformDirection(tfA, {0, 0, -1}))).z;
+        const float top = cyskalyr::transformPoint(tfB, other.support(cyskalyr::inverseTransformDirection(tfB, {0, 0, 1}))).z;
+        tfB.translation.z = bottom - top - random.between(-1.0f, 1.0f);
+
+        for (const bool swapped : {false, true}) {
+            std::vector<cyphys::ContactManifold> manifolds;
+            if (swapped) {
+                cyphys::collideShapes(other, tfB, cylinder, tfA, 2.0f, manifolds);
+            } else {
+                cyphys::collideShapes(cylinder, tfA, other, tfB, 2.0f, manifolds);
+            }
+            if (manifolds.empty()) continue;
+            const cyphys::ContactManifold& m = manifolds[0];
+            ++touching;
+            flat += m.pointCount >= 3 ? 1 : 0;
+            for (uint8_t p = 0; p < m.pointCount; ++p) {
+                const cyphys::ContactPoint& cp = m.points[p];
+                const Vec3& onCylinder = swapped ? cp.worldPointB : cp.worldPointA;
+                const Vec3& onOther = swapped ? cp.worldPointA : cp.worldPointB;
+                CHECK(outside(cylinder, tfA, onCylinder) < 0.1f);
+                CHECK(outside(other, tfB, onOther) < 0.1f);
+                CHECK(std::fabs(cyskalyr::dot(cp.worldPointB - cp.worldPointA, m.normal) - cp.separation) < 0.02f);
+            }
+        }
+    }
+    CHECK(touching > 10000);
+    CHECK(flat > touching / 10);
+}
+
+/// B3: what lays flat has the points of its outline that are above the other shape, whichever comes first.
+void cylinderPatches() {
+    const Quat lying = Quat::fromAxisAngle(Vec3::unitY(), 0.5f * cyskalyr::kPi); // along X
+    const cyphys::CylinderShape drum(30.0f, 45.0f);
+    const cyphys::BoxShape slab({100.0f, 100.0f, 10.0f});
+    const cyphys::CylinderShape disc(100.0f, 10.0f);
+    const cyphys::CapsuleShape log(20.0f, 40.0f);
+    const auto extent = [](const cyphys::ContactManifold& m) {
+        cyskalyr::Aabb box = cyskalyr::Aabb::fromCenterExtents(m.points[0].worldPointA, Vec3::zero());
+        for (uint8_t p = 1; p < m.pointCount; ++p) {
+            box.lower = cyskalyr::min(box.lower, m.points[p].worldPointA);
+            box.upper = cyskalyr::max(box.upper, m.points[p].worldPointA);
+        }
+        return box;
+    };
+    struct Case {
+        const cyphys::Shape& top;
+        cyskalyr::RigidTransform tfTop;
+        const cyphys::Shape& under;
+        cyskalyr::RigidTransform tfUnder;
+        int points;
+        Vec3 lower, upper; ///< what the points must span, within the sides of the polygon
+        float tolerance;
+    };
+    const Case cases[] = {
+        {drum, {{0, 0, 54.99f}, Quat::identity()}, slab, {{0, 0, 0}, Quat::identity()}, 4, {-30, -30, 0}, {30, 30, 0}, 9.0f},
+        {drum, {{0, 0, 54.99f}, Quat::identity()}, disc, {{0, 0, 0}, Quat::identity()}, 4, {-30, -30, 0}, {30, 30, 0}, 9.0f},
+        // Past the edge: only the part over the slab.
+        {drum, {{110, 0, 54.99f}, Quat::identity()}, slab, {{0, 0, 0}, Quat::identity()}, 4, {80, -28.3f, 0}, {100, 28.3f, 0}, 9.0f},
+        {drum, {{0, 0, 39.99f}, lying}, slab, {{0, 0, 0}, Quat::identity()}, 2, {-45, 0, 0}, {45, 0, 0}, 0.1f},
+        {drum, {{80, 0, 39.99f}, lying}, slab, {{0, 0, 0}, Quat::identity()}, 2, {35, 0, 0}, {100, 0, 0}, 0.1f},
+        {drum, {{0, 0, 39.99f}, lying}, disc, {{0, 0, 0}, Quat::identity()}, 2, {-45, 0, 0}, {45, 0, 0}, 0.1f},
+        {drum, {{60, 0, 59.99f}, lying}, drum, {{0, 0, 0}, lying}, 2, {15, 0, 0}, {45, 0, 0}, 0.1f},
+        {drum, {{60, 0, 49.99f}, lying}, log, {{0, 0, 0}, lying}, 2, {15, 0, 0}, {40, 0, 0}, 0.1f},
+        {log, {{0, 0, 64.99f}, lying}, drum, {{0, 0, 0}, Quat::identity()}, 2, {-30, 0, 0}, {30, 0, 0}, 0.7f},
+    };
+    for (const Case& c : cases) {
+        for (const bool swapped : {false, true}) {
+            std::vector<cyphys::ContactManifold> manifolds;
+            if (swapped) {
+                cyphys::collideShapes(c.under, c.tfUnder, c.top, c.tfTop, 2.0f, manifolds);
+            } else {
+                cyphys::collideShapes(c.top, c.tfTop, c.under, c.tfUnder, 2.0f, manifolds);
+            }
+            CHECK(manifolds.size() == 1);
+            if (manifolds.size() != 1) continue;
+            const cyphys::ContactManifold& m = manifolds[0];
+            CHECK(m.pointCount == c.points);
+            CHECK(std::fabs(m.normal.z) > 0.99999f);
+            const cyskalyr::Aabb box = extent(m);
+            CHECK(std::fabs(box.lower.x - c.lower.x) < c.tolerance && std::fabs(box.upper.x - c.upper.x) < c.tolerance);
+            CHECK(std::fabs(box.lower.y - c.lower.y) < c.tolerance && std::fabs(box.upper.y - c.upper.y) < c.tolerance);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     capsulesSideBySide();
+    cylinderContactsOnBothShapes();
+    cylinderPatches();
     if (gFailures != 0) {
         std::cerr << gFailures << " failure(s) in cyphys_contact_manifold_regression\n";
         return 1;
