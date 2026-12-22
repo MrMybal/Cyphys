@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -238,6 +239,17 @@ public:
         ship.setGridLinearAcceleration({150.0f * turn, 0, 0});
         ship.step(kDt);
         world.step(kDt);
+    }
+
+    /// Everything that advances with the time, by `dt` alone.
+    void advance(float dt) {
+        walker.update({180.0f, 0, 0}, dt);
+        cyphys::VehicleInput input;
+        input.throttle = 1.0f;
+        car->update(input, dt);
+        cloth.step(world, dt);
+        ship.step(dt);
+        world.step(dt);
     }
 
     /// What a tick left, for the world as for the game: the events with their impulses are in it.
@@ -614,9 +626,42 @@ void costsWhatMoved() {
     CHECK(back * 4.0 < anew);
 }
 
+/// A step of time that is not one (a clock that went back, a division by zero in the game) changes nothing, wherever it
+/// is given.
+void ignoresWhatIsNotATime() {
+    Game game(1);
+    for (int i = 0; i < 40; ++i) game.tick();
+    game.skeleton.setMode(cyphys::SkeletalBodyMode::Kinematic);
+    const float inf = std::numeric_limits<float>::infinity();
+    for (const float dt : {0.0f, -kDt, inf, -inf, std::numeric_limits<float>::quiet_NaN()}) {
+        Game::Save before;
+        Game::Save after;
+        game.save(before);
+        game.advance(dt);
+        game.save(after);
+        CHECK(before.physics.bytes == after.physics.bytes);
+
+        // The pose of an animation is still taken, without a speed.
+        std::vector<cyskalyr::WorldRigidTransform> pose;
+        std::vector<cyskalyr::WorldRigidTransform> shown;
+        game.skeleton.readBackBoneTransforms(pose);
+        for (auto& bone : pose) bone.translation.x += 10.0;
+        game.skeleton.syncFromAnimationPose(pose, dt);
+        game.skeleton.readBackBoneTransforms(shown);
+        for (size_t i = 0; i < pose.size(); ++i) {
+            CHECK(cyskalyr::length(pose[i].translation - shown[i].translation) < 1e-3);
+        }
+    }
+    for (int i = 0; i < 40; ++i) game.tick();
+    CHECK(cyskalyr::length(game.walker.position()) < 5000.0); // false for a NaN
+    CHECK(cyskalyr::length(game.cloth.particleWorldPosition(40)) < 5000.0);
+    CHECK(std::abs(game.car->engineRpm()) < 1.0e5f);
+}
+
 } // namespace
 
 int main() {
+    ignoresWhatIsNotATime();
     goesOnTheSame();
     rollsBackAtEveryTick();
     showsWhatIsRestored();

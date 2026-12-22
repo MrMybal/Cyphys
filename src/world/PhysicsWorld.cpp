@@ -2,6 +2,7 @@
 #include "cyphys/world/PhysicsWorld.h"
 #include "cyphys/core/Hash.h"
 #include "core/SlotScan.h"
+#include "core/Timestep.h"
 
 #include <algorithm>
 #include <cmath>
@@ -465,7 +466,7 @@ void PhysicsWorld::optimizeBroadPhase() {
 void PhysicsWorld::step(float dt) {
     CYI_SCOPE("Cyphys/World/step");
     // Rejects zero, negative, NaN and infinite timesteps (NaN would poison the whole state).
-    if (!(dt > 1e-12f) || !cyskalyr::isFinite(dt)) {
+    if (!isTimestep(dt)) {
         CYI_LOG(Warning, "Cyphys/World", "Ignored invalid timestep");
         return;
     }

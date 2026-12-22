@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
 #include "cyphys/world/SavedState.h"
+#include "core/Timestep.h"
 
 #include <utility>
 
@@ -18,7 +19,7 @@ LocalPhysicsGrid::LocalPhysicsGrid(const LocalGridConfig& config)
 
 void LocalPhysicsGrid::step(float dt) {
     CYI_SCOPE("Cyphys/Grid/step");
-    if (dt <= 1e-12f) {
+    if (!isTimestep(dt)) {
         return;
     }
 

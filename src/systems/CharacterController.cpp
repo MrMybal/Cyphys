@@ -2,6 +2,7 @@
 #include "cyphys/systems/CharacterController.h"
 #include "cyphys/world/SavedState.h"
 #include "dynamics/PointVelocity.h"
+#include "core/Timestep.h"
 
 #include <algorithm>
 #include <cmath>
@@ -273,7 +274,7 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const cyskalyr::Vec3&
 
 void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt) {
     CYI_SCOPE("Cyphys/Character/update");
-    if (dt <= 1e-12f) {
+    if (!isTimestep(dt)) {
         return;
     }
 

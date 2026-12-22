@@ -2,6 +2,7 @@
 #include "cyphys/dynamics/Solver.h"
 #include "cyphys/world/SavedState.h"
 #include "dynamics/SolverInternal.h"
+#include "core/Timestep.h"
 
 #include <algorithm>
 #include <atomic>
@@ -382,7 +383,7 @@ void TgsSoftSolver::solveIslands(
     const SubstepConstraintHooks* constraintHooks,
     const std::vector<std::pair<uint32_t, uint32_t>>* constraintPairs) {
     CYI_SCOPE("Cyphys/Solver/islands");
-    if (dt <= 1e-12f || activeIslandCount == 0) {
+    if (!isTimestep(dt) || activeIslandCount == 0) {
         return;
     }
 

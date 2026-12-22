@@ -2,6 +2,7 @@
 #include "cyphys/systems/SkeletalPhysics.h"
 #include "cyphys/collision/Primitives.h"
 #include "world/StateLists.h"
+#include "core/Timestep.h"
 
 #include <cmath>
 
@@ -10,7 +11,7 @@ namespace cyphys {
 namespace {
 
 cyskalyr::Vec3 computeAngularVelocityBetween(const cyskalyr::Quat& qPrev, const cyskalyr::Quat& qCur, float dt) noexcept {
-    if (dt <= 1e-12f) return cyskalyr::Vec3::zero();
+    if (!isTimestep(dt)) return cyskalyr::Vec3::zero();
     const cyskalyr::Quat dq = cyskalyr::normalizeOr(qCur * cyskalyr::conjugate(qPrev), cyskalyr::Quat::identity(), 1e-6f);
     return cyskalyr::rotationVector(dq) * (1.0f / dt); // shortest way
 }
@@ -162,7 +163,7 @@ void SkeletalPhysicsInstance::syncFromAnimationPose(
     CYI_SCOPE("Cyphys/Skeleton/fromAnimation");
     const size_t n = (boneWorldTransforms.size() < boneBodies_.size())
         ? boneWorldTransforms.size() : boneBodies_.size();
-    const bool validDt = dt > 1e-12f;
+    const bool validDt = isTimestep(dt);
 
     for (size_t i = 0; i < n; ++i) {
         const cyskalyr::WorldRigidTransform targetBodyTf = boneToBodyTransform(i, boneWorldTransforms[i]);

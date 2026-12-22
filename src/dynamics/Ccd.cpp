@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Ccd.h"
 #include "dynamics/PointVelocity.h"
+#include "core/Timestep.h"
 
 #include <cmath>
 #include <optional>
@@ -45,7 +46,7 @@ void CcdSystem::resolveFastBodies(
     const std::vector<uint32_t>* candidates,
     std::vector<uint32_t>* woken) const {
     CYI_SCOPE("Cyphys/World/CCD");
-    if (dt <= 1e-12f) {
+    if (!isTimestep(dt)) {
         return;
     }
 

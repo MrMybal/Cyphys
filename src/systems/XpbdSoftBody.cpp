@@ -14,6 +14,7 @@
 #include <utility>
 #include "collision/CompoundFrames.h"
 #include "math/PointBounds.h"
+#include "core/Timestep.h"
 
 namespace cyphys {
 
@@ -613,7 +614,7 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
 
 void XpbdSoftBody::step(PhysicsWorld& world, float dt) {
     CYI_SCOPE("Cyphys/XPBD/step");
-    if (dt <= 1e-12f || particles_.empty()) {
+    if (!isTimestep(dt) || particles_.empty()) {
         return;
     }
 

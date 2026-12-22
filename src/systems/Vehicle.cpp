@@ -2,6 +2,7 @@
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/world/SavedState.h"
 #include "dynamics/PointVelocity.h"
+#include "core/Timestep.h"
 
 #include <cmath>
 #include <utility>
@@ -40,7 +41,7 @@ float VehicleController::forwardSpeed() const noexcept {
 
 void VehicleController::update(const VehicleInput& input, float dt) {
     CYI_SCOPE("Cyphys/Vehicle/update");
-    if (dt <= 1e-12f || !world_.isBodyValid(desc_.chassisBody) || desc_.wheels.empty()) {
+    if (!isTimestep(dt) || !world_.isBodyValid(desc_.chassisBody) || desc_.wheels.empty()) {
         return;
     }
 
