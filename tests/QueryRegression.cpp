@@ -455,9 +455,27 @@ void standOnManyChildren() {
     }
 }
 
+/// A body that falls asleep is seen where it stopped, not where it was one step before.
+void seenWhereItFellAsleep() {
+    PhysicsWorld world{cyphys::PhysicsWorldConfig{.workerThreads = 1}};
+    const auto ball = std::make_shared<cyphys::SphereShape>(20.0f);
+    BodyDesc d;
+    d.shape = ball;
+    d.gravityFactor = 0.0f;
+    d.linearDamping = 0.0f;
+    d.linearVelocity = {0, 0, 3.0f}; // cm/s: slow enough to fall asleep
+    const BodyId id = world.createBody(d);
+    for (int i = 0; i < 600 && !world.isBodySleeping(id); ++i) world.step(1.0f / 60.0f);
+    CHECK(world.isBodySleeping(id));
+    cyphys::RaycastHit hit;
+    CHECK(world.queries().raycast({0, 0, 100}, {0, 0, -1}, 200.0f, anyShape(), hit));
+    CHECK(std::abs(100.0 - hit.distance - (world.getBodyTransform(id).translation.z + 20.0)) < 1e-3);
+}
+
 } // namespace
 
 int main() {
+    seenWhereItFellAsleep();
     compoundsOfManyChildren();
     standOnManyChildren();
     sweepsMissNothing();

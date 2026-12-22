@@ -194,6 +194,7 @@ private:
     std::vector<uint32_t> movingAfter_;
     std::vector<uint32_t> movingAfterPrevious_; // movingAfter_ of the step before
     std::vector<uint32_t> ccdWoken_;            // sleeping bodies a CCD impact woke this step
+    std::vector<uint32_t> fellAsleep_;          // bodies the solve of this step moved, then put to sleep
     std::vector<uint32_t> activeOutdated_;      // dynamic bodies whose broadPhaseActive_ flag is out of date
     /// Slots changed through the API since the last snapshot; when snapshotEverything_ is set, no list is kept
     /// and the next snapshot is written in full.

@@ -731,6 +731,15 @@ void PhysicsWorld::step(float dt) {
         hasConstraintHooks_ ? &constraintHooks_ : nullptr,
         &constraintPairs_);
 
+    // An island falls asleep as a whole.
+    fellAsleep_.clear();
+    for (size_t i = 0; i < activeIslandCount; ++i) {
+        const Island& island = islands_[i];
+        if (!island.allSleeping && !island.bodyIndices.empty() && bodies_.sleeping[island.bodyIndices.front()] != 0) {
+            fellAsleep_.insert(fellAsleep_.end(), island.bodyIndices.begin(), island.bodyIndices.end());
+        }
+    }
+
     // After the solve: the pair search of this step did not look at what else holds these bodies.
     wakeSleepersLeftBehind();
 
@@ -826,6 +835,10 @@ void PhysicsWorld::step(float dt) {
         // Nothing moves, nothing to update: no worker is woken for a world asleep.
         if (movingCount != 0) {
             jobSystem_->parallelFor(2, 1, syncTrees);
+        }
+        // The bodies this step put to sleep moved in it for the last time.
+        for (const uint32_t i : fellAsleep_) {
+            if (bodies_.sleeping[i] != 0) syncBodyToBroadPhase(i, cyskalyr::DVec3::zero(), true);
         }
         }
     }
