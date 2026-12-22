@@ -3670,6 +3670,30 @@ constexpr float kBesideDepth = 4.0f; // cm
 /// ...and the contact pushes it at more than 25 degrees from the normal of the face (cosine).
 constexpr float kSquareContactCos = 0.9f;
 
+/// The lowest point of the side of a lying capsule or cylinder toward -up, in the cross-section of a point of its
+/// surface. The point itself for another shape, or when the shape stands on its end.
+cyskalyr::Vec3 lowestOnSide(const Shape& convex, const cyskalyr::RigidTransform& tf, const cyskalyr::Vec3& up, const cyskalyr::Vec3& onSurface) noexcept {
+    float radius = 0.0f;
+    float halfHeight = 0.0f;
+    if (convex.type() == ShapeType::Capsule) {
+        radius = static_cast<const CapsuleShape&>(convex).radius();
+        halfHeight = static_cast<const CapsuleShape&>(convex).halfHeight();
+    } else if (convex.type() == ShapeType::Cylinder) {
+        radius = static_cast<const CylinderShape&>(convex).radius();
+        halfHeight = static_cast<const CylinderShape&>(convex).halfHeight();
+    } else {
+        return onSurface;
+    }
+    const cyskalyr::Vec3 axis = cyskalyr::rotate(tf.rotation, cyskalyr::Vec3::unitZ());
+    const float along = cyskalyr::dot(axis, up);
+    if (cyskalyr::abs(along) > 0.7f) {
+        return onSurface;
+    }
+    const float t = cyskalyr::clamp(cyskalyr::dot(onSurface - tf.translation, axis), -halfHeight, halfHeight);
+    const cyskalyr::Vec3 out = (convex.type() == ShapeType::Capsule) ? up : (up - axis * along) * (1.0f / cyskalyr::sqrt(1.0f - along * along));
+    return tf.translation + axis * t - out * radius;
+}
+
 bool collideConvexTriangle(
     const Shape& convex,
     const cyskalyr::RigidTransform& tfC,
@@ -3767,7 +3791,7 @@ bool collideConvexTriangle(
     const float centerPlaneDist = cyskalyr::dot(cyskalyr::transformPoint(tfC, innerPoint(convex)) - w0, triNormal);
     if (centerPlaneDist > 0.0f && activeEdges != 0x7u) {
         const float align = cyskalyr::dot(-m.normal, triNormal);
-        if (align < 0.995f) {
+        if (align < 1.0f - 1e-6f) {
             uint8_t fMask = 0;
             (void)closestPointOnTriangle(m.points[0].worldPointB, w0, w1, w2, fMask);
             const cyskalyr::Vec3 pB = m.points[0].worldPointB;
@@ -3801,6 +3825,9 @@ bool collideConvexTriangle(
                 }
                 m.normal = -triNormal;
                 for (uint8_t i = 0; i < m.pointCount; ++i) {
+                    // What touches a plane is the bottom of a round side. A point left higher on it comes down as the
+                    // shape rolls, and the solver would take that for an impact.
+                    m.points[i].worldPointA = lowestOnSide(convex, tfC, triNormal, m.points[i].worldPointA);
                     m.points[i].separation = cyskalyr::dot(m.points[i].worldPointA - w0, triNormal);
                     m.points[i].worldPointB = m.points[i].worldPointA - triNormal * m.points[i].separation;
                 }
