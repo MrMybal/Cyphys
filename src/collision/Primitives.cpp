@@ -4,6 +4,35 @@
 
 namespace cyphys {
 
+namespace {
+
+/// Where a ray enters a sphere at the origin (or a circle, for a ray without Z). The usual b * b - a * c takes the
+/// square of the radius from the square of the distance: from 200 m, a radius of 12 cm is under its rounding. Here the
+/// ray is first brought to its point closest to the centre, whose distance is compared to the radius.
+struct RoundEntry {
+    float t;                ///< along dir
+    cyskalyr::Vec3 point;   ///< on the sphere
+};
+
+bool enterRound(const cyskalyr::Vec3& origin, const cyskalyr::Vec3& dir, float radius, RoundEntry& out) noexcept {
+    const float a = cyskalyr::dot(dir, dir);
+    if (a <= 1e-12f) {
+        return false;
+    }
+    const float tClosest = -cyskalyr::dot(origin, dir) / a;
+    const cyskalyr::Vec3 closest = origin + dir * tClosest;
+    const float under = radius * radius - cyskalyr::dot(closest, closest);
+    if (under < 0.0f) {
+        return false;
+    }
+    const float half = cyskalyr::sqrt(under / a);
+    out.t = tClosest - half;
+    out.point = closest - dir * half;
+    return true;
+}
+
+} // namespace
+
 MassProperties SphereShape::computeMassProperties(float density) const noexcept {
     const float r = radius_;
     const float vol = (4.0f / 3.0f) * cyskalyr::kPi * r * r * r;
@@ -18,31 +47,21 @@ bool SphereShape::raycastLocal(
     LocalRayHit& outHit,
     CpuBackend,
     const LocalAlphaTestFn&) const {
-    const float a = cyskalyr::dot(dir, dir);
-    if (a <= 1e-12f) {
+    RoundEntry entry{};
+    if (!enterRound(origin, dir, radius_, entry)) {
         return false;
     }
-    const float b = cyskalyr::dot(origin, dir);
-    const float c = cyskalyr::dot(origin, origin) - radius_ * radius_;
-    const float disc = b * b - a * c;
-    if (disc < 0.0f) {
-        return false;
-    }
-    const float sqrtDisc = cyskalyr::sqrt(disc);
-    float t = (-b - sqrtDisc) / a;
-    if (t < 0.0f) {
-        if (c <= 0.0f) {
-            t = 0.0f;
-        } else {
+    if (entry.t < 0.0f) {
+        if (cyskalyr::dot(origin, origin) > radius_ * radius_) {
             return false;
         }
+        entry = {0.0f, origin};
     }
-    if (t > maxT) {
+    if (entry.t > maxT) {
         return false;
     }
-    const cyskalyr::Vec3 p = origin + dir * t;
-    outHit.t = t;
-    outHit.normal = cyskalyr::normalizeOr(p, cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f), 1e-6f);
+    outHit.t = entry.t;
+    outHit.normal = cyskalyr::normalizeOr(entry.point, cyskalyr::normalizeOr(-dir, cyskalyr::Vec3::unitZ(), 1e-6f), 1e-6f);
     outHit.subIndex = 0;
     outHit.materialSlotId = 0;
     return true;
@@ -148,43 +167,23 @@ bool CapsuleShape::raycastLocal(
     cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     // 1. Infinite cylinder along Z, clamped to [-halfHeight_, +halfHeight_]
-    const float a = dir.y * dir.y + dir.x * dir.x;
-    const float b = origin.y * dir.y + origin.x * dir.x;
-    const float c = origin.y * origin.y + origin.x * origin.x - radius_ * radius_;
-    if (a > 1e-12f) {
-        const float disc = b * b - a * c;
-        if (disc >= 0.0f) {
-            const float t = (-b - cyskalyr::sqrt(disc)) / a;
-            if (t >= 0.0f && t <= bestT) {
-                const float z = origin.z + dir.z * t;
-                if (z >= -halfHeight_ && z <= halfHeight_) {
-                    bestT = t;
-                    const cyskalyr::Vec3 p = origin + dir * t;
-                    bestNormal = cyskalyr::normalizeOr(cyskalyr::Vec3{p.x, p.y, 0.0f}, cyskalyr::Vec3::unitY(), 1e-6f);
-                    hit = true;
-                }
-            }
+    RoundEntry side{};
+    if (enterRound({origin.x, origin.y, 0.0f}, {dir.x, dir.y, 0.0f}, radius_, side) && side.t >= 0.0f && side.t <= bestT) {
+        const float z = origin.z + dir.z * side.t;
+        if (z >= -halfHeight_ && z <= halfHeight_) {
+            bestT = side.t;
+            bestNormal = cyskalyr::normalizeOr(side.point, cyskalyr::Vec3::unitY(), 1e-6f);
+            hit = true;
         }
     }
 
     // 2. Top & bottom spherical caps
-    const float capZs[2] = {halfHeight_, -halfHeight_};
-    const float dDotD = cyskalyr::dot(dir, dir);
-    if (dDotD > 1e-12f) {
-        for (float cz : capZs) {
-            const cyskalyr::Vec3 oc = origin - cyskalyr::Vec3{0.0f, 0.0f, cz};
-            const float sb = cyskalyr::dot(oc, dir);
-            const float sc = cyskalyr::dot(oc, oc) - radius_ * radius_;
-            const float disc = sb * sb - dDotD * sc;
-            if (disc >= 0.0f) {
-                const float t = (-sb - cyskalyr::sqrt(disc)) / dDotD;
-                if (t >= 0.0f && t <= bestT) {
-                    const cyskalyr::Vec3 p = origin + dir * t;
-                    bestT = t;
-                    bestNormal = cyskalyr::normalizeOr(p - cyskalyr::Vec3{0.0f, 0.0f, cz}, cyskalyr::Vec3::unitZ(), 1e-6f);
-                    hit = true;
-                }
-            }
+    for (const float cz : {halfHeight_, -halfHeight_}) {
+        RoundEntry entry{};
+        if (enterRound(origin - cyskalyr::Vec3{0.0f, 0.0f, cz}, dir, radius_, entry) && entry.t >= 0.0f && entry.t <= bestT) {
+            bestT = entry.t;
+            bestNormal = cyskalyr::normalizeOr(entry.point, cyskalyr::Vec3::unitZ(), 1e-6f);
+            hit = true;
         }
     }
 
@@ -222,22 +221,13 @@ bool CylinderShape::raycastLocal(
     cyskalyr::Vec3 bestNormal = cyskalyr::Vec3::unitZ();
 
     // Side cylinder
-    const float a = dir.y * dir.y + dir.x * dir.x;
-    const float b = origin.y * dir.y + origin.x * dir.x;
-    const float c = origin.y * origin.y + origin.x * origin.x - radius_ * radius_;
-    if (a > 1e-12f) {
-        const float disc = b * b - a * c;
-        if (disc >= 0.0f) {
-            const float t = (-b - cyskalyr::sqrt(disc)) / a;
-            if (t >= 0.0f && t <= bestT) {
-                const float z = origin.z + dir.z * t;
-                if (z >= -halfHeight_ && z <= halfHeight_) {
-                    bestT = t;
-                    const cyskalyr::Vec3 p = origin + dir * t;
-                    bestNormal = cyskalyr::normalizeOr(cyskalyr::Vec3{p.x, p.y, 0.0f}, cyskalyr::Vec3::unitY(), 1e-6f);
-                    hit = true;
-                }
-            }
+    RoundEntry side{};
+    if (enterRound({origin.x, origin.y, 0.0f}, {dir.x, dir.y, 0.0f}, radius_, side) && side.t >= 0.0f && side.t <= bestT) {
+        const float z = origin.z + dir.z * side.t;
+        if (z >= -halfHeight_ && z <= halfHeight_) {
+            bestT = side.t;
+            bestNormal = cyskalyr::normalizeOr(side.point, cyskalyr::Vec3::unitY(), 1e-6f);
+            hit = true;
         }
     }
 

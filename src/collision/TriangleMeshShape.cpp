@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <utility>
+#include "collision/RayTriangle.h"
 #include "math/PointBounds.h"
 
 // The node test of a box query compares 16-bit steps, eight children at a time where SSE2 is the baseline
@@ -555,12 +556,13 @@ bool TriangleMeshShape::intersectTriangleRay(
     const float invDet = 1.0f / det;
     const cyskalyr::Vec3 tvec = origin - v0;
     const float u = cyskalyr::dot(tvec, pvec) * invDet;
-    if (u < -1e-6f || u > 1.0f + 1e-6f) {
+    const float tolerance = rayTriangleTolerance(tvec, e1, e2, invDet);
+    if (u < -tolerance || u > 1.0f + tolerance) {
         return false;
     }
     const cyskalyr::Vec3 qvec = cyskalyr::cross(tvec, e1);
     const float v = cyskalyr::dot(dir, qvec) * invDet;
-    if (v < -1e-6f || u + v > 1.0f + 1e-6f) {
+    if (v < -tolerance || u + v > 1.0f + tolerance) {
         return false;
     }
     const float t = cyskalyr::dot(e2, qvec) * invDet;
