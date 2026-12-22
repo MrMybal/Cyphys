@@ -567,6 +567,64 @@ void testContactEvents() {
     }
 }
 
+// A listener that has heard enough: at its first event of a kind it leaves its place to another one, or to none. The
+// world has more events to tell in the same step.
+struct LeavingListener final : IContactListener {
+    enum class Kind { Added, Persisted, Removed };
+    LeavingListener(PhysicsWorld& w, Kind k, IContactListener* n) : world(w), kind(k), next(n) {}
+    PhysicsWorld& world;
+    Kind kind;
+    IContactListener* next;
+    int heard = 0;
+    void hear(Kind k) {
+        if (k != kind) return;
+        ++heard;
+        world.setContactListener(next);
+    }
+    void onContactAdded(const ContactEvent&) override { hear(Kind::Added); }
+    void onContactPersisted(const ContactEvent&) override { hear(Kind::Persisted); }
+    void onContactRemoved(BodyId, BodyId) override { hear(Kind::Removed); }
+};
+
+void testListenerChangedInCallback() {
+    using Kind = LeavingListener::Kind;
+    for (const Kind kind : {Kind::Added, Kind::Persisted, Kind::Removed}) {
+        for (const bool replaced : {false, true}) {
+            SerialJobSystem serial;
+            PhysicsWorldConfig cfg;
+            cfg.jobSystem = &serial;
+            PhysicsWorld world(cfg);
+            RecordingListener after;
+            LeavingListener listener(world, kind, replaced ? &after : nullptr);
+            world.setContactListener(&listener);
+
+            BodyDesc floor;
+            floor.motionType = MotionType::Static;
+            floor.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{1000.0f, 1000.0f, 50.0f});
+            floor.transform.translation = {0.0, 0.0, -50.0};
+            (void)world.createBody(floor);
+            std::vector<BodyId> crates;
+            for (int i = 0; i < 4; ++i) {
+                BodyDesc crate;
+                crate.shape = std::make_shared<BoxShape>(cyskalyr::Vec3{20.0f, 20.0f, 20.0f});
+                crate.transform.translation = {100.0 * i, 0.0, 19.9};
+                crate.allowSleep = false;
+                crates.push_back(world.createBody(crate));
+            }
+            world.step(1.0f / 60.0f); // four Added
+            world.step(1.0f / 60.0f); // four Persisted
+            for (const BodyId id : crates) {
+                world.setBodyTransform(id, cyskalyr::WorldRigidTransform{{0.0, 0.0, 500.0 + 100.0 * id.index}, cyskalyr::Quat::identity()});
+            }
+            world.step(1.0f / 60.0f); // four Removed
+            CHECK(listener.heard == 1);
+            CHECK(after.added == (replaced && kind == Kind::Added ? 3 : 0));
+            CHECK(after.persisted == (!replaced || kind == Kind::Removed ? 0 : kind == Kind::Added ? 4 : 3));
+            CHECK(after.removed.size() == (!replaced ? 0u : kind == Kind::Removed ? 3u : 4u));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // 7. Collision exclusions (ref-counted).
 // ---------------------------------------------------------------------------------------------
@@ -788,6 +846,7 @@ int main() {
     testCcdThroughMovingBodies();
     testInvalidDt();
     testContactEvents();
+    testListenerChangedInCallback();
     testCollisionExclusion();
     testCompoundDeterminism();
     testTriggerQueries();

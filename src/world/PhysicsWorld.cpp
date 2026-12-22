@@ -938,11 +938,14 @@ void PhysicsWorld::dispatchContactEvents() {
             ev.normalImpulse = totalImp;
             ev.approachSpeed = -minRelVel; // pre-solve normal approach speed (>= 0)
 
-            const bool existed = std::binary_search(prevContactPairKeys_.begin(), prevContactPairKeys_.end(), key);
-            if (existed) {
-                contactListener_->onContactPersisted(ev);
-            } else {
-                contactListener_->onContactAdded(ev);
+            // The listener may leave during any of its calls: the pairs are still followed, for the next one.
+            if (contactListener_ != nullptr) {
+                const bool existed = std::binary_search(prevContactPairKeys_.begin(), prevContactPairKeys_.end(), key);
+                if (existed) {
+                    contactListener_->onContactPersisted(ev);
+                } else {
+                    contactListener_->onContactAdded(ev);
+                }
             }
         }
         first = last;
@@ -963,7 +966,9 @@ void PhysicsWorld::dispatchContactEvents() {
             curContactPairKeys_.push_back(prevKey);
             continue;
         }
-        contactListener_->onContactRemoved(prevKey.a, prevKey.b);
+        if (contactListener_ != nullptr) {
+            contactListener_->onContactRemoved(prevKey.a, prevKey.b);
+        }
     }
     if (static_cast<std::ptrdiff_t>(curContactPairKeys_.size()) != curEnd) {
         std::sort(curContactPairKeys_.begin(), curContactPairKeys_.end());

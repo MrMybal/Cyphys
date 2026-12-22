@@ -77,6 +77,8 @@ public:
     void setGravity(const cyskalyr::Vec3& g);
     [[nodiscard]] const cyskalyr::Vec3& gravity() const noexcept { return gravity_; }
 
+    /// Null for none. A listener may call it from its own callbacks: the one set then receives the rest of the events
+    /// of the step.
     void setContactListener(IContactListener* listener) noexcept { contactListener_ = listener; }
 
     /// Disables contact generation between two bodies (reference-counted; used by joints with
