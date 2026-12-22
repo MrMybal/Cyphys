@@ -411,6 +411,94 @@ void slidingCrates() {
     slideOnGrid(corner, 60.0 / std::sqrt(3.0), Quat::fromTo(cyskalyr::normalize(Vec3{1, 1, 1}), Vec3{0, 0, -1}));
 }
 
+/// A flat floor with a step of the given height at x = 0, facing -X, as one welded surface. `cells` splits it finer than
+/// the two triangles per face of a hand-made level: its top then has inner edges close to the rim.
+ShapePtr stepMesh(float stepHeight, int cells) {
+    cyphys::cook::MeshInput mesh;
+    const float width = 400.0f;
+    // The profile, from the floor to the top: where each row of vertices is.
+    std::vector<Vec3> profile;
+    const auto stretch = [&](Vec3 from, Vec3 to) {
+        for (int i = profile.empty() ? 0 : 1; i <= cells; ++i) {
+            profile.push_back(from + (to - from) * (static_cast<float>(i) / static_cast<float>(cells)));
+        }
+    };
+    stretch({-400, 0, 0}, {0, 0, 0});
+    stretch({0, 0, 0}, {0, 0, stepHeight});
+    stretch({0, 0, stepHeight}, {400, 0, stepHeight});
+    const uint32_t row = static_cast<uint32_t>(cells) + 1;
+    for (const Vec3& p : profile) {
+        for (uint32_t i = 0; i < row; ++i) {
+            mesh.vertices.push_back({p.x, width * (static_cast<float>(i) / static_cast<float>(cells) - 0.5f), p.z});
+        }
+    }
+    for (uint32_t p = 0; p + 1 < profile.size(); ++p) {
+        for (uint32_t i = 0; i + 1 < row; ++i) {
+            const uint32_t a = p * row + i;
+            for (const uint32_t v : {a, a + row, a + row + 1, a, a + row + 1, a + 1}) {
+                mesh.indices.push_back(v);
+            }
+        }
+    }
+    return cooked(mesh);
+}
+
+/// A ball rolls against a kerb higher than its centre, by a few centimetres: it stops there. The top face of the kerb
+/// used to take it for a ball sunk in it, and lifted it onto the kerb.
+void ballAgainstKerb() {
+    for (const int cells : {1, 16}) {
+        for (const float radius : {8.0f, 11.0f, 14.0f}) {
+            for (const double y : {0.0, 7.0, 25.0}) {
+                PhysicsWorld world(config());
+                (void)add(world, MotionType::Static, stepMesh(15.0f, cells), at(0, 0, 0));
+                BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::SphereShape>(radius), at(-100, y, radius), 5.0f);
+                d.linearVelocity = {200.0f, 0.0f, 0.0f};
+                const BodyId id = world.createBody(d);
+                double highest = 0.0;
+                for (int i = 0; i < 120; ++i) {
+                    world.step(kDt);
+                    highest = std::max(highest, height(world, id) - radius);
+                }
+                CHECK(highest < 1.0);
+                CHECK(world.getBodyTransform(id).translation.x < 0.5 - radius);
+            }
+        }
+    }
+}
+
+/// Things fall along the side of a platform, leaning on it: nothing holds them at the rim.
+void fallAlongPlatform() {
+    const ShapePtr shapes[] = {
+        std::make_shared<cyphys::SphereShape>(20.0f),
+        box(20, 20, 20),
+        box(20, 20, 50),
+        hullBox({-20, -20, -30}, {20, 20, 30}),
+        std::make_shared<cyphys::CapsuleShape>(20.0f, 30.0f),
+    };
+    for (const int cells : {1, 16}) {
+        const ShapePtr platform = stepMesh(300.0f, cells);
+        for (const ShapePtr& shape : shapes) {
+            const float halfHeight = shape->localBounds().upper.z;
+            for (const double y : {0.0, 3.0, 12.0, 21.0}) {
+                for (const double drop : {5.0, 15.0, 35.0}) {
+                    cyphys::PhysicsWorldConfig cfg = config();
+                    cfg.gravity = {150.0f, 0.0f, -981.0f};
+                    PhysicsWorld world(cfg);
+                    BodyDesc floor = bodyDesc(MotionType::Static, platform, at(0, 0, 0));
+                    floor.material.friction = 0.0f;
+                    (void)world.createBody(floor);
+                    BodyDesc d = bodyDesc(MotionType::Dynamic, shape, at(-20.02, y, 300.0 + halfHeight - drop), 10.0f);
+                    d.material.friction = 0.0f;
+                    const BodyId id = world.createBody(d);
+                    const double start = height(world, id);
+                    run(world, 30);
+                    CHECK(height(world, id) < start - 110.0); // free fall: 122 cm
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 struct Scenario {
@@ -430,6 +518,8 @@ const Scenario kScenarios[] = {
     {"log on two logs", logOnTwoLogs},
     {"pile of logs", pileOfLogs},
     {"crates sliding on a grid", slidingCrates},
+    {"ball against a kerb", ballAgainstKerb},
+    {"fall along a platform", fallAlongPlatform},
 };
 
 } // namespace

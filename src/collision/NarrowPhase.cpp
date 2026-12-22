@@ -9,8 +9,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
+#include <new>
+#include <type_traits>
 #include <vector>
 #include <cyskalyr/simd/Float4.h>
 #include "collision/CompoundFrames.h"
@@ -3483,13 +3486,35 @@ cyskalyr::Vec3 innerPoint(const Shape& convex) noexcept {
     return sat != nullptr ? sat->center : hull.centerOfMass();
 }
 
+// Internal edges. A convex shape meets a surface one triangle at a time, and a triangle alone cannot tell a wall from
+// the side of its neighbour: a crate sliding on a flat floor bumps into the edges of the triangles ahead of it. The
+// cooker marks the edges that nothing can bump into (flat or concave), the inactive edges, and a contact on one of
+// them is turned to the normal of the face: the way out is up.
+//
+// Not always. A crate beside a platform, or a ball against a kerb higher than its centre, touches the border of the
+// top face too, from the side, and that face would lift it, or hold it in the air. Yet a crate sunk deep in a fine grid
+// looks the same to each triangle under it, and needs them all to come out. Only the rest of the surface tells the
+// two apart: beside a platform, the shape touches a wall that pushes it the same way. So these contacts wait for the
+// whole surface to be seen (SurfaceContacts).
+struct TriangleContact {
+    cyskalyr::Vec3 faceNormal{}; ///< the normal of the triangle
+    bool fromTheSide = false;    ///< turned to the normal of the face although the shape is beside it, by the look of it
+    cyskalyr::Vec3 sideNormal{}; ///< then, the normal before it was turned (from the convex shape to the triangle)
+};
+
+/// A shape is beside a face, not lying on it, when it goes this far below its plane...
+constexpr float kBesideDepth = 4.0f; // cm
+/// ...and the contact pushes it at more than 25 degrees from the normal of the face (cosine).
+constexpr float kSquareContactCos = 0.9f;
+
 bool collideConvexTriangle(
     const Shape& convex,
     const cyskalyr::RigidTransform& tfC,
     const cyskalyr::Vec3 w[3],
     uint8_t activeEdges,
     float specDist,
-    ContactManifold& out) noexcept {
+    ContactManifold& out,
+    TriangleContact& info) noexcept {
     const cyskalyr::Vec3& w0 = w[0];
     const cyskalyr::Vec3& w1 = w[1];
     const cyskalyr::Vec3& w2 = w[2];
@@ -3497,6 +3522,7 @@ bool collideConvexTriangle(
     if (cyskalyr::lengthSquared(triNormal) <= 1e-12f) {
         return false;
     }
+    info.faceNormal = triNormal;
 
     // Exact analytical path for Sphere vs Triangle with anti-ghost active-edge filtering.
     if (convex.type() == ShapeType::Sphere) {
@@ -3520,11 +3546,17 @@ bool collideConvexTriangle(
         const bool isGhostFeature = (featureMask != 0) && ((featureMask & activeEdges) == 0);
         const float signedPlaneDist = cyskalyr::dot(tfC.translation - w0, triNormal);
         if (isGhostFeature && signedPlaneDist >= -sph.radius() * 0.5f) {
+            if (signedPlaneDist - sph.radius() < -kBesideDepth && cyskalyr::dot(pushNormalFromTri, triNormal) < kSquareContactCos) {
+                if (sep > 0.0f) return false; // beside the triangle, and not touching it
+                info.fromTheSide = true;
+                info.sideNormal = -pushNormalFromTri;
+            }
             pushNormalFromTri = triNormal;
             sep = signedPlaneDist - sph.radius();
             pointB = tfC.translation - triNormal * signedPlaneDist;
             if (sep > specDist) return false;
-        } else if (cyskalyr::dot(pushNormalFromTri, triNormal) < 0.0f && signedPlaneDist > -5.0f) { // cm
+        } else if (featureMask == 0 && cyskalyr::dot(pushNormalFromTri, triNormal) < 0.0f && signedPlaneDist > -5.0f) { // cm
+            // The centre went through the face. Below the plane but off the triangle, it is beside it (a kerb).
             pushNormalFromTri = triNormal;
             sep = signedPlaneDist - sph.radius();
             pointB = tfC.translation - triNormal * signedPlaneDist;
@@ -3596,6 +3628,14 @@ bool collideConvexTriangle(
                 if (planeSep > specDist) {
                     return false;
                 }
+                if (planeSep < -kBesideDepth && align < kSquareContactCos) {
+                    const auto touches = [](const ContactPoint& p) noexcept { return p.separation <= 0.0f; };
+                    if (std::none_of(m.points.begin(), m.points.begin() + m.pointCount, touches)) {
+                        return false;
+                    }
+                    info.fromTheSide = true;
+                    info.sideNormal = m.normal;
+                }
                 m.normal = -triNormal;
                 for (uint8_t i = 0; i < m.pointCount; ++i) {
                     m.points[i].separation = cyskalyr::dot(m.points[i].worldPointA - w0, triNormal);
@@ -3628,6 +3668,81 @@ void mergeOrAppend(std::vector<ContactManifold>& out, size_t start, const Contac
     }
     out.push_back(m);
 }
+
+/// The contacts of a convex shape with the triangles of one surface, as they come. Those that lift it out of a face it
+/// may only be beside wait for the end, and are dropped when the shape touches a wall that pushes it the same way.
+class SurfaceContacts {
+public:
+    explicit SurfaceContacts(std::vector<ContactManifold>& out) noexcept : out_(out), start_(out.size()) {}
+
+    void add(const ContactManifold& m, const TriangleContact& info) {
+        if (!info.fromTheSide) {
+            if (cyskalyr::dot(m.normal, info.faceNormal) < -kSquareContactCos && !touchesWall(m.normal, kSameWallCos)
+                && wallCount_ < kMaxWalls) {
+                walls_[wallCount_++] = m.normal;
+            }
+            mergeOrAppend(out_, start_, m);
+            return;
+        }
+        // The triangles of one face that push the same way are one contact: a crate sunk in a fine grid has a hundred
+        // of them, and each says something of where the floor carries it.
+        for (uint32_t i = 0; i < waitingCount_; ++i) {
+            Waiting& w = waiting(i);
+            if (cyskalyr::dot(w.sideNormal, info.sideNormal) > kSquareContactCos && cyskalyr::dot(w.contacts.normal, m.normal) > 0.999f) {
+                for (uint8_t p = 0; p < m.pointCount; ++p) {
+                    w.contacts.addPoint(m.points[p]);
+                }
+                return;
+            }
+        }
+        if (waitingCount_ < kMaxWaiting) {
+            ::new (static_cast<void*>(waiting_ + waitingCount_ * sizeof(Waiting))) Waiting{info.sideNormal, m};
+            ++waitingCount_;
+        } else {
+            mergeOrAppend(out_, start_, m); // no room to wait: better held than let through
+        }
+    }
+
+    void finish() {
+        for (uint32_t i = 0; i < waitingCount_; ++i) {
+            const Waiting& w = waiting(i);
+            if (!touchesWall(w.sideNormal, kSquareContactCos)) {
+                mergeOrAppend(out_, start_, w.contacts);
+            }
+        }
+    }
+
+private:
+    struct Waiting {
+        cyskalyr::Vec3 sideNormal;
+        ContactManifold contacts;
+    };
+    static_assert(std::is_trivially_destructible_v<Waiting>);
+    static constexpr uint32_t kMaxWaiting = 32; ///< faces times ways to push: a few, but on a rough and fine surface
+    static constexpr uint32_t kMaxWalls = 16;
+    static constexpr float kSameWallCos = 0.995f;
+
+    [[nodiscard]] Waiting& waiting(uint32_t i) noexcept {
+        return *std::launder(reinterpret_cast<Waiting*>(waiting_ + i * sizeof(Waiting)));
+    }
+
+    /// Whether a face of the surface, touched squarely, pushes the shape along this normal.
+    [[nodiscard]] bool touchesWall(const cyskalyr::Vec3& normal, float cosine) const noexcept {
+        for (uint32_t i = 0; i < wallCount_; ++i) {
+            if (cyskalyr::dot(walls_[i], normal) > cosine) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::vector<ContactManifold>& out_;
+    size_t start_;
+    uint32_t waitingCount_ = 0;
+    uint32_t wallCount_ = 0;
+    cyskalyr::Vec3 walls_[kMaxWalls];
+    alignas(Waiting) std::byte waiting_[kMaxWaiting * sizeof(Waiting)]; // built one by one: not cleared for each pair
+};
 
 void collideRecursive(
     const Shape& shapeA,
@@ -3701,7 +3816,7 @@ void collideRecursive(
         const cyskalyr::Aabb qBox = cyskalyr::inflated(cyskalyr::transformed(aInMesh, shapeA.localBounds()), specDist);
         const auto& verts = mesh.vertices();
         const auto& tris = mesh.triangles();
-        const size_t meshStart = outManifolds.size();
+        SurfaceContacts contacts(outManifolds);
         mesh.queryAabbLocal(qBox, [&](uint32_t ti) {
             const MeshTriangle& tri = tris[ti];
             const cyskalyr::Vec3 w[3] = {
@@ -3710,12 +3825,14 @@ void collideRecursive(
                 cyskalyr::transformPoint(tfB, verts[tri.i2]),
             };
             ContactManifold m{};
-            if (collideConvexTriangle(shapeA, tfA, w, tri.activeEdges, specDist, m)) {
+            TriangleContact info{};
+            if (collideConvexTriangle(shapeA, tfA, w, tri.activeEdges, specDist, m, info)) {
                 finalizeLocalPoints(m, tfA, tfB);
                 applyContext(m, mixContext(ctx, ti ^ 0x5BD1E995u));
-                mergeOrAppend(outManifolds, meshStart, m);
+                contacts.add(m, info);
             }
         });
+        contacts.finish();
         return;
     }
     if (shapeA.type() == ShapeType::TriangleMesh && shapeB.isConvex()) {
@@ -3732,7 +3849,7 @@ void collideRecursive(
         const auto& hf = static_cast<const HeightFieldShape&>(shapeB);
         const cyskalyr::RigidTransform aInHf = cyskalyr::relativeTo(tfA, tfB);
         const cyskalyr::Aabb qBox = cyskalyr::inflated(cyskalyr::transformed(aInHf, shapeA.localBounds()), specDist);
-        const size_t hfStart = outManifolds.size();
+        SurfaceContacts contacts(outManifolds);
         hf.queryTrianglesLocal(qBox, [&](const HeightFieldTriangle& ht) {
             const cyskalyr::Vec3 w[3] = {
                 cyskalyr::transformPoint(tfB, ht.v[0]),
@@ -3740,12 +3857,14 @@ void collideRecursive(
                 cyskalyr::transformPoint(tfB, ht.v[2]),
             };
             ContactManifold m{};
-            if (collideConvexTriangle(shapeA, tfA, w, ht.activeEdges, specDist, m)) {
+            TriangleContact info{};
+            if (collideConvexTriangle(shapeA, tfA, w, ht.activeEdges, specDist, m, info)) {
                 finalizeLocalPoints(m, tfA, tfB);
                 applyContext(m, mixContext(ctx, ht.triId ^ 0x5BD1E995u));
-                mergeOrAppend(outManifolds, hfStart, m);
+                contacts.add(m, info);
             }
         });
+        contacts.finish();
         return;
     }
     if (shapeA.type() == ShapeType::HeightField && shapeB.isConvex()) {
