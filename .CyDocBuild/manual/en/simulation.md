@@ -16,6 +16,8 @@ Include `cyphys/world/PhysicsWorld.h` or `cyphys/Cyphys.h`. Create a world with 
 
 Keep the returned generational `BodyId`; check `isBodyValid(id)` when uncertain. Use `destroyBody(id)` to remove it. Change transforms and velocities through world methods. Forces act over simulation time; impulses change momentum immediately. Avoid concurrently mutating a world while it steps.
 
+Move a Kinematic body with its velocities: it goes exactly where they take it in the step, and carries, pushes or holds what touches it or is jointed to it. `setBodyTransform` teleports it: nothing is carried along.
+
 ## Fixed timestep and solver {#step}
 
 Call `step(float dt)` with a fixed positive timestep, for example `1.0f / 60.0f`. Accumulate elapsed display time in the host and run the required number of fixed steps. Rendering frequency must not change the sequence of simulation timesteps. A step that is zero, negative, infinite or NaN is ignored, by the world and by every system.

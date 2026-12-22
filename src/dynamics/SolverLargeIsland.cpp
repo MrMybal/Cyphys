@@ -634,6 +634,15 @@ void runItems(const LargeIslandRun& r, const SolverStage& st, uint32_t first, ui
     case StageKind::IntegratePosition:
         for (uint32_t k = first; k < last; ++k) integratePosition(sb[k], mo[k], r.h);
         break;
+    case StageKind::MoveProxies:
+        for (uint32_t c = first; c < last; ++c) {
+            const uint32_t p = r.nb + c; // the proxy of constraint c, when one of its sides is not dynamic
+            const bool used = s.constraintColor[c] == kMaxContactColors
+                ? r.cons[c].a == sb + p || r.cons[c].b == sb + p
+                : s.prep[c].bodyA == p || s.prep[c].bodyB == p;
+            if (used) moveProxy(sb[p], mo[p], r.h);
+        }
+        break;
     case StageKind::UpdateSeparation:
         for (uint32_t b = first; b < last; ++b) {
             if (b == r.batchCount) {
@@ -765,6 +774,7 @@ void runStages(const LargeIslandRun& r) {
         case StageKind::Gather:
         case StageKind::IntegrateVelocity:
         case StageKind::IntegratePosition:
+        case StageKind::MoveProxies:
         case StageKind::Scatter:
         case StageKind::Sleep: {
             CYI_SCOPE("Cyphys/Solver/stage/bodies");
@@ -988,6 +998,7 @@ void TgsSoftSolver::solveLargeIsland(
                       mergeAccumulate && settings.relaxationIterations == 0 && iter + 1 == settings.velocityIterations);
         }
         add(StageKind::IntegratePosition, 0, nb, kBodyBlock);
+        add(StageKind::MoveProxies, 0, island.touchesMovingKinematic ? consCount : 0u, kConstraintBlock);
         add(StageKind::UpdateSeparation, 0, mergeSeparation ? 0u : batchItems, kBatchBlock * 4u, false, 0, jointCount);
         if (hookStages && constraintHooks->positionsUpdated) addSingle(StageKind::HookPositions);
         for (uint32_t rel = 0; rel < settings.relaxationIterations; ++rel) {

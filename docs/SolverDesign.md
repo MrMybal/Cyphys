@@ -55,11 +55,25 @@ Inspired by Erin Catto / Box2D v3, `TgsSoftSolver` divides each frame `dt` into 
    steps leave the cache every 32 steps. A manifold list that is not sorted by pair is merged through a sorted index.
 4. Sleep: islands touching or jointed to a moving kinematic body never sleep.
 
+## Kinematic Bodies
+
+A kinematic body moves with the dynamic ones: the contacts and the joints start from its pose at the beginning of the
+step, its proxies advance by `v h` and `w h` at every substep (`moveProxy`, and `JointManager::moveJointProxy` for its
+anchors), and `PhysicsWorld::moveKinematics` puts the body itself at its new pose after the solve. Moved before the
+narrow phase, its motion would count twice, in the separations and in its speed: what it carries would float ahead of
+it. Only the islands flagged `touchesMovingKinematic` have proxies to advance.
+
+A contact found at the beginning of the step sees `speculativeDistance` ahead. When a kinematic body goes further than
+that in the step and the pair does not touch yet, the narrow phase looks at the pair again where the body arrives
+(`PhysicsWorld::collideOnArrival`), with the bounds of both poses in the pair tree. Every point gets back the gap there
+is at the beginning, which the proxy closes during the substeps: the body it hits leaves when it is reached, not a step
+later. A point without such a gap is dropped: the body came from another side, or went past the middle of the other.
+
 ## Joint Integration
 
 `JointManager` plugs into `TgsSoftSolver` via `SubstepConstraintHooks` (`prepare`, `warmStart`, `solveVelocity`,
 `positionsUpdated`, `finalize`) and works directly on the island `SolverBody` and `SolverBodyMotion` arrays
-(kinematic/static sides use a per-joint proxy body and a motion at rest). Each joint keeps a compact cache: lever arms and frames at the beginning of the step, then once per
+(kinematic/static sides use a per-joint proxy body and motion). Each joint keeps a compact cache: lever arms and frames at the beginning of the step, then once per
 substep phase the current anchors (`r = dq·r0`), anchor separation, frame axes, relative angles, point-block `K⁻¹` and
 row Jacobians/masses — nothing is recomputed per iteration. That data depends on the poses only, and the poses change
 only in the position integration: `positionsUpdated` computes it, and the `warmStart` of the next substep reuses it
@@ -95,7 +109,7 @@ and flag it `touchesMovingKinematic` (no sleep).
 In a world mostly asleep, a step does not go through every body slot. `PhysicsWorld::step` first lists the bodies that
 can move (`BodyStorage::collectMoving`: the kinematic bodies and the awake dynamic ones, in slot order, found by one
 vectorised pass over three byte arrays). When at most one body in four can move, its per-body loops go through that
-list, made again after the solve: the CCD, the advance of kinematic bodies, the body records of the narrow phase, the
+list, made again after the solve: the CCD, the motion of kinematic bodies, the body records of the narrow phase, the
 islands and the sync of the trees. They visit the same bodies in the same order as a loop over every slot, so the
 results are the same. Two details keep it exact: a sleeping body woken by a CCD impact is visited by the CCD in its
 turn, and the islands merge, in slot order, the moving bodies with the sleeping ones a contact or a joint refers to

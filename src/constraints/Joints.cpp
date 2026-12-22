@@ -33,9 +33,6 @@ cyskalyr::Vec3 axisError(const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, const
     return (s > 1e-4f) ? e * ((2.0f - s) / s) : anyNormal * 2.0f;
 }
 
-/// The motion of a static or kinematic side of a joint: no displacement since the beginning of the step.
-const SolverBodyMotion kRestMotion{};
-
 // How much the two bodies answer an impulse on a row is an inverse mass on a linear row and an inverse inertia on an
 // angular one, and the inertia of a gate or of a ship goes from 1e6 to beyond 1e12 kg.cm^2. A row is therefore dropped
 // only when nothing answers it at all, never below a threshold with a unit; whether a block of rows can be inverted
@@ -327,8 +324,22 @@ void JointManager::refreshSubset(const IslandSolveContext& ctx, const uint32_t* 
         if (!cache.prepared) continue;
         // Called right after the biased iterations of a substep: record the substep load for break evaluation.
         accumulateJointLoad(cache, ctx.invH);
+        moveJointProxy(cache, ctx.h);
         refreshJoint(slots_[si], cache);
         cache.poseFresh = true;
+    }
+}
+
+/// The anchor of a kinematic body goes with the dynamic bodies, substep after substep; the body itself is moved after
+/// the solve.
+void JointManager::moveJointProxy(JointCache& cache, float h) noexcept {
+    const SolverBody* const proxy = cache.motionA == &cache.proxyMotion ? cache.a
+        : cache.motionB == &cache.proxyMotion                           ? cache.b
+                                                                        : nullptr;
+    if (proxy == nullptr) return;
+    cache.proxyMotion.dp += proxy->v * h;
+    if (cyskalyr::lengthSquared(proxy->w) > 0.0f) {
+        cache.proxyMotion.dq = fpm::integrateRotation(cache.proxyMotion.dq, proxy->w, h);
     }
 }
 
@@ -388,8 +399,9 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
     };
     c.a = bind(iA, dynA, c.proxyA);
     c.b = bind(iB, dynB, c.proxyB);
-    c.motionA = dynA ? ctx.motions + ctx.bodyToLocal[iA] : &kRestMotion;
-    c.motionB = dynB ? ctx.motions + ctx.bodyToLocal[iB] : &kRestMotion;
+    c.proxyMotion = SolverBodyMotion{};
+    c.motionA = dynA ? ctx.motions + ctx.bodyToLocal[iA] : &c.proxyMotion;
+    c.motionB = dynB ? ctx.motions + ctx.bodyToLocal[iB] : &c.proxyMotion;
 
     const cyskalyr::Quat qA = bodies.rotationAt(iA);
     const cyskalyr::Quat qB = bodies.rotationAt(iB);

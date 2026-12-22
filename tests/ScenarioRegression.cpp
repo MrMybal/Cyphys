@@ -1298,9 +1298,6 @@ void crateOnLiftAndTurntable() {
         const BodyId lift = add(world, MotionType::Kinematic, box(150, 150, 10), at(0, 0, -10));
         const BodyId lower = add(world, MotionType::Dynamic, box(25, 25, 25), at(60, 0, 25), 20.0f);
         const BodyId upper = add(world, MotionType::Dynamic, box(25, 25, 25), at(60, 0, 75), 20.0f);
-        // Known limit: a kinematic body is moved before the contacts of the step are looked for, and what it carries
-        // is then solved against that pose and against its speed. The crates are up to 0.7 of a step of the lift too
-        // high on the way up (2.4 cm at 200 cm/s), less than half of one too low on the way down, and creep a little.
         double furthest = 0.0;
         for (int i = 0; i <= 480; ++i) { // up to 200 cm/s and back to rest in 4 s, then the same downwards
             world.setBodyLinearVelocity(lift, {0.0f, 0.0f, 200.0f * std::sin(static_cast<float>(i) * (2.0f * cyskalyr::kPi / 480.0f))});
@@ -1308,12 +1305,12 @@ void crateOnLiftAndTurntable() {
             furthest = std::max(furthest, std::abs(height(world, lower) - height(world, lift) - 35.0));
             CHECK(std::abs(height(world, upper) - height(world, lower) - 50.0) < 0.25);
         }
-        CHECK(furthest < 200.0 * kDt);
+        CHECK(furthest < 0.1);
         world.setBodyLinearVelocity(lift, Vec3::zero());
         run(world, 60);
         CHECK(std::abs(height(world, lower) - height(world, lift) - 35.0) < 0.1);
         const auto end = world.getBodyTransform(upper).translation;
-        CHECK(std::hypot(end.x - 60.0, end.y) < 8.0);
+        CHECK(std::hypot(end.x - 60.0, end.y) < 1.0);
         CHECK(world.isBodySleeping(upper));
     }
     {
@@ -1354,6 +1351,118 @@ void hingeWhoseAxisTurns() {
             fastest = std::max(fastest, std::abs(cyskalyr::dot(world.getBodyAngularVelocity(load), axis)));
         }
         CHECK(fastest < 0.2f);
+    }
+}
+
+/// What a kinematic body carries, pushes or holds stays against it at any speed: its motion of a step was counted twice,
+/// once in the pose the contacts and the joints started from and once in its speed. A crate floated 2.4 cm above a lift
+/// going up at 200 cm/s and sank in it on the way down, and a load hung 3 cm ahead of its crane.
+void heldByWhatMoves() {
+    for (const float speed : {50.0f, 200.0f, 1000.0f, -200.0f, -400.0f}) {
+        for (const int side : {1, 12}) { // one island per crate, then one large island for the crates side by side
+            PhysicsWorld world(config());
+            const BodyId lift = add(world, MotionType::Kinematic, box(1000, 1000, 10), at(0, 0, -10));
+            std::vector<BodyId> crates;
+            for (int i = 0; i < side * side; ++i) {
+                crates.push_back(add(world, MotionType::Dynamic, box(25, 25, 25), at(50 * (i % side), 50 * (i / side), 25), 20.0f));
+            }
+            double furthest = 0.0;
+            for (int i = 0; i < 180; ++i) { // full speed after 1 s
+                world.setBodyLinearVelocity(lift, {0.0f, 0.0f, speed * std::min(static_cast<float>(i) / 60.0f, 1.0f)});
+                world.step(kDt);
+                for (const BodyId crate : crates) {
+                    furthest = std::max(furthest, std::abs(height(world, crate) - height(world, lift) - 35.0));
+                }
+            }
+            // A lift that goes down faster than what falls leaves it behind; none does here.
+            CHECK(furthest < 0.15);
+        }
+    }
+    // A wall that comes at full speed on a crate and pushes it: it neither sinks into it when it reaches it, wherever
+    // its steps fall, nor pushes it from afar.
+    for (const float speed : {100.0f, 300.0f, 1000.0f}) {
+        for (int offset = 0; offset < 8; ++offset) {
+            PhysicsWorld world(config());
+            (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+            const double start = -60.0 - static_cast<double>(speed * kDt) * offset / 8.0;
+            const BodyId wall = add(world, MotionType::Kinematic, box(10, 200, 100), at(start, 0, 101));
+            const BodyId crate = add(world, MotionType::Dynamic, box(25, 25, 25), at(0, 0, 25), 20.0f);
+            world.setBodyLinearVelocity(wall, {speed, 0.0f, 0.0f});
+            double gap = 0.0;
+            double deepest = 0.0;
+            for (int i = 0; i < 120; ++i) {
+                world.step(kDt);
+                gap = world.getBodyTransform(crate).translation.x - world.getBodyTransform(wall).translation.x - 35.0;
+                deepest = std::max(deepest, -gap);
+                CHECK(gap < 0.15 || std::abs(world.getBodyTransform(crate).translation.x) < 0.01);
+            }
+            CHECK(deepest < 0.1);
+            CHECK(std::abs(gap) < 0.1);
+            CHECK(std::abs(height(world, crate) - 25.0) < 0.1);
+        }
+    }
+    { // a door that swings: the crate leaves along its face, and never sinks into it
+        PhysicsWorld world(config());
+        (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+        std::vector<cyphys::SubShape> leaf(1); // on its hinge
+        leaf[0].shape = box(100, 5, 100);
+        leaf[0].localTransform.translation = {100.0f, 0.0f, 0.0f};
+        const BodyId door = add(world, MotionType::Kinematic, std::make_shared<cyphys::CompoundShape>(leaf), at(0, 0, 101));
+        const BodyId crate = add(world, MotionType::Dynamic, box(20, 20, 20), at(130, 80, 20), 20.0f);
+        world.setBodyAngularVelocity(door, {0.0f, 0.0f, 4.0f});
+        double deepest = 0.0;
+        for (int i = 0; i < 40; ++i) {
+            world.step(kDt);
+            const auto from = world.getBodyTransform(door);
+            for (int corner = 0; corner < 4; ++corner) {
+                const Vec3 at4{(corner & 1) != 0 ? 20.0f : -20.0f, (corner & 2) != 0 ? 20.0f : -20.0f, 0.0f};
+                const Vec3 seen = cyskalyr::rotate(cyskalyr::conjugate(from.rotation),
+                                                   Vec3(cyskalyr::transformPoint(world.getBodyTransform(crate), at4) - from.translation));
+                if (seen.x > 0.0f && seen.x < 200.0f) deepest = std::max(deepest, 5.0 - static_cast<double>(seen.y));
+            }
+        }
+        CHECK(world.getBodyTransform(crate).translation.x < 125.0); // it was hit
+        CHECK(deepest < 1.0);
+    }
+    for (const cyphys::JointType type : {cyphys::JointType::Point, cyphys::JointType::Fixed, cyphys::JointType::Hinge}) {
+        for (const int loads : {1, 160}) { // alone, then hung with others: one large island
+            PhysicsWorld world(config());
+            cyphys::JointManager joints(world);
+            const BodyId crane = add(world, MotionType::Kinematic, box(20, 20, 20), at(0, 0, 500));
+            std::vector<BodyId> hung;
+            for (int i = 0; i < loads; ++i) {
+                hung.push_back(add(world, MotionType::Dynamic, box(20, 20, 20), at(60, 0, 500 + 41 * i), 20.0f));
+                cyphys::JointDesc joint;
+                joint.type = type;
+                joint.bodyA = crane;
+                joint.bodyB = hung.back();
+                joint.localFrameA.translation = {30.0f, 0.0f, 41.0f * static_cast<float>(i)};
+                joint.localFrameB.translation = {-30.0f, 0.0f, 0.0f};
+                (void)joints.createJoint(joint);
+                if (i > 0) { // and to one another, so that they make one island
+                    cyphys::JointDesc link;
+                    link.type = cyphys::JointType::Distance;
+                    link.bodyA = hung[hung.size() - 2];
+                    link.bodyB = hung.back();
+                    link.maxDistance = 100.0f;
+                    (void)joints.createJoint(link);
+                }
+            }
+            double furthest = 0.0;
+            for (int i = 0; i < 180; ++i) { // it goes up and across, turning, at full speed after 1 s
+                const float share = std::min(static_cast<float>(i) / 60.0f, 1.0f);
+                world.setBodyLinearVelocity(crane, Vec3{200.0f, 100.0f, 300.0f} * share);
+                world.setBodyAngularVelocity(crane, {0.0f, 0.0f, 2.0f * share});
+                world.step(kDt);
+                const auto from = world.getBodyTransform(crane);
+                for (size_t k = 0; k < hung.size(); ++k) {
+                    const auto a = cyskalyr::transformPoint(from, Vec3{30.0f, 0.0f, 41.0f * static_cast<float>(k)});
+                    const auto b = cyskalyr::transformPoint(world.getBodyTransform(hung[k]), Vec3{-30.0f, 0.0f, 0.0f});
+                    furthest = std::max(furthest, static_cast<double>(cyskalyr::length(Vec3(b - a))));
+                }
+            }
+            CHECK(furthest < 0.25);
+        }
     }
 }
 
@@ -1712,6 +1821,7 @@ const Scenario kScenarios[] = {
     {"pendulum", pendulum},
     {"crates on a lift and a turntable", crateOnLiftAndTurntable},
     {"hinge whose axis turns", hingeWhoseAxisTurns},
+    {"held by what moves", heldByWhatMoves},
     {"bowl of objects", bowlOfObjects},
     {"footbridge", footbridge},
     {"terrain with a pit", terrainWithPit},

@@ -533,6 +533,7 @@ void TgsSoftSolver::solveSingleIsland(
     // 2. Prepare contact constraints once per step.
     ContactConstraint* const cons = contactConstraints_.data() + islandContactOffset_[islandIndex];
     SolverBody* const proxies = sb + nb;
+    SolverBodyMotion* const proxyMotions = mo + nb;
     uint32_t consCount = 0;
     for (uint32_t mi : island.manifoldIndices) {
         const ContactManifold& m = manifolds[mi];
@@ -575,6 +576,11 @@ void TgsSoftSolver::solveSingleIsland(
         // 4. Integrate COM positions and rotations (deltas relative to the beginning of the step).
         for (uint32_t k = 0; k < nb; ++k) {
             integratePosition(sb[k], mo[k], h);
+        }
+        if (island.touchesMovingKinematic) {
+            for (uint32_t c = 0; c < consCount; ++c) {
+                if (cons[c].a == proxies + c || cons[c].b == proxies + c) moveProxy(proxies[c], proxyMotions[c], h);
+            }
         }
         for (uint32_t c = 0; c < consCount; ++c) updateContactSeparation(cons[c], sb, mo);
         if (hasJoints && constraintHooks->positionsUpdated) {

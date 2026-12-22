@@ -119,7 +119,8 @@ public:
     /// Direct access to the body arrays. Writes made through it are not tracked: after a call to this non-const
     /// overload, the next snapshot is written in full instead of being updated for the bodies that changed. To
     /// read, prefer the const overload (std::as_const(world).bodies()). A reference kept across steps must not be
-    /// used to move a sleeping or static body: setBodyTransform does it, and updates the collision proxies too.
+    /// used to move a sleeping, static or kinematic body: setBodyTransform does it, and updates the collision proxies
+    /// too.
     [[nodiscard]] BodyStorage& bodies() noexcept {
         snapshotEverything_ = true;
         return bodies_;
@@ -154,6 +155,13 @@ private:
     void wakeSleepersNear(uint32_t idx, const cyskalyr::DAabb& box);
     /// Before the contacts of the last step are replaced: the sleeping bodies a kinematic body touched.
     void noteSleepersOnKinematics();
+    /// Where the speed of a kinematic body takes it in `dt`.
+    [[nodiscard]] cyskalyr::WorldRigidTransform kinematicPoseAfter(uint32_t idx, float dt) const noexcept;
+    /// True when a kinematic body can reach in `dt` what is beyond the contact distance.
+    [[nodiscard]] bool outrunsContacts(uint32_t idx, float dt) const noexcept;
+    /// After the solve: the kinematic bodies go where their speed takes them (`moving`: the slots to look at, or null
+    /// for every slot).
+    void moveKinematics(float dt, const std::vector<uint32_t>* moving);
     /// Checks a state, or takes it (`apply`, after a check that went well).
     bool readState(StateReader& in, bool apply);
     /// Once the new contacts are known and solved: wakes those that are no longer touched.
@@ -201,6 +209,11 @@ private:
         uint8_t isTrigger = 0;
     };
     void loadNarrowBody(NarrowBody& out, uint32_t idx) const noexcept;
+    /// For a pair that does not touch at the beginning of the step: the contacts with a kinematic body (`moved`) where
+    /// the step takes it, with the gap there is before. Without them, a fast door would sink into what it hits for a
+    /// step. False when there are none.
+    bool collideOnArrival(const NarrowBody& bA, const NarrowBody& bB, uint32_t moved, bool movedIsA, float dt,
+                          std::vector<ContactManifold>& out) const;
     std::vector<NarrowBody> narrowBodies_;
     std::vector<uint8_t> narrowFresh_; // 1: narrowBodies_[slot] was filled this step
     bool narrowFreshEverySlot_ = false; // narrowFresh_ was last written for every slot (else: all 0 between steps)

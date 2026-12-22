@@ -371,6 +371,80 @@ void PhysicsWorld::noteSleepersOnKinematics() {
     }
 }
 
+cyskalyr::WorldRigidTransform PhysicsWorld::kinematicPoseAfter(uint32_t idx, float dt) const noexcept {
+    const cyskalyr::Vec3 v = bodies_.linearVelocityAt(idx);
+    const cyskalyr::Vec3 w = bodies_.angularVelocityAt(idx);
+    cyskalyr::WorldRigidTransform pose{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
+    pose.translation.x += static_cast<double>(v.x * dt);
+    pose.translation.y += static_cast<double>(v.y * dt);
+    pose.translation.z += static_cast<double>(v.z * dt);
+    if (cyskalyr::lengthSquared(w) > 0.0f) {
+        pose.rotation = cyskalyr::integrateRotation(pose.rotation, w, dt);
+    }
+    return pose;
+}
+
+bool PhysicsWorld::outrunsContacts(uint32_t idx, float dt) const noexcept {
+    const cyskalyr::Aabb box = bodyLocalBounds(idx);
+    const float reach = cyskalyr::length(cyskalyr::abs(box.center()) + box.extents());
+    const float way = (cyskalyr::length(bodies_.linearVelocityAt(idx)) + cyskalyr::length(bodies_.angularVelocityAt(idx)) * reach) * dt;
+    return way > solverSettings_.speculativeDistance;
+}
+
+bool PhysicsWorld::collideOnArrival(const NarrowBody& bA, const NarrowBody& bB, uint32_t moved, bool movedIsA, float dt,
+                                    std::vector<ContactManifold>& out) const {
+    if (!outrunsContacts(moved, dt)) return false;
+    const cyskalyr::WorldRigidTransform arrival = kinematicPoseAfter(moved, dt);
+    const cyskalyr::DVec3 posA = movedIsA ? arrival.translation : cyskalyr::DVec3{bA.posX, bA.posY, bA.posZ};
+    const cyskalyr::DVec3 posB = movedIsA ? cyskalyr::DVec3{bB.posX, bB.posY, bB.posZ} : arrival.translation;
+    const cyskalyr::RigidTransform tfA{cyskalyr::Vec3::zero(), movedIsA ? arrival.rotation : bA.rotation};
+    const cyskalyr::RigidTransform tfB{cyskalyr::toCameraRelative(posB, posA), movedIsA ? bB.rotation : arrival.rotation};
+    const size_t first = out.size();
+    uint32_t cache = 0; // the one of the pair is for the poses the step begins with
+    collideShapes(*bA.shape, tfA, *bB.shape, tfB, solverSettings_.speculativeDistance, out, cache);
+
+    // The solver starts from the beginning of the step: every point gets the gap there was, which the way of the
+    // kinematic body closes. No gap means that it came from another side, or went past the middle of the other body:
+    // these points would push it the wrong way.
+    const cyskalyr::Vec3 way = bodies_.linearVelocityAt(moved) * dt;
+    const cyskalyr::Vec3 turn = bodies_.angularVelocityAt(moved) * dt;
+    const cyskalyr::Quat rotation = bodies_.rotationAt(moved);
+    size_t kept = first;
+    for (size_t i = first; i < out.size(); ++i) {
+        ContactManifold& m = out[i];
+        bool apart = true;
+        for (uint8_t p = 0; p < m.pointCount; ++p) {
+            ContactPoint& cp = m.points[p];
+            const cyskalyr::Vec3 arm = cyskalyr::rotate(rotation, movedIsA ? cp.localPointA : cp.localPointB);
+            const float closed = cyskalyr::dot(way + cyskalyr::cross(turn, arm), m.normal);
+            cp.separation += movedIsA ? closed : -closed;
+            apart = apart && cp.separation > 0.0f;
+        }
+        if (!apart) continue;
+        if (kept != i) out[kept] = m;
+        ++kept;
+    }
+    out.resize(kept);
+    return kept != first;
+}
+
+void PhysicsWorld::moveKinematics(float dt, const std::vector<uint32_t>* moving) {
+    CYI_SCOPE("Cyphys/World/kinematics");
+    const auto queryLock = queries_.lockForWrite();
+    const size_t count = moving != nullptr ? moving->size() : bodies_.slotCount();
+    for (size_t k = 0; k < count; ++k) {
+        const uint32_t i = moving != nullptr ? (*moving)[k] : static_cast<uint32_t>(k);
+        if (!bodies_.alive[i] || bodies_.motionType[i] != MotionType::Kinematic) continue;
+        const cyskalyr::WorldRigidTransform pose = kinematicPoseAfter(i, dt);
+        bodies_.setPositionAt(i, pose.translation);
+        if (cyskalyr::lengthSquared(bodies_.angularVelocityAt(i)) > 0.0f) {
+            bodies_.setRotationAt(i, pose.rotation);
+        }
+        syncBodyToPairTree(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt));
+        syncBodyToQueries(i, true);
+    }
+}
+
 void PhysicsWorld::wakeSleepersLeftBehind() {
     if (heldSleepers_.empty()) return;
     std::sort(heldSleepers_.begin(), heldSleepers_.end());
@@ -494,16 +568,18 @@ void PhysicsWorld::step(float dt) {
         bodies_.collectMoving(movingBefore_); // an impact woke sleeping bodies: they move too
     }
 
-    // 1. Advance kinematic bodies. Dynamic proxies were refreshed (with predicted displacement) at the end
-    //    of the previous step; only CCD bodies, whose pose may just have moved to their TOI, need a resync.
+    // 1. Every proxy was refreshed at the end of the previous step, or when the body was moved by hand; only CCD
+    //    bodies, whose pose may just have moved to their TOI, need a resync. The kinematic bodies are still where the
+    //    step begins, as the dynamic ones: they move during the solve, and are put at their new pose after it.
     const uint32_t n = bodies_.slotCount();
+    bool kinematics = false;
     {
-    CYI_SCOPE("Cyphys/World/kinematics");
+    CYI_SCOPE("Cyphys/World/prepareProxies");
     const auto queryLock = queries_.lockForWrite();
     // Static trees changed by many insertions or removals are rebuilt top-down (same results, faster).
     broadPhase_.optimize(false);
     queries_.optimizeBroadPhase(false);
-    bool kinematics = kinematicDestroyed_;
+    bool lookAtSleepers = kinematicDestroyed_;
     kinematicDestroyed_ = false;
     const uint32_t* const beforeSlots = sparse ? movingBefore_.data() : nullptr;
     const size_t beforeCount = sparse ? movingBefore_.size() : n;
@@ -512,21 +588,18 @@ void PhysicsWorld::step(float dt) {
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
             kinematics = true;
-            const cyskalyr::Vec3 v = bodies_.linearVelocityAt(i);
-            const cyskalyr::Vec3 w = bodies_.angularVelocityAt(i);
-            bodies_.posX[i] += static_cast<double>(v.x * dt);
-            bodies_.posY[i] += static_cast<double>(v.y * dt);
-            bodies_.posZ[i] += static_cast<double>(v.z * dt);
-            if (cyskalyr::lengthSquared(w) > 0.0f) {
-                bodies_.setRotationAt(i, cyskalyr::integrateRotation(bodies_.rotationAt(i), w, dt));
+            if (outrunsContacts(i, dt)) { // the pairs of where it goes too
+                const cyskalyr::DAabb ahead = cyskalyr::transformed(kinematicPoseAfter(i, dt), bodyLocalBounds(i));
+                broadPhase_.update(motionToLayer(MotionType::Kinematic), bodies_.idAt(i),
+                                   cyskalyr::inflated(cyskalyr::merged(bodyWorldBounds(i), ahead),
+                                                      static_cast<double>(solverSettings_.speculativeDistance)));
             }
-            syncBodyToBroadPhase(i, cyskalyr::DVec3::zero(), true);
         } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i] && bodies_.ccdEnabled[i]) {
             syncBodyToBroadPhase(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
     }
     heldSleepers_.clear();
-    if (kinematics) {
+    if (lookAtSleepers || kinematics) {
         noteSleepersOnKinematics();
     }
     restoredTouches_.clear();
@@ -580,8 +653,8 @@ void PhysicsWorld::step(float dt) {
     // single invocation that handles its chunk).
     // The captures sit in one struct taken by reference: std::function then keeps the lambda in place on every
     // standard library (libstdc++ allocates beyond 16 bytes), and a step allocates nothing.
-    const struct { size_t pairCount; uint32_t* pairCache; uint32_t slots; bool exclusions; } narrow{
-        pairCount, broadPhase_.pairCacheData(), n, !collisionExclusions_.empty()};
+    const struct { size_t pairCount; uint32_t* pairCache; uint32_t slots; bool exclusions; float dt; } narrow{
+        pairCount, broadPhase_.pairCacheData(), n, !collisionExclusions_.empty(), dt};
     if (narrowBodies_.size() < n) {
         narrowBodies_.resize((std::max)(static_cast<size_t>(n), narrowBodies_.size() * 2));
         narrowFresh_.resize(narrowBodies_.size(), 0);
@@ -657,7 +730,12 @@ void PhysicsWorld::step(float dt) {
 
                 const size_t startIdx = out.size();
                 collideShapes(*sA, tfA, *sB, tfB, solverSettings_.speculativeDistance, out, narrow.pairCache[p]);
-                if (out.size() == startIdx) continue;
+                const bool trigger = (response == CollisionResponse::Overlap) || (bA.isTrigger != 0) || (bB.isTrigger != 0);
+                if (out.size() == startIdx) {
+                    const bool movedA = bA.motionType == MotionType::Kinematic;
+                    if (trigger || movedA == (bB.motionType == MotionType::Kinematic)) continue;
+                    if (!collideOnArrival(bA, bB, movedA ? iA : iB, movedA, narrow.dt, out)) continue;
+                }
 
                 const auto& matA = bodies_.materials[iA];
                 const auto& matB = bodies_.materials[iB];
@@ -665,7 +743,6 @@ void PhysicsWorld::step(float dt) {
                 const float combinedFriction = (frictionProduct > 0.0f) ? cyskalyr::sqrt(frictionProduct) : 0.0f;
                 const float combinedRestitution = (cyskalyr::max)(matA.restitution, matB.restitution);
                 const float combinedThresh = (cyskalyr::min)(matA.restitutionThreshold, matB.restitutionThreshold);
-                const bool trigger = (response == CollisionResponse::Overlap) || (bA.isTrigger != 0) || (bB.isTrigger != 0);
 
                 for (size_t mi = startIdx; mi < out.size(); ++mi) {
                     auto& m = out[mi];
@@ -739,6 +816,10 @@ void PhysicsWorld::step(float dt) {
         *jobSystem_,
         hasConstraintHooks_ ? &constraintHooks_ : nullptr,
         &constraintPairs_);
+
+    if (kinematics) {
+        moveKinematics(dt, sparse ? &movingBefore_ : nullptr);
+    }
 
     // An island falls asleep as a whole.
     fellAsleep_.clear();

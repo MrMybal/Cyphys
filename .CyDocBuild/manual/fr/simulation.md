@@ -16,6 +16,8 @@ Les dimensions de `BoxShape` sont des demi-étendues. Une sphère prend un rayon
 
 Conservez le `BodyId` générationnel retourné ; vérifiez `isBodyValid(id)` en cas d'incertitude. Supprimez le corps avec `destroyBody(id)`. Modifiez transformations et vitesses avec les méthodes du monde. Les forces agissent sur le temps de simulation ; les impulsions changent immédiatement la quantité de mouvement. Évitez de modifier le monde pendant son pas depuis un autre thread.
 
+Déplacez un corps Kinematic par ses vitesses : il va exactement là où elles le mènent pendant le pas, et porte, pousse ou tient ce qui le touche ou lui est lié. `setBodyTransform` le téléporte : rien n'est emporté.
+
 ## Pas fixe et solveur {#step}
 
 Appelez `step(float dt)` avec un pas positif fixe, par exemple `1.0f / 60.0f`. Accumulez le temps d'affichage écoulé dans l'hôte et exécutez le nombre nécessaire de pas fixes. La fréquence du rendu ne doit pas changer la séquence des pas de simulation. Un pas nul, négatif, infini ou NaN est ignoré, par le monde comme par chaque système.

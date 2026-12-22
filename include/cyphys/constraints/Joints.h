@@ -84,7 +84,7 @@ private:
     struct alignas(64) JointCache {
         SolverBody* a = nullptr;
         SolverBody* b = nullptr;
-        /// Motions of the two bodies (a motion at rest for a static or kinematic side).
+        /// Motions of the two bodies (proxyMotion for a static or kinematic side).
         const SolverBodyMotion* motionA = nullptr;
         const SolverBodyMotion* motionB = nullptr;
         uint32_t rowMask = 0;
@@ -134,6 +134,8 @@ private:
         Row rows[kRowCount]{};
         SolverBody proxyA{};
         SolverBody proxyB{};
+        /// Of the side that is not dynamic, there is one at most: a kinematic body advances with the others.
+        SolverBodyMotion proxyMotion{};
     };
 
     struct JointSlot {
@@ -164,6 +166,7 @@ private:
     void refreshJoint(const JointSlot& slot, JointCache& cache) const noexcept;
     static void warmStartJoint(JointCache& cache) noexcept;
     static void accumulateJointLoad(JointCache& cache, float invH) noexcept;
+    static void moveJointProxy(JointCache& cache, float h) noexcept;
     static void solveJoint(JointCache& cache, float invH, bool useBias) noexcept;
     void wakeJointBodies(const JointSlot& slot);
     /// Checks the joints of a state, or takes them (`apply`, after a check that went well).

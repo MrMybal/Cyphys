@@ -120,7 +120,7 @@ inline void gatherSolverBody(SolverBody& b, SolverBodyMotion& mo, const BodyStor
 }
 
 /// Prepares the constraint of manifold `mi` (once per step). `proxy` is this constraint's own solver body for
-/// its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, stays at rest.
+/// its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, is that of moveProxy.
 inline void prepareContactConstraint(
     ContactConstraint& cc, const ContactManifold& m, uint32_t mi, const BodyStorage& bodies,
     SolverBody* sb, SolverBodyMotion* mo, const uint32_t* bodyToLocal, SolverBody* proxy, bool warmStarting) noexcept {
@@ -336,6 +336,14 @@ inline void integratePosition(const SolverBody& b, SolverBodyMotion& mo, float h
     mo.dq = fpm::integrateRotation(mo.dq, b.w, h);
 }
 
+/// The kinematic side of a contact advances with the dynamic bodies, substep after substep: the pose the contact was
+/// found at is the one of the beginning of the step, and the body itself moves after the solve. Only what the
+/// separations read (no dq). Islands that touch no moving kinematic body have nothing to advance.
+inline void moveProxy(const SolverBody& p, SolverBodyMotion& mo, float h) noexcept {
+    mo.dp += p.v * h;
+    mo.dtheta += p.w * h;
+}
+
 /// COM-correct pose update (origin += R0*c + dp - R1*c), velocities, world inertia.
 inline void scatterSolverBody(const SolverBody& b, const SolverBodyMotion& mo, BodyStorage& bodies, uint32_t idx) noexcept {
     const cyskalyr::Quat q0 = bodies.rotationAt(idx);
@@ -468,7 +476,8 @@ static_assert(sizeof(WideContactBatch) == 256);
 
 /// Prepares manifold `mi` for the wide solver (once per step): bodies, lever arms, pre-solve velocity and the
 /// impulses to start from, with the operations of prepareContactConstraint. `proxy` is this constraint's own solver
-/// body for its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, stays at rest.
+/// body for its static or kinematic side, in the array of `sb`; its motion, at the same index of `mo`, is that of
+/// moveProxy.
 inline void prepareWideContact(
     WideContactPrep& wp, const ContactManifold& m, uint32_t mi, const BodyStorage& bodies,
     SolverBody* sb, SolverBodyMotion* mo, const uint32_t* bodyToLocal, SolverBody* proxy, bool warmStarting) noexcept {
@@ -525,6 +534,7 @@ enum class StageKind : uint8_t {
     SolveColor,
     SolveOverflow,
     IntegratePosition,
+    MoveProxies,
     UpdateSeparation,
     HookPositions,
     Accumulate,
