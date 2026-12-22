@@ -246,6 +246,63 @@ void heavyGates() {
     }
 }
 
+/// A gate is held as well when it is open flat against the wall as when it is closed, and a hinge out of line is set
+/// right as fast whatever the angle it is open at. A hinge, and the free joint with one axis left free.
+void gateWideOpen() {
+    for (const bool sixDof : {false, true}) {
+        const auto hinge = [&](BodyId post, BodyId door) {
+            cyphys::JointDesc d;
+            d.type = sixDof ? cyphys::JointType::SixDof : cyphys::JointType::Hinge;
+            d.bodyA = post;
+            d.bodyB = door;
+            if (sixDof) {
+                d.angularAxes[0].motion = cyphys::AxisMotion::Free;
+                for (int axis = 0; axis < 3; ++axis) {
+                    d.linearAxes[axis].motion = cyphys::AxisMotion::Locked;
+                    if (axis != 0) d.angularAxes[axis].motion = cyphys::AxisMotion::Locked;
+                }
+            }
+            return d;
+        };
+        for (const float open : {0.0f, 1.57f, 2.5f, 3.0f, 3.1f, cyskalyr::kPi}) {
+            PhysicsWorld world(config());
+            cyphys::JointManager joints(world);
+            const Quat turn = Quat::fromAxisAngle(Vec3::unitZ(), open);
+            const Vec3 centre = cyskalyr::rotate(turn, Vec3{60, 0, 0});
+            const BodyId post = add(world, MotionType::Static, box(5, 5, 5), at(0, 0, 300));
+            BodyDesc gate = bodyDesc(MotionType::Dynamic, box(50, 5, 100), at(centre.x, centre.y, 300, turn), 20.0f);
+            gate.allowSleep = false;
+            const BodyId door = world.createBody(gate);
+            cyphys::JointDesc d = hinge(post, door);
+            d.localFrameA.rotation = d.localFrameB.rotation = Quat::fromAxisAngle(Vec3::unitY(), -0.5f * cyskalyr::kPi);
+            d.localFrameB.translation = {-60, 0, 0};
+            CHECK(joints.createJoint(d).valid());
+            float worst = 0.0f;
+            for (int i = 0; i < 600; ++i) {
+                world.step(kDt);
+                worst = (std::max)(worst, lean(world, door, Quat::identity(), Vec3::unitZ()));
+            }
+            CHECK(worst < 0.1f);
+        }
+        for (const float open : {0.0f, 2.8f, 3.1f, cyskalyr::kPi}) {
+            for (const float tilt : {0.1f, 2.0f}) {
+                PhysicsWorld world(config());
+                world.setGravity(Vec3::zero());
+                cyphys::JointManager joints(world);
+                const BodyId post = add(world, MotionType::Static, box(5, 5, 5), at(0, 0, 0));
+                const Quat rotation = Quat::fromAxisAngle(Vec3::unitY(), tilt) * Quat::fromAxisAngle(Vec3::unitX(), open);
+                BodyDesc d = bodyDesc(MotionType::Dynamic, box(30, 10, 10), at(0, 0, 0, rotation), 20.0f);
+                d.allowSleep = false;
+                d.filter.blockMask = 0;
+                const BodyId door = world.createBody(d);
+                CHECK(joints.createJoint(hinge(post, door)).valid());
+                run(world, tilt < 1.0f ? 12 : 60);
+                CHECK(lean(world, door, Quat::identity(), Vec3::unitX()) < 0.1f);
+            }
+        }
+    }
+}
+
 /// The same gate on a horizontal hinge, held up by the limit of the hinge: one angular row carries the weight.
 void heavyGateOnItsLimit() {
     for (const float mass : {2.0e4f, 1.0e8f}) {
@@ -1512,6 +1569,7 @@ const Scenario kScenarios[] = {
     {"slot recycled twice", slotRecycledTwice},
     {"heavy gates on a hinge", heavyGates},
     {"heavy gate held by its limit", heavyGateOnItsLimit},
+    {"gate wide open", gateWideOpen},
     {"long poles held at one end", longPoles},
     {"log on two logs", logOnTwoLogs},
     {"pile of logs", pileOfLogs},

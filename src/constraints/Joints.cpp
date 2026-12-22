@@ -20,6 +20,19 @@ cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskal
     return cyskalyr::rotationVector(qRel); // shortest way
 }
 
+/// How far axis `b` is from axis `a`, for the two rows that keep them together: a rotation about a x b, of the sine of
+/// the angle, and beyond a quarter turn of more than one so that it still pulls the right way. It does not depend on how
+/// far the bodies turned about the axis, as the components of the rotation vector do: they fade near half a turn, and
+/// pull sideways.
+cyskalyr::Vec3 axisError(const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, const cyskalyr::Vec3& anyNormal) noexcept {
+    const cyskalyr::Vec3 e = cyskalyr::cross(a, b);
+    if (cyskalyr::dot(a, b) >= 0.0f) {
+        return e;
+    }
+    const float s = cyskalyr::length(e);
+    return (s > 1e-4f) ? e * ((2.0f - s) / s) : anyNormal * 2.0f;
+}
+
 /// The motion of a static or kinematic side of a joint: no displacement since the beginning of the step.
 const SolverBodyMotion kRestMotion{};
 
@@ -599,8 +612,9 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         c.hingeK[0] = k22 * invDet;
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
-        c.angC = cyskalyr::Vec3{angles.y, angles.z, 0.0f};
         const cyskalyr::Vec3 axis = c.frameA.c0;
+        const cyskalyr::Vec3 error = axisError(axis, fpm::rotate(qFB, cyskalyr::Vec3::unitX()), b1);
+        c.angC = cyskalyr::Vec3{cyskalyr::dot(error, b1), cyskalyr::dot(error, b2), 0.0f};
         if (has(kRowAng)) {
             setAngRow(kRowAng, axis, angles.x - desc.lowerLimit, 1.0f);
             setAngRow(kRowAngUpper, axis, desc.upperLimit - angles.x, -1.0f);
@@ -669,7 +683,21 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         }
         break;
     }
-    case JointType::SixDof:
+    case JointType::SixDof: {
+        // Two axes locked and one not: a hinge about that one.
+        cyskalyr::Vec3 lockedAngles = angles;
+        int turning = -1;
+        int turningCount = 0;
+        for (int ax = 0; ax < 3; ++ax) {
+            if (desc.angularAxes[ax].motion != AxisMotion::Locked) {
+                turning = ax;
+                ++turningCount;
+            }
+        }
+        if (turningCount == 1) {
+            const cyskalyr::Vec3 error = axisError(c.frameA[turning], cyskalyr::Mat3::fromQuat(qFB)[turning], c.frameA[(turning + 1) % 3]);
+            lockedAngles = {cyskalyr::dot(error, c.frameA.c0), cyskalyr::dot(error, c.frameA.c1), cyskalyr::dot(error, c.frameA.c2)};
+        }
         for (uint32_t ax = 0; ax < 3; ++ax) {
             const cyskalyr::Vec3 axis = c.frameA[static_cast<int>(ax)];
             const AxisLimitMotor& lin = desc.linearAxes[ax];
@@ -689,7 +717,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             const float angPos = angles[static_cast<int>(ax)];
             if (has(kRowAng + ax)) {
                 if (ang.motion == AxisMotion::Locked) {
-                    setAngRow(kRowAng + ax, axis, angPos, 1.0f);
+                    setAngRow(kRowAng + ax, axis, lockedAngles[static_cast<int>(ax)], 1.0f);
                 } else {
                     setAngRow(kRowAng + ax, axis, angPos - ang.lowerLimit, 1.0f);
                     setAngRow(kRowAngUpper + ax, axis, ang.upperLimit - angPos, -1.0f);
@@ -700,6 +728,7 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             }
         }
         break;
+    }
     default:
         break;
     }
