@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <utility>
+#include "collision/BoxSweep.h"
 #include "collision/RayTriangle.h"
 #include "math/PointBounds.h"
 
@@ -808,6 +809,96 @@ void TriangleMeshShape::bruteForceAabb(const cyskalyr::Aabb& queryBox, Fn&& fn) 
     for (uint32_t i = 0; i < static_cast<uint32_t>(triangles_.size()); ++i) {
         if (test.overlaps(vertices, triangles_[i])) {
             fn(i);
+        }
+    }
+}
+
+void TriangleMeshShape::castBoxLocal(
+    const cyskalyr::Aabb& box,
+    const cyskalyr::Vec3& displacement,
+    float maxFraction,
+    FunctionRef<float(uint32_t triIndex)> callback) const {
+    if (triangles_.empty()) {
+        return;
+    }
+    const BoxSweep sweep(box, displacement, BoxSweep::reachOf(bounds_));
+    float best = maxFraction;
+    const auto visit = [&](uint32_t triIdx) {
+        const MeshTriangle& tri = triangles_[triIdx];
+        cyskalyr::Aabb triBox = cyskalyr::Aabb::fromPoint(vertices_[tri.i0]);
+        triBox.expand(vertices_[tri.i1]);
+        triBox.expand(vertices_[tri.i2]);
+        if (sweep.over(triBox, best).hit) {
+            best = (cyskalyr::min)(best, callback(triIdx));
+        }
+    };
+    const auto bruteForce = [&] {
+        for (uint32_t i = 0; i < static_cast<uint32_t>(triangles_.size()); ++i) {
+            visit(i);
+        }
+    };
+    if (!bvh8Usable_) {
+        bruteForce();
+        return;
+    }
+
+    // The same path on the grid of the tree, for the stored boxes as they are.
+    const cyskalyr::Vec3 toGrid{pow2(-bvh8Grid_.exponent[0]), pow2(-bvh8Grid_.exponent[1]), pow2(-bvh8Grid_.exponent[2])};
+    const cyskalyr::Vec3 gridOrigin{bvh8Grid_.origin[0], bvh8Grid_.origin[1], bvh8Grid_.origin[2]};
+    constexpr float kTop = static_cast<float>(Bvh8Grid::kMaxCoordinate);
+    const BoxSweep onGrid({(box.lower - gridOrigin) * toGrid, (box.upper - gridOrigin) * toGrid}, displacement * toGrid,
+                          {kTop, kTop, kTop});
+    const float half[3] = {onGrid.half.x, onGrid.half.y, onGrid.half.z};
+
+    // Nodes and leaves wait together, the nearest on top. A pop pushes at most eight: the bound of the ray traversal.
+    struct StackItem {
+        uint32_t ref;
+        float entry;
+    };
+    StackItem stack[kTraversalStackSize];
+    int sp = 0;
+    stack[sp++] = StackItem{0u, 0.0f};
+    while (sp > 0) {
+        const StackItem item = stack[--sp];
+        if (item.entry > best) {
+            continue;
+        }
+        if (Bvh8Node::isLeaf(item.ref)) {
+            const uint32_t first = Bvh8Node::leafFirst(item.ref);
+            const uint32_t count = Bvh8Node::leafCount(item.ref);
+            for (uint32_t k = 0; k < count; ++k) {
+                visit(first + k);
+            }
+            continue;
+        }
+        const QuantizedBvh8Node& node = bvh8Nodes_[item.ref];
+        alignas(32) float b[6][8];
+        childBoxesAsFloats(node, b);
+        for (int a = 0; a < 3; ++a) {
+            for (int c = 0; c < 8; ++c) {
+                b[a][c] -= half[a];
+                b[a + 3][c] += half[a];
+            }
+        }
+        alignas(32) float entry[8] = {};
+        uint64_t hits = 0;
+        cyskalyr::intersectAabbs(onGrid.path, best, {b[0], b[1], b[2], b[3], b[4], b[5]}, entry, &hits, 8u);
+        uint32_t mask = static_cast<uint32_t>(hits) & usedChildren(node);
+        const int firstPushed = sp;
+        while (mask != 0u) {
+            const uint32_t c = static_cast<uint32_t>(std::countr_zero(mask));
+            mask &= mask - 1u;
+            if (sp >= kTraversalStackSize) { // cannot happen after validation
+                bruteForce();
+                return;
+            }
+            // Insertion, the farthest at the bottom.
+            int at = sp++;
+            while (at > firstPushed && stack[at - 1].entry < entry[c]) {
+                stack[at] = stack[at - 1];
+                --at;
+            }
+            stack[at] = StackItem{node.childRef[c], entry[c]};
         }
     }
 }

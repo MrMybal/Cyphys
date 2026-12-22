@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "collision/BoxSweep.h"
 #include "collision/CompoundFrames.h"
 
 namespace cyphys {
@@ -246,13 +247,29 @@ void offerHit(SweepState& s, float t, const cyskalyr::Vec3& p, const cyskalyr::V
     }
 }
 
-cyskalyr::Aabb sweptLocalBounds(const SweepState& s, const cyskalyr::RigidTransform& targetTf) {
-    const cyskalyr::RigidTransform inv = cyskalyr::inverse(targetTf);
-    const cyskalyr::Aabb local = s.castShape->localBounds();
-    cyskalyr::Aabb box = cyskalyr::transformed(inv * s.start, local);
-    const cyskalyr::RigidTransform end{s.start.translation + s.disp * s.bestT, s.start.rotation};
-    box.expand(cyskalyr::transformed(inv * end, local));
-    return cyskalyr::inflated(box, kToiTolerance);
+// The box of the cast shape at the start of the sweep, in the frame of the target, and the way it goes there.
+struct LocalSweep {
+    cyskalyr::Aabb box;
+    cyskalyr::Vec3 displacement;
+
+    LocalSweep(const SweepState& s, const cyskalyr::RigidTransform& targetTf)
+        : box(cyskalyr::inflated(
+              cyskalyr::transformed(cyskalyr::relativeTo(s.start, targetTf), s.castShape->localBounds()), kToiTolerance)),
+          displacement(cyskalyr::inverseRotate(targetTf.rotation, s.disp)) {}
+};
+
+void sweepAgainstTriangle(SweepState& s, const cyskalyr::RigidTransform& targetTf, const cyskalyr::Vec3& a,
+                          const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t triIdx, uint32_t childIndex) {
+    const cyskalyr::Vec3 w[3] = {
+        cyskalyr::transformPoint(targetTf, a),
+        cyskalyr::transformPoint(targetTf, b),
+        cyskalyr::transformPoint(targetTf, c),
+    };
+    float t = 0.0f;
+    cyskalyr::Vec3 p{}, n{};
+    if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
+        offerHit(s, t, p, n, triIdx, childIndex);
+    }
 }
 
 void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTransform& targetTf, uint32_t childIndex) {
@@ -266,10 +283,11 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
     }
     if (target.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(target);
+        const LocalSweep local(s, targetTf);
+        const BoxSweep sweep(local.box, local.displacement, BoxSweep::reachOf(comp.localBounds()));
         for (size_t i = 0; i < comp.children().size(); ++i) {
             const auto& c = comp.children()[i];
-            if (!c.shape) continue;
-            if (!cyskalyr::overlaps(comp.childBounds(i), sweptLocalBounds(s, targetTf))) continue;
+            if (!c.shape || !sweep.over(comp.childBounds(i), s.bestT).hit) continue;
             sweepAgainst(s, *c.shape, childPose(targetTf, c.localTransform),
                          (childIndex == kNoChild) ? static_cast<uint32_t>(i) : childIndex);
         }
@@ -277,35 +295,23 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
     }
     if (target.type() == ShapeType::TriangleMesh) {
         const auto& mesh = static_cast<const TriangleMeshShape&>(target);
-        mesh.queryAabbLocal(sweptLocalBounds(s, targetTf), [&](uint32_t triIdx) {
+        const LocalSweep local(s, targetTf);
+        mesh.castBoxLocal(local.box, local.displacement, s.bestT, [&](uint32_t triIdx) {
             const auto& tri = mesh.triangles()[triIdx];
-            const cyskalyr::Vec3 w[3] = {
-                cyskalyr::transformPoint(targetTf, mesh.vertices()[tri.i0]),
-                cyskalyr::transformPoint(targetTf, mesh.vertices()[tri.i1]),
-                cyskalyr::transformPoint(targetTf, mesh.vertices()[tri.i2]),
-            };
-            float t = 0.0f;
-            cyskalyr::Vec3 p{}, n{};
-            if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
-                offerHit(s, t, p, n, triIdx, childIndex);
-            }
+            sweepAgainstTriangle(s, targetTf, mesh.vertices()[tri.i0], mesh.vertices()[tri.i1], mesh.vertices()[tri.i2],
+                                 triIdx, childIndex);
+            return s.bestT;
         });
         return;
     }
     if (target.type() == ShapeType::HeightField) {
         const auto& hf = static_cast<const HeightFieldShape&>(target);
-        hf.queryTrianglesLocal(sweptLocalBounds(s, targetTf), [&](const HeightFieldTriangle& ht) {
-            const cyskalyr::Vec3 w[3] = {
-                cyskalyr::transformPoint(targetTf, ht.v[0]),
-                cyskalyr::transformPoint(targetTf, ht.v[1]),
-                cyskalyr::transformPoint(targetTf, ht.v[2]),
-            };
-            float t = 0.0f;
-            cyskalyr::Vec3 p{}, n{};
-            if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
-                offerHit(s, t, p, n, ht.triId, childIndex);
-            }
-        });
+        const LocalSweep local(s, targetTf);
+        hf.castBoxLocal(local.box, local.displacement, s.bestT,
+                        [&](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t triIdx) {
+                            sweepAgainstTriangle(s, targetTf, a, b, c, triIdx, childIndex);
+                            return s.bestT;
+                        });
     }
 }
 
@@ -624,21 +630,8 @@ bool SceneQueries::shapeCast(
     std::shared_lock<std::shared_mutex> lock(mutex_);
 
     const cyskalyr::Vec3 disp = dirNorm * maxDistance;
-    const cyskalyr::WorldRigidTransform endTransform{startTransform.translation + cyskalyr::DVec3(disp), startTransform.rotation};
-    cyskalyr::DAabb sweepBox = cyskalyr::transformed(startTransform, castShape.localBounds());
-    sweepBox.expand(cyskalyr::transformed(endTransform, castShape.localBounds()));
-    sweepBox = cyskalyr::inflated(sweepBox, static_cast<double>(kToiTolerance));
-
-    ScratchLease<BodyId> lease(tlsBodyCandidates);
-    auto& candidates = lease.get();
-    broadPhase_.queryAabb(queryFilter.layerMask, sweepBox, [&](BodyId id) {
-        if (!isQueryIgnored(queryFilter, id)) {
-            candidates.push_back(id);
-        }
-    });
-    std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
-
+    const cyskalyr::DAabb startBox = cyskalyr::inflated(
+        cyskalyr::transformed(startTransform, castShape.localBounds()), static_cast<double>(kToiTolerance));
     const cyskalyr::DVec3 queryOrigin = startTransform.translation;
     const cyskalyr::RigidTransform localStart = cyskalyr::toCameraRelative(startTransform, queryOrigin);
 
@@ -646,16 +639,19 @@ bool SceneQueries::shapeCast(
     float bestFrac = 1.0f;
     ShapeCastHit best{};
 
-    for (BodyId id : candidates) {
+    // The bodies along the path, the nearest first, each one shortening what is left of it. Equal distances go to the
+    // lowest body id: the order of the walk does not show in the result.
+    const auto sweepBody = [&](BodyId id) {
+        if (isQueryIgnored(queryFilter, id)) return;
         auto* const it = findEntry(id);
-        if (it == nullptr) continue;
+        if (it == nullptr) return;
         const QueryBodyEntry& entry = *it;
         // Only blocking geometry stops a sweep (Overlap responses are sensors for this purpose).
         if (CollisionFilter::evaluatePair(queryFilter.filter, entry.filter) != CollisionResponse::Block) {
-            continue;
+            return;
         }
         const Shape* targetShape = selectShape(entry, queryFilter.complexity);
-        if (!targetShape || (!queryFilter.includeTriggers && isTriggerTarget(entry, targetShape))) continue;
+        if (!targetShape || (!queryFilter.includeTriggers && isTriggerTarget(entry, targetShape))) return;
 
         const cyskalyr::RigidTransform localTarget = cyskalyr::toCameraRelative(entry.transform, queryOrigin);
         float frac = 1.0f;
@@ -675,7 +671,14 @@ bool SceneQueries::shapeCast(
                 hit = true;
             }
         }
-    }
+    };
+    broadPhase_.queryBoxCastClosest(
+        queryFilter.layerMask, startBox, cyskalyr::DVec3(disp), 1.0, [&](BodyId id, double entry) -> double {
+            if (entry <= static_cast<double>(bestFrac)) {
+                sweepBody(id);
+            }
+            return static_cast<double>(bestFrac);
+        });
 
     if (hit) {
         outHit = best;

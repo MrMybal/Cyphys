@@ -422,19 +422,14 @@ void Dbvt::queryAabbProxies(const cyskalyr::DAabb& box, FunctionRef<void(int32_t
     }
 }
 
-void Dbvt::queryRayClosest(
-    const cyskalyr::DVec3& origin,
-    const cyskalyr::DVec3& dir,
+template <typename Meets>
+void Dbvt::walkClosest(
     double maxT,
+    Meets&& meets,
     FunctionRef<double(BodyId, double tMin)> callback) const {
     if (root_ == kNullNode) {
         return;
     }
-    cyskalyr::DRay ray;
-    ray.origin = origin;
-    ray.direction = dir;
-    const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(ray);
-
     double best = maxT;
     struct Entry {
         int32_t node;
@@ -448,8 +443,8 @@ void Dbvt::queryRayClosest(
             best = (std::min)(best, callback(n.bodyId, entry));
             return;
         }
-        const cyskalyr::DRayInterval l = cyskalyr::intersect(slabs, nodes_[static_cast<size_t>(n.left)].bounds, maxT);
-        const cyskalyr::DRayInterval r = cyskalyr::intersect(slabs, nodes_[static_cast<size_t>(n.right)].bounds, maxT);
+        const cyskalyr::DRayInterval l = meets(nodes_[static_cast<size_t>(n.left)].bounds);
+        const cyskalyr::DRayInterval r = meets(nodes_[static_cast<size_t>(n.right)].bounds);
         if (l.hit && r.hit) {
             if (r.entry < l.entry) {
                 self(self, n.right, r.entry);
@@ -464,7 +459,7 @@ void Dbvt::queryRayClosest(
             self(self, n.right, r.entry);
         }
     };
-    const cyskalyr::DRayInterval rootSpan = cyskalyr::intersect(slabs, nodes_[static_cast<size_t>(root_)].bounds, maxT);
+    const cyskalyr::DRayInterval rootSpan = meets(nodes_[static_cast<size_t>(root_)].bounds);
     if (!rootSpan.hit) {
         return;
     }
@@ -481,8 +476,8 @@ void Dbvt::queryRayClosest(
             best = (std::min)(best, callback(n.bodyId, e.t));
             continue;
         }
-        const cyskalyr::DRayInterval l = cyskalyr::intersect(slabs, nodes_[static_cast<size_t>(n.left)].bounds, maxT);
-        const cyskalyr::DRayInterval r = cyskalyr::intersect(slabs, nodes_[static_cast<size_t>(n.right)].bounds, maxT);
+        const cyskalyr::DRayInterval l = meets(nodes_[static_cast<size_t>(n.left)].bounds);
+        const cyskalyr::DRayInterval r = meets(nodes_[static_cast<size_t>(n.right)].bounds);
         if (sp + 2 > 256) {
             if (l.hit) recurse(recurse, n.left, l.entry);
             if (r.hit) recurse(recurse, n.right, r.entry);
@@ -503,6 +498,46 @@ void Dbvt::queryRayClosest(
             stack[sp++] = Entry{n.right, r.entry};
         }
     }
+}
+
+void Dbvt::queryRayClosest(
+    const cyskalyr::DVec3& origin,
+    const cyskalyr::DVec3& dir,
+    double maxT,
+    FunctionRef<double(BodyId, double tMin)> callback) const {
+    cyskalyr::DRay ray;
+    ray.origin = origin;
+    ray.direction = dir;
+    const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(ray);
+    walkClosest(maxT, [&](const cyskalyr::DAabb& node) { return cyskalyr::intersect(slabs, node, maxT); }, callback);
+}
+
+void Dbvt::queryBoxCastClosest(
+    const cyskalyr::DAabb& box,
+    const cyskalyr::DVec3& displacement,
+    double maxFraction,
+    FunctionRef<double(BodyId, double tMin)> callback) const {
+    const cyskalyr::DVec3 half = box.extents();
+    const cyskalyr::DVec3 move = displacement * maxFraction;
+    const cyskalyr::DVec3 size = box.size();
+    if (cyskalyr::abs(move.x) <= size.x && cyskalyr::abs(move.y) <= size.y && cyskalyr::abs(move.z) <= size.z) {
+        // A short move (a step of a character): the box around it is hardly larger than the path, and simpler to test.
+        cyskalyr::DAabb around = box;
+        around.expand(cyskalyr::DAabb{box.lower + move, box.upper + move});
+        queryAabb(around, [&](BodyId id) { (void)callback(id, 0.0); });
+        return;
+    }
+    // The moving box meets a node when the path of its centre meets the node grown by its half size.
+    cyskalyr::DRay path;
+    path.origin = box.center();
+    path.direction = displacement; // distances along it are fractions of the displacement
+    const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(path);
+    walkClosest(
+        maxFraction,
+        [&](const cyskalyr::DAabb& node) {
+            return cyskalyr::intersect(slabs, cyskalyr::DAabb{node.lower - half, node.upper + half}, maxFraction);
+        },
+        callback);
 }
 
 void Dbvt::rebuild() {
@@ -804,6 +839,23 @@ void MultiLayerBroadPhase::queryRayClosest(
     for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
         if ((layerMask & static_cast<BroadPhaseLayerMask>(1u << i)) != 0) {
             trees_[i].queryRayClosest(origin, dir, best, [&](BodyId id, double tMin) {
+                best = (std::min)(best, callback(id, tMin));
+                return best;
+            });
+        }
+    }
+}
+
+void MultiLayerBroadPhase::queryBoxCastClosest(
+    BroadPhaseLayerMask layerMask,
+    const cyskalyr::DAabb& box,
+    const cyskalyr::DVec3& displacement,
+    double maxFraction,
+    FunctionRef<double(BodyId, double tMin)> callback) const {
+    double best = maxFraction;
+    for (size_t i = 0; i < static_cast<size_t>(BroadPhaseLayer::Count); ++i) {
+        if ((layerMask & static_cast<BroadPhaseLayerMask>(1u << i)) != 0) {
+            trees_[i].queryBoxCastClosest(box, displacement, best, [&](BodyId id, double tMin) {
                 best = (std::min)(best, callback(id, tMin));
                 return best;
             });

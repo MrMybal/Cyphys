@@ -5,6 +5,7 @@
 #include <limits>
 #include <utility>
 
+#include "collision/BoxSweep.h"
 #include "collision/RayTriangle.h"
 
 namespace cyphys {
@@ -236,6 +237,85 @@ void HeightFieldShape::queryAabbLocal(
             const uint32_t baseTri = (static_cast<uint32_t>(iy) * (width_ - 1) + static_cast<uint32_t>(ix)) * 2u;
             callback(p00, p10, p01, baseTri);
             callback(p01, p10, p11, baseTri + 1);
+        }
+    }
+}
+
+void HeightFieldShape::castBoxLocal(
+    const cyskalyr::Aabb& box,
+    const cyskalyr::Vec3& displacement,
+    float maxFraction,
+    FunctionRef<float(const cyskalyr::Vec3&, const cyskalyr::Vec3&, const cyskalyr::Vec3&, uint32_t)> callback) const {
+    if (width_ < 2 || height_ < 2) {
+        return;
+    }
+    const BoxSweep sweep(box, displacement, BoxSweep::reachOf(bounds_));
+    float best = maxFraction;
+    const cyskalyr::RayInterval inside = sweep.over(bounds_, best);
+    if (!inside.hit) {
+        return;
+    }
+
+    // Rows of cells across the main direction of the move, one after the other. While the box is over a row, it covers
+    // a few cells of it: those are looked at, and of those, the ones as high as the box is there.
+    const cyskalyr::Vec3& from = sweep.path.origin;
+    const cyskalyr::Vec3& move = sweep.displacement;
+    const float cell[2] = {cellSizeX_, cellSizeY_};
+    const uint32_t cells[2] = {width_ - 1, height_ - 1};
+    const int along = (cyskalyr::abs(move.x) * cellSizeY_ >= cyskalyr::abs(move.y) * cellSizeX_) ? 0 : 1;
+    const int across = 1 - along;
+
+    // What the box covers of an axis between two moments of the move.
+    const auto covered = [&](int axis, float t0, float t1, float& lo, float& hi) {
+        const float a = from[axis] + move[axis] * t0;
+        const float b = from[axis] + move[axis] * t1;
+        lo = (cyskalyr::min)(a, b) - sweep.half[axis];
+        hi = (cyskalyr::max)(a, b) + sweep.half[axis];
+    };
+
+    float lo = 0.0f;
+    float hi = 0.0f;
+    covered(along, inside.entry, inside.exit, lo, hi);
+    int32_t minRow = 0;
+    int32_t maxRow = 0;
+    if (!cellRange(lo, hi, cell[along], cells[along], minRow, maxRow)) {
+        return;
+    }
+    const bool backwards = move[along] < 0.0f;
+    for (int32_t k = 0; k <= maxRow - minRow; ++k) {
+        const int32_t row = backwards ? maxRow - k : minRow + k;
+        cyskalyr::Aabb strip = bounds_;
+        strip.lower[along] = static_cast<float>(row) * cell[along];
+        strip.upper[along] = static_cast<float>(row + 1) * cell[along];
+        const cyskalyr::RayInterval over = sweep.over(strip, best);
+        if (!over.hit) {
+            continue; // beside, or beyond the best hit (then the next ones are too)
+        }
+        covered(across, over.entry, over.exit, lo, hi);
+        int32_t minCell = 0;
+        int32_t maxCell = 0;
+        if (!cellRange(lo, hi, cell[across], cells[across], minCell, maxCell)) {
+            continue;
+        }
+        float bottom = 0.0f;
+        float top = 0.0f;
+        covered(2, over.entry, over.exit, bottom, top);
+        for (int32_t c = minCell; c <= maxCell; ++c) {
+            const int32_t ix = (along == 0) ? row : c;
+            const int32_t iy = (along == 0) ? c : row;
+            const cyskalyr::Vec3 p00 = gridPoint(ix, iy);
+            const cyskalyr::Vec3 p10 = gridPoint(ix + 1, iy);
+            const cyskalyr::Vec3 p01 = gridPoint(ix, iy + 1);
+            const cyskalyr::Vec3 p11 = gridPoint(ix + 1, iy + 1);
+            const float diagonalLow = (cyskalyr::min)(p10.z, p01.z);
+            const float diagonalHigh = (cyskalyr::max)(p10.z, p01.z);
+            const uint32_t baseTri = (static_cast<uint32_t>(iy) * (width_ - 1) + static_cast<uint32_t>(ix)) * 2u;
+            if ((cyskalyr::min)(p00.z, diagonalLow) <= top && (cyskalyr::max)(p00.z, diagonalHigh) >= bottom) {
+                best = (cyskalyr::min)(best, callback(p00, p10, p01, baseTri));
+            }
+            if ((cyskalyr::min)(p11.z, diagonalLow) <= top && (cyskalyr::max)(p11.z, diagonalHigh) >= bottom) {
+                best = (cyskalyr::min)(best, callback(p01, p10, p11, baseTri + 1));
+            }
         }
     }
 }

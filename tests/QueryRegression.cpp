@@ -10,6 +10,7 @@
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -24,6 +25,7 @@ using cyphys::PhysicsWorld;
 using cyskalyr::DVec3;
 using cyskalyr::Quat;
 using cyskalyr::Vec3;
+using Shape = cyphys::Shape;
 using ShapePtr = std::shared_ptr<const cyphys::Shape>;
 
 int gFailures = 0;
@@ -179,9 +181,148 @@ void raysOnSeams() {
     }
 }
 
+/// Rolling ground of `cells` x `cells` squares, as one shape (a height field, or its triangles from `firstCell` on, for
+/// `count` cells each way) with its corner at the origin.
+float groundHeight(int x, int y) {
+    return 60.0f * std::sin(static_cast<float>(x) * 0.31f) * std::cos(static_cast<float>(y) * 0.23f) + ((x * 7 + y * 13) % 5 == 0 ? 25.0f : 0.0f);
+}
+
+ShapePtr groundField(int cells, float cell) {
+    std::vector<float> heights;
+    for (int y = 0; y <= cells; ++y) {
+        for (int x = 0; x <= cells; ++x) {
+            heights.push_back(groundHeight(x, y));
+        }
+    }
+    const uint32_t samples = static_cast<uint32_t>(cells) + 1;
+    return std::make_shared<cyphys::HeightFieldShape>(samples, samples, cell, cell, heights);
+}
+
+ShapePtr groundMesh(int firstX, int firstY, int count, float cell) {
+    cyphys::cook::MeshInput mesh;
+    for (int y = firstY; y <= firstY + count; ++y) {
+        for (int x = firstX; x <= firstX + count; ++x) {
+            mesh.vertices.push_back({static_cast<float>(x) * cell, static_cast<float>(y) * cell, groundHeight(x, y)});
+        }
+    }
+    const uint32_t row = static_cast<uint32_t>(count) + 1;
+    for (uint32_t y = 0; y + 1 < row; ++y) {
+        for (uint32_t x = 0; x + 1 < row; ++x) {
+            const uint32_t a = y * row + x;
+            for (const uint32_t i : {a, a + 1, a + row, a + row, a + 1, a + row + 1}) { // the diagonal of a height field
+                mesh.indices.push_back(i);
+            }
+        }
+    }
+    auto result = cyphys::cook::cookTriangleMesh(mesh);
+    CHECK(result.ok());
+    return result.value;
+}
+
+/// O1: a sweep finds the same thing on a large mesh, on the same ground as a height field and on the same ground cut in
+/// small meshes, wherever it goes: only what lies along the way is looked at, but nothing on the way is forgotten.
+void sweepsMissNothing() {
+    constexpr int kCells = 48;
+    constexpr int kTile = 6;
+    constexpr float kCell = 50.0f;
+    const Quat turn = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{1, -2, 5}), 0.6f);
+    const DVec3 place{-1200.0, 350.0, 80.0};
+    PhysicsWorld whole;
+    PhysicsWorld field;
+    PhysicsWorld tiles;
+    (void)addStatic(whole, groundMesh(0, 0, kCells, kCell), place, turn);
+    (void)addStatic(field, groundField(kCells, kCell), place, turn);
+    for (int y = 0; y < kCells; y += kTile) {
+        for (int x = 0; x < kCells; x += kTile) {
+            (void)addStatic(tiles, groundMesh(x, y, kTile, kCell), place, turn);
+        }
+    }
+    const ShapePtr shapes[] = {
+        std::make_shared<cyphys::SphereShape>(10.0f),
+        std::make_shared<cyphys::CapsuleShape>(8.0f, 40.0f),
+        std::make_shared<cyphys::BoxShape>(Vec3{60.0f, 15.0f, 5.0f}),
+    };
+    Random random(3);
+    int hits = 0;
+    int different = 0;
+    int differentField = 0;
+    for (int i = 0; i < 6000; ++i) {
+        const Shape& shape = *shapes[i % 3];
+        const auto inGround = [&](double low, double high) {
+            return DVec3(cyskalyr::rotate(turn, Vec3{static_cast<float>(random.between(-300, 2700)), static_cast<float>(random.between(-300, 2700)),
+                                                     static_cast<float>(random.between(low, high))})) + place;
+        };
+        cyskalyr::WorldRigidTransform from;
+        from.translation = inGround(-100, 250);
+        from.rotation = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{1, static_cast<float>(random.between(-1, 1)), 0.3f}), static_cast<float>(random.between(-3, 3)));
+        Vec3 way(inGround(-100, 250) - from.translation);
+        if (i % 7 == 0) way = cyskalyr::rotate(turn, Vec3{i % 2 == 0 ? 1.0f : -1.0f, 0.0f, 0.0f}); // along the grid
+        if (i % 7 == 1) way = cyskalyr::rotate(turn, Vec3{0.0f, 0.0f, i % 2 == 0 ? 1.0f : -1.0f}); // straight through
+        const float length = static_cast<float>(random.between(1, i % 5 == 0 ? 40 : 4000));
+        cyphys::ShapeCastHit a, b, c;
+        const bool hitWhole = whole.queries().shapeCast(shape, from, way, length, anyShape(), a);
+        const bool hitTiles = tiles.queries().shapeCast(shape, from, way, length, anyShape(), b);
+        const bool hitField = field.queries().shapeCast(shape, from, way, length, anyShape(), c);
+        hits += hitWhole ? 1 : 0;
+        different += (hitWhole != hitTiles || (hitWhole && a.fraction != b.fraction)) ? 1 : 0;
+        // The height field stores its x and y otherwise: the same place, not always to the last bit.
+        differentField += (hitWhole != hitField || (hitWhole && std::fabs(a.fraction - c.fraction) * length > 0.02f)) ? 1 : 0;
+    }
+    CHECK(hits > 2000 && hits < 5800);
+    CHECK(different == 0);
+    CHECK(differentField == 0);
+}
+
+/// O1: a long sweep costs what lies along it. Across the diagonal of a level it looked at all of its triangles, fifty
+/// times the work of the same sweep along an axis.
+void longSweepsStayCheap() {
+    constexpr int kCells = 256;
+    constexpr float kCell = 50.0f;
+    const cyphys::SphereShape ball(10.0f);
+    for (const ShapePtr& ground : {groundMesh(0, 0, kCells, kCell), groundField(kCells, kCell)}) {
+        PhysicsWorld world;
+        (void)addStatic(world, ground, {0, 0, 0});
+        (void)addStatic(world, std::make_shared<cyphys::BoxShape>(Vec3{10, 10, 500}), {-500, -500, 0});
+        const auto cost = [&](const Vec3& way) { // of 128 m just over the ground and a little downwards, in seconds
+            const Vec3 dir = cyskalyr::normalize(way);
+            double best = 1e30;
+            for (int repeat = 0; repeat < 9; ++repeat) {
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 20; ++i) {
+                    cyskalyr::WorldRigidTransform from;
+                    from.translation = {200.0 + i * 31.0, 300.0 + i * 17.0, 400.0};
+                    cyphys::ShapeCastHit hit;
+                    CHECK(world.queries().shapeCast(ball, from, dir, 12800.0f, anyShape(), hit));
+                }
+                best = (std::min)(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+            }
+            return best;
+        };
+        CHECK(cost({1.0f, 1.0f, -0.05f}) < 10.0 * cost({1.0f, 0.0f, -0.05f}));
+    }
+    // The same among many bodies.
+    PhysicsWorld world;
+    const ShapePtr crate = std::make_shared<cyphys::BoxShape>(Vec3{40, 40, 40});
+    for (int y = 0; y < 100; ++y) {
+        for (int x = 0; x < 100; ++x) {
+            (void)addStatic(world, crate, {x * 100.0, y * 100.0, 0.0});
+        }
+    }
+    static int asked = 0; // bodies looked at
+    cyphys::QueryFilter counting;
+    counting.ignoreFn = [](const void*, BodyId) { ++asked; return false; };
+    cyskalyr::WorldRigidTransform from;
+    from.translation = {-20.0, -20.0, 75.0}; // 5 cm over the crates
+    cyphys::ShapeCastHit hit;
+    CHECK(!world.queries().shapeCast(cyphys::SphereShape(30.0f), from, {1, 1, 0}, 14000.0f, counting, hit));
+    CHECK(asked > 50 && asked < 1000); // of 10,000
+}
+
 } // namespace
 
 int main() {
+    sweepsMissNothing();
+    longSweepsStayCheap();
     longShots();
     raysOnSeams();
     if (gFailures != 0) {

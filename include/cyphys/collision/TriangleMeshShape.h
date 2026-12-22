@@ -203,6 +203,16 @@ public:
         LocalRayHit& outHit,
         const LocalAlphaTestFn& alphaTest = {}) const;
 
+    /// Enumerates the triangles whose own AABB a box meets when it moves by `displacement`, the nearest parts of the
+    /// tree first. `callback` returns the fraction of the displacement beyond which nothing matters any more (the best
+    /// hit so far; maxFraction to go on): what starts beyond it is skipped. A long move costs what lies along it, not
+    /// what lies in the box around it. Triangles that are not quite met may be reported too. Never allocates.
+    void castBoxLocal(
+        const cyskalyr::Aabb& box,
+        const cyskalyr::Vec3& displacement,
+        float maxFraction,
+        FunctionRef<float(uint32_t triIndex)> callback) const;
+
     /// Enumerates the triangles whose own AABB overlaps queryBox (touching boxes overlap), in BVH traversal
     /// order. The set is the one of the brute-force path: the tree only skips triangles, it never decides.
     /// The order is a pure function of the tree; set and order are identical on every SIMD backend.

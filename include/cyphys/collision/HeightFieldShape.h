@@ -62,7 +62,16 @@ public:
         const cyskalyr::Aabb& queryBox,
         FunctionRef<void(const cyskalyr::Vec3&, const cyskalyr::Vec3&, const cyskalyr::Vec3&, uint32_t)> callback) const;
 
-    /// Same enumeration, with the per-triangle anti-ghost active-edge mask.
+    /// Enumerates the triangles of the cells a box meets when it moves by `displacement`, from the start to the end of
+    /// the move: callback(v0, v1, v2, triId) returns the fraction of the displacement beyond which nothing matters any
+    /// more (the best hit so far; maxFraction to go on). See TriangleMeshShape::castBoxLocal.
+    void castBoxLocal(
+        const cyskalyr::Aabb& box,
+        const cyskalyr::Vec3& displacement,
+        float maxFraction,
+        FunctionRef<float(const cyskalyr::Vec3&, const cyskalyr::Vec3&, const cyskalyr::Vec3&, uint32_t)> callback) const;
+
+    /// Same enumeration as queryAabbLocal, with the per-triangle anti-ghost active-edge mask.
     void queryTrianglesLocal(const cyskalyr::Aabb& queryBox, FunctionRef<void(const HeightFieldTriangle&)> callback) const;
 
     /// Builds triangle `which` (0 or 1) of cell (ix, iy), including its active-edge mask.

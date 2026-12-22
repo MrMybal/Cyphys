@@ -73,6 +73,15 @@ public:
         double maxT,
         FunctionRef<double(BodyId, double tMin)> callback) const;
 
+    /// The same walk for a box moved by `displacement`: `callback` receives the fraction of the displacement at which the
+    /// box reaches the leaf (0 for all of them when the move is shorter than the box), and returns the best one so far
+    /// (initially maxFraction).
+    void queryBoxCastClosest(
+        const cyskalyr::DAabb& box,
+        const cyskalyr::DVec3& displacement,
+        double maxFraction,
+        FunctionRef<double(BodyId, double tMin)> callback) const;
+
     [[nodiscard]] size_t leafCount() const noexcept { return leafCount_; }
 
     /// Activity flag stored on a leaf (dynamic layer: false while the body sleeps).
@@ -106,6 +115,14 @@ private:
 
         [[nodiscard]] bool isLeaf() const noexcept { return left == kNullNode; }
     };
+
+    /// The walk of queryRayClosest and queryBoxCastClosest. meets(box): the interval in which the ray, or the moving
+    /// box, is over that box.
+    template <typename Meets>
+    void walkClosest(
+        double maxT,
+        Meets&& meets,
+        FunctionRef<double(BodyId, double tMin)> callback) const;
 
     int32_t allocateNode();
     void freeNode(int32_t nodeId);
@@ -172,6 +189,14 @@ public:
         const cyskalyr::DVec3& origin,
         const cyskalyr::DVec3& dir,
         double maxT,
+        FunctionRef<double(BodyId, double tMin)> callback) const;
+
+    /// Dbvt::queryBoxCastClosest over the layers of the mask.
+    void queryBoxCastClosest(
+        BroadPhaseLayerMask layerMask,
+        const cyskalyr::DAabb& box,
+        const cyskalyr::DVec3& displacement,
+        double maxFraction,
         FunctionRef<double(BodyId, double tMin)> callback) const;
 
     /// Computes deterministically sorted overlapping pairs (Dynamic vs Dynamic + Dynamic vs Static).
