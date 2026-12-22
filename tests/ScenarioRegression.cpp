@@ -13,6 +13,8 @@
 #include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
 #include "cyphys/systems/CharacterController.h"
+#include "cyphys/systems/Ragdoll.h"
+#include "cyphys/systems/SkeletalPhysics.h"
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/systems/XpbdSoftBody.h"
 #include "cyphys/world/PhysicsWorld.h"
@@ -1453,6 +1455,112 @@ void limbOnItsLimits() {
     }
 }
 
+/// The friction of a joint: a rod held out by its end stays there when the friction is more than its weight at that arm,
+/// and falls when it is less. Limp ragdolls had none: an arm that did not reach the floor swung like a pendulum.
+void jointFriction() {
+    for (const cyphys::JointType type : {cyphys::JointType::Hinge, cyphys::JointType::ConeTwist}) {
+        for (const float share : {0.0f, 0.8f, 1.2f}) {
+            PhysicsWorld world(config());
+            cyphys::JointManager joints(world);
+            const BodyId anchor = add(world, MotionType::Static, box(5, 5, 5), at(0, 0, 500));
+            const BodyId rod = add(world, MotionType::Dynamic, box(30, 3, 3), at(40, 0, 500), 4.0f);
+            cyphys::JointDesc joint;
+            joint.type = type;
+            joint.bodyA = anchor;
+            joint.bodyB = rod;
+            joint.localFrameA.translation = {10.0f, 0.0f, 0.0f};
+            joint.localFrameB.translation = {-30.0f, 0.0f, 0.0f};
+            if (type == cyphys::JointType::Hinge) { // across the rod
+                joint.localFrameA.rotation = joint.localFrameB.rotation = Quat::fromAxisAngle(Vec3::unitZ(), 0.5f * cyskalyr::kPi);
+            }
+            joint.swingLimitY = joint.swingLimitZ = 1.4f;
+            joint.frictionTorque = share * 4.0f * 981.0f * 30.0f;
+            (void)joints.createJoint(joint);
+            run(world, 120);
+            CHECK((height(world, rod) > 499.0) == (share > 1.0f));
+            CHECK(share < 1.0f || world.isBodySleeping(rod));
+        }
+    }
+}
+
+/// The limp arm of a character whose body follows its animation: it falls, swings and comes to rest.
+void limpArmOfCharacter() {
+    PhysicsWorld world(config());
+    cyphys::JointManager joints(world);
+    cyphys::SkeletalPhysicsAsset asset;
+    asset.bones.resize(2);
+    asset.bones[0].shape = box(15, 15, 30);
+    asset.bones[0].bindWorldTransform = at(0, 0, 150);
+    asset.bones[1].shape = std::make_shared<cyphys::CapsuleShape>(6.0f, 20.0f);
+    asset.bones[1].parentIndex = 0;
+    asset.bones[1].bindWorldTransform = at(0, 50, 170, Quat::fromAxisAngle(Vec3::unitX(), 0.5f * cyskalyr::kPi)); // held out
+    asset.bones[1].jointType = cyphys::JointType::Hinge;
+    asset.bones[1].twistLower = -3.0f;
+    asset.bones[1].twistUpper = 3.0f;
+    const cyskalyr::RigidTransform shoulder{{0.0f, 22.0f, 20.0f}, Quat::identity()}; // in the frame of the body
+    asset.bones[1].parentAnchor = shoulder;
+    asset.bones[1].childAnchor = cyskalyr::relativeTo(shoulder, cyskalyr::RigidTransform{{0.0f, 50.0f, 20.0f}, Quat::fromAxisAngle(Vec3::unitX(), 0.5f * cyskalyr::kPi)});
+    cyphys::SkeletalPhysicsInstance character(world, joints);
+    CHECK(character.instantiate(asset));
+    character.setBranchMode(1, cyphys::SkeletalBodyMode::Dynamic);
+    run(world, 900);
+    CHECK(world.isBodySleeping(character.boneBody(1)));
+    CHECK(height(world, character.boneBody(1)) < 150.0); // it hangs
+}
+
+/// Limp ragdolls dropped on the floor lie still and sleep, whatever they fall like.
+void limpRagdollsRest() {
+    for (int fall = 0; fall < 16; ++fall) {
+        PhysicsWorld world(config());
+        cyphys::JointManager joints(world);
+        (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+        const float k = static_cast<float>(fall);
+        const Quat turn = Quat::fromAxisAngle(Vec3::unitZ(), k) * Quat::fromAxisAngle(Vec3::unitX(), 0.4f * std::sin(2.0f * k))
+            * Quat::fromAxisAngle(Vec3::unitY(), 0.4f * std::cos(3.0f * k));
+        std::vector<cyphys::RagdollBoneDesc> bones;
+        std::vector<cyskalyr::RigidTransform> stand; // before the turn
+        // A bone at `centre`, joined to `parent` at `anchor`, its joint about `axis`.
+        const auto bone = [&](int parent, ShapePtr shape, float mass, Vec3 centre, Quat rotation, Vec3 anchor, Vec3 axis, bool hinge, float swing, float twist) {
+            cyphys::RagdollBoneDesc d;
+            d.parentIndex = parent;
+            d.shape = std::move(shape);
+            d.mass = mass;
+            const Vec3 c = cyskalyr::rotate(turn, centre);
+            d.initialTransform = at(c.x, c.y, c.z + 60.0f, turn * rotation);
+            if (parent >= 0) {
+                const cyskalyr::RigidTransform frame{anchor, Quat::fromTo(Vec3::unitX(), axis)};
+                d.parentAnchor = cyskalyr::relativeTo(frame, stand[static_cast<size_t>(parent)]);
+                d.childAnchor = cyskalyr::relativeTo(frame, cyskalyr::RigidTransform{centre, rotation});
+            }
+            d.jointType = hinge ? cyphys::JointType::Hinge : cyphys::JointType::ConeTwist;
+            d.swingLimitY = d.swingLimitZ = swing;
+            d.twistLower = -twist;
+            d.twistUpper = twist;
+            bones.push_back(d);
+            stand.push_back({centre, rotation});
+            return static_cast<int>(bones.size()) - 1;
+        };
+        const auto capsule = [](float radius, float half) { return std::make_shared<cyphys::CapsuleShape>(radius, half); };
+        const Quat up = Quat::identity();
+        const Quat aside = Quat::fromAxisAngle(Vec3::unitX(), 0.5f * cyskalyr::kPi);
+        const int pelvis = bone(-1, box(15, 20, 12), 12.0f, {0, 0, 100}, up, {}, {}, false, 0.0f, 0.0f);
+        const int torso = bone(pelvis, box(14, 22, 25), 25.0f, {0, 0, 137}, up, {0, 0, 112}, {0, 0, 1}, false, 0.5f, 0.4f);
+        (void)bone(torso, std::make_shared<cyphys::SphereShape>(12.0f), 5.0f, {0, 0, 177}, up, {0, 0, 163}, {0, 0, 1}, false, 0.6f, 0.6f);
+        for (const float s : {1.0f, -1.0f}) {
+            const int arm = bone(torso, capsule(6, 10), 2.5f, {0, 40 * s, 155}, aside, {0, 24 * s, 155}, {0, s, 0}, false, 1.0f, 0.5f);
+            (void)bone(arm, capsule(6, 10), 2.0f, {0, 72 * s, 155}, aside, {0, 56 * s, 155}, {0, 0, 1}, true, 0.0f, 1.2f);
+            const int thigh = bone(pelvis, capsule(8, 14), 8.0f, {0, 10 * s, 66}, up, {0, 10 * s, 88}, {0, 0, -1}, false, 0.8f, 0.3f);
+            (void)bone(thigh, capsule(7, 15), 5.0f, {0, 10 * s, 22}, up, {0, 10 * s, 44}, {0, 1, 0}, true, 0.0f, 1.2f);
+        }
+        cyphys::Ragdoll ragdoll(world, joints);
+        CHECK(ragdoll.build(bones));
+        ragdoll.setMotorsEnabled(false);
+        run(world, 900);
+        CHECK(world.isBodySleeping(ragdoll.boneBody(0)));
+        CHECK(ragdoll.boneTransform(1).translation.z < 60.0); // lying, not held up by its joints
+    }
+}
+
 /// What a kinematic body carries, pushes or holds stays against it at any speed: its motion of a step was counted twice,
 /// once in the pose the contacts and the joints started from and once in its speed. A crate floated 2.4 cm above a lift
 /// going up at 200 cm/s and sank in it on the way down, and a load hung 3 cm ahead of its crane.
@@ -1921,6 +2029,9 @@ const Scenario kScenarios[] = {
     {"crates on a lift and a turntable", crateOnLiftAndTurntable},
     {"hinge whose axis turns", hingeWhoseAxisTurns},
     {"limb on its limits", limbOnItsLimits},
+    {"friction of a joint", jointFriction},
+    {"limp arm of a character", limpArmOfCharacter},
+    {"limp ragdolls rest", limpRagdollsRest},
     {"held by what moves", heldByWhatMoves},
     {"bowl of objects", bowlOfObjects},
     {"footbridge", footbridge},

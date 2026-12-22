@@ -30,6 +30,9 @@ struct RagdollBoneDesc {
     float driveStiffness = 1.2e6f; // kg.cm^2/s^2 per rad (120 N.m/rad)
     float driveDamping = 1.2e5f; // kg.cm^2/s per rad (12 N.m.s/rad)
     float maxDriveTorque = 3.0e6f; // kg.cm^2/s^2 (300 N.m)
+    /// Friction of the joint once nothing drives it: it holds the weight of the bone this far from it, cm. It lets a limp
+    /// body come to rest; 0 for none.
+    float jointFriction = 1.0f;
 };
 
 /// Articulated physical skeleton built from rigid bodies + ConeTwist/Hinge joints with animation pose motor drive.

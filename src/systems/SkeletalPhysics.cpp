@@ -130,6 +130,7 @@ bool SkeletalPhysicsInstance::instantiate(
         jd.driveStiffness = b.driveStiffness;
         jd.driveDamping = b.driveDamping;
         jd.maxDriveTorque = b.maxDriveTorque;
+        jd.frictionTorque = b.jointFriction * (cyskalyr::max)(b.mass, 0.1f) * kStandardGravity;
         boneJoints_[i] = joints_.createJoint(jd);
     }
 

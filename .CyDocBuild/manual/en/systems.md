@@ -14,6 +14,8 @@ revision: 2
 
 `Ragdoll` builds a hierarchy from `RagdollBoneDesc`, creates bone bodies and joints, and exposes `driveToPose` and `setMotorsEnabled`. Use `boneBody`, `boneJoint` and `boneTransform` to connect animation and physics. Your application supplies the rig and target rotations.
 
+A joint without friction never stops: a limb that hangs swings like a pendulum, and its bodies stay awake. A limp `Ragdoll` or skeleton has some, `jointFriction` in the description of its bones: the distance, in cm, at which the joint holds the weight of the bone. For joints you create yourself, set `JointDesc::frictionTorque` (`Hinge` and `ConeTwist`, 0 by default): the mass of the limb x 981 x 1 cm is enough to bring it to rest.
+
 ## Character and vehicle {#controllers}
 
 `CharacterController` is a virtual capsule controller. Configure radius, half height, slope limit, step height and push strength, then call `update(desiredVelocity, dt)` from the fixed-step loop. Read `groundState`, `groundNormal` and `groundBodyId` for locomotion decisions, and `groundMaterialSlot` for footsteps. The character is carried by what it stands on, turntables included; it has no heading, so turn its view yourself with `getBodyAngularVelocity(groundBodyId())`. Keep the referenced world alive.

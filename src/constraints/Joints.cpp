@@ -473,6 +473,8 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         }
         if (desc.enableMotor) {
             setRow(kRowAngMotor, RowKind::Motor, desc.motorTargetVelocity, (cyskalyr::max)(desc.maxMotorForceOrTorque, 0.0f) * h);
+        } else if (desc.frictionTorque > 0.0f) {
+            setRow(kRowAngMotor, RowKind::Motor, 0.0f, desc.frictionTorque * h);
         }
         break;
     case JointType::Slider:
@@ -523,8 +525,13 @@ void JointManager::prepareJoint(const JointSlot& slot, JointCache& c, const Isla
         break;
     }
 
-    c.useDrive = desc.type == JointType::ConeTwist && desc.enableAngularDrive && desc.maxDriveTorque > 0.0f;
-    if (c.useDrive) {
+    const bool driven = desc.enableAngularDrive && desc.maxDriveTorque > 0.0f;
+    c.useDrive = desc.type == JointType::ConeTwist && (driven || desc.frictionTorque > 0.0f);
+    if (c.useDrive && !driven) { // friction: a drive toward no speed rather than toward a pose
+        c.driveGamma = 0.0f;
+        c.driveBiasCoeff = 0.0f;
+        c.driveMaxImpulse = desc.frictionTorque * h;
+    } else if (c.useDrive) {
         // Implicit spring-damper (soft constraint with stiffness k and damping c, Catto GDC 2011).
         const float k = (cyskalyr::max)(desc.driveStiffness, 0.0f);
         const float damp = (cyskalyr::max)(desc.driveDamping, 0.0f);
@@ -952,6 +959,7 @@ void visitDesc(Archive& ar, Desc& d) {
     ar(d.driveStiffness);
     ar(d.driveDamping);
     ar(d.maxDriveTorque);
+    ar(d.frictionTorque);
     for (auto* axes : {&d.linearAxes, &d.angularAxes}) {
         for (auto& axis : *axes) {
             ar(axis.motion);

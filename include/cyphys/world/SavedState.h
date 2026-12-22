@@ -48,7 +48,7 @@ struct SavedState {
     std::vector<std::shared_ptr<const Shape>> shapes;
 };
 
-inline constexpr uint32_t kSavedStateVersion = 1;
+inline constexpr uint32_t kSavedStateVersion = 2;
 
 static_assert(std::endian::native == std::endian::little, "SavedState is little-endian");
 static_assert(sizeof(cyskalyr::Vec3) == 12 && sizeof(cyskalyr::DVec3) == 24 && sizeof(cyskalyr::Quat) == 16

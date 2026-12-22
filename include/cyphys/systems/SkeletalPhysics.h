@@ -46,6 +46,9 @@ struct SkeletalBoneSetup {
     float maxDriveTorque = 3.5e6f; // kg.cm^2/s^2 (350 N.m)
     /// Optional gameplay tag (e.g. head=1, torso=2, limb=3) packed into BodyDesc::userData.
     uint32_t hitboxTag = 0;
+    /// Friction of the joint once nothing drives it: it holds the weight of the bone this far from it, cm. It lets a limp
+    /// body come to rest; 0 for none.
+    float jointFriction = 1.0f;
 };
 
 /// Reusable skeletal physics descriptor (analogous to Unreal Engine's UPhysicsAsset).

@@ -95,6 +95,8 @@ that leaves the subset hooks empty is still run through the island hooks, one st
   gradient of the rotation vector for a SixDof with two or three turning axes. Any other axis gives energy to what leans
   on the limit. Motors are clamped per substep to `maxMotorForceOrTorque · h` with per-axis accumulators. The ConeTwist
   drive is an implicit spring-damper (`gamma = 1 / (h (c + h k))`) clamped to `maxDriveTorque · h` per axis.
+- **Friction**: with `frictionTorque`, a Hinge without its motor has one toward no speed, and a ConeTwist without its
+  drive has one toward no speed and no pose, both clamped to `frictionTorque · h`.
 - `breakForce` / `breakTorque` are compared once per step with the largest per-substep constraint force / torque
   (`accumulated impulse / h` after the biased iterations), which is also what `lastLinearForce` / `lastAngularTorque`
   report.

@@ -76,6 +76,10 @@ struct JointDesc {
     float driveDamping = 1.0e5f; // kg.cm^2/s per rad (10 N.m.s/rad)
     float maxDriveTorque = 1.0e7f; // kg.cm^2/s^2 (1000 N.m)
 
+    /// Hinge and ConeTwist: the torque up to which the joint holds by friction while neither its motor nor its drive is
+    /// on, in kg.cm^2/s^2. Without any, a limb that hangs swings like a pendulum and its bodies may never sleep.
+    float frictionTorque = 0.0f;
+
     // 6-DOF per-axis controls (0=X, 1=Y, 2=Z)
     AxisLimitMotor linearAxes[3]{};
     AxisLimitMotor angularAxes[3]{};

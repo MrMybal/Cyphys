@@ -14,6 +14,8 @@ sourceRevision: 2
 
 `Ragdoll` construit une hiérarchie depuis `RagdollBoneDesc`, crée les corps et articulations des os, et expose `driveToPose` et `setMotorsEnabled`. Utilisez `boneBody`, `boneJoint` et `boneTransform` pour relier animation et physique. Votre application fournit le rig et les rotations cibles.
 
+Une articulation sans frottement ne s'arrête jamais : un membre qui pend se balance comme un pendule, et ses corps restent éveillés. Un `Ragdoll` ou un squelette mou en a un, `jointFriction` dans la description de ses os : la distance, en cm, à laquelle l'articulation tient le poids de l'os. Pour les articulations que vous créez vous-même, réglez `JointDesc::frictionTorque` (`Hinge` et `ConeTwist`, 0 par défaut) : la masse du membre x 981 x 1 cm suffit à l'amener au repos.
+
 ## Personnage et véhicule {#controllers}
 
 `CharacterController` est un contrôleur de capsule virtuelle. Configurez rayon, demi-hauteur, pente maximale, hauteur de marche et force de poussée, puis appelez `update(desiredVelocity, dt)` dans la boucle à pas fixe. Consultez `groundState`, `groundNormal` et `groundBodyId` pour la locomotion, et `groundMaterialSlot` pour les bruits de pas. Le personnage est entraîné par ce qui le porte, plateaux tournants compris ; il n'a pas d'orientation : tournez vous-même sa vue avec `getBodyAngularVelocity(groundBodyId())`. Gardez le monde référencé vivant.

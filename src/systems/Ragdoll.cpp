@@ -112,6 +112,7 @@ bool Ragdoll::build(const std::vector<RagdollBoneDesc>& bones, bool disableSelfC
         jd.driveStiffness = bones[i].driveStiffness;
         jd.driveDamping = bones[i].driveDamping;
         jd.maxDriveTorque = bones[i].maxDriveTorque;
+        jd.frictionTorque = bones[i].jointFriction * bones[i].mass * kStandardGravity;
         boneJoints_[i] = joints_->createJoint(jd);
     }
 
