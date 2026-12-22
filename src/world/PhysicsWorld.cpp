@@ -15,6 +15,8 @@ CYI_VALUE_DEFINE(TracePairs, "Cyphys broad-phase pairs", "pairs", UInt64);
 CYI_VALUE_DEFINE(TraceContacts, "Cyphys contact manifolds", "manifolds", UInt64);
 CYI_VALUE_DEFINE(TraceIslands, "Cyphys active islands", "islands", UInt64);
 
+constexpr uint32_t kWorldState = 0x444C5257u; // "WRLD"
+
 inline void orderedPair(BodyId a, BodyId b, uint64_t& lo, uint64_t& hi) noexcept {
     lo = (a.packed() < b.packed()) ? a.packed() : b.packed();
     hi = (a.packed() < b.packed()) ? b.packed() : a.packed();
@@ -345,21 +347,26 @@ void PhysicsWorld::wakeSleepersNear(uint32_t idx, const cyskalyr::DAabb& box) {
 
 void PhysicsWorld::noteSleepersOnKinematics() {
     heldSleepers_.clear();
-    for (const ContactManifold& m : manifolds_) {
-        if (m.isTrigger || m.pointCount == 0) continue;
-        const auto asleep = [this](BodyId id) {
-            return bodies_.isValid(id) && bodies_.motionType[id.index] == MotionType::Dynamic && bodies_.sleeping[id.index] != 0;
-        };
-        const auto carries = [this](BodyId id) { // or did: a body destroyed since is no longer there to say
-            return !bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Kinematic;
-        };
-        const bool aSleeps = asleep(m.bodyA);
-        if (!(aSleeps ? carries(m.bodyB) : asleep(m.bodyB) && carries(m.bodyA))) continue;
+    const auto asleep = [this](BodyId id) {
+        return bodies_.isValid(id) && bodies_.motionType[id.index] == MotionType::Dynamic && bodies_.sleeping[id.index] != 0;
+    };
+    const auto carries = [this](BodyId id) { // or did: a body destroyed since is no longer there to say
+        return !bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Kinematic;
+    };
+    const auto note = [&](BodyId a, BodyId b) {
+        const bool aSleeps = asleep(a);
+        if (!(aSleeps ? carries(b) : asleep(b) && carries(a))) return;
         ContactPairKey key{};
-        orderedPair(m.bodyA, m.bodyB, key.lo, key.hi);
-        key.a = aSleeps ? m.bodyB : m.bodyA;
-        key.b = aSleeps ? m.bodyA : m.bodyB;
+        orderedPair(a, b, key.lo, key.hi);
+        key.a = aSleeps ? b : a;
+        key.b = aSleeps ? a : b;
         heldSleepers_.push_back(key);
+    };
+    for (const ContactManifold& m : manifolds_) {
+        if (!m.isTrigger && m.pointCount != 0) note(m.bodyA, m.bodyB);
+    }
+    for (const BroadPhasePair& touch : restoredTouches_) {
+        note(touch.a, touch.b);
     }
 }
 
@@ -521,6 +528,7 @@ void PhysicsWorld::step(float dt) {
     if (kinematics) {
         noteSleepersOnKinematics();
     }
+    restoredTouches_.clear();
     }
 
     // Sleeping dynamic proxies are flagged inactive so sleeping-vs-sleeping / sleeping-vs-static pairs are
@@ -961,6 +969,175 @@ void PhysicsWorld::dispatchContactEvents() {
         std::sort(curContactPairKeys_.begin(), curContactPairKeys_.end());
     }
     prevContactPairKeys_.swap(curContactPairKeys_);
+}
+
+void PhysicsWorld::saveState(StateWriter& out) const {
+    CYI_SCOPE("Cyphys/World/saveState");
+    out.begin(kWorldState);
+    out(gravity_);
+    out(gravityAsleep_);
+    out(stepCount_);
+    out(kinematicDestroyed_);
+    bodies_.saveState(out);
+    out.column<uint8_t>(bodies_.slotCount(), [this](size_t i) {
+        return i < broadPhaseActive_.size() ? broadPhaseActive_[i] : uint8_t{1};
+    });
+    broadPhase_.saveState(out);
+    solver_.saveState(out);
+
+    // The contact events under way.
+    out(static_cast<uint32_t>(prevContactPairKeys_.size()));
+    out.column<BodyId>(prevContactPairKeys_.size(), [this](size_t i) { return prevContactPairKeys_[i].a; });
+    out.column<BodyId>(prevContactPairKeys_.size(), [this](size_t i) { return prevContactPairKeys_[i].b; });
+
+    // Of the contacts of the last step, the next one only wants to know what the sleeping bodies touched
+    // (noteSleepersOnKinematics). None falls asleep between two steps.
+    const auto eachTouch = [this](auto&& visit) {
+        const auto asleep = [this](BodyId id) { return bodies_.isValid(id) && bodies_.sleeping[id.index] != 0; };
+        BroadPhasePair last{};
+        for (const ContactManifold& m : manifolds_) {
+            const BroadPhasePair pair{m.bodyA, m.bodyB};
+            if (m.isTrigger || m.pointCount == 0 || pair == last || !(asleep(pair.a) || asleep(pair.b))) continue;
+            last = pair;
+            visit(pair);
+        }
+        for (const BroadPhasePair& pair : restoredTouches_) {
+            if (asleep(pair.a) || asleep(pair.b)) visit(pair);
+        }
+    };
+    uint32_t touches = 0;
+    eachTouch([&touches](const BroadPhasePair&) { ++touches; });
+    out(touches);
+    eachTouch([&out](const BroadPhasePair& pair) { out(pair); });
+
+    out(static_cast<uint32_t>(collisionExclusions_.size()));
+    out.column<uint64_t>(collisionExclusions_.size(), [this](size_t i) { return collisionExclusions_[i].lo; });
+    out.column<uint64_t>(collisionExclusions_.size(), [this](size_t i) { return collisionExclusions_[i].hi; });
+    out.column<uint32_t>(collisionExclusions_.size(), [this](size_t i) { return collisionExclusions_[i].refCount; });
+}
+
+Status PhysicsWorld::restoreState(StateReader& in) {
+    CYI_SCOPE("Cyphys/World/restoreState");
+    if (in.begin(kWorldState)) {
+        const size_t start = in.position();
+        if (readState(in, false)) {
+            in.rewind(start);
+            (void)readState(in, true);
+        }
+    }
+    return in.status();
+}
+
+bool PhysicsWorld::readState(StateReader& in, bool apply) {
+    cyskalyr::Vec3 gravity = cyskalyr::Vec3::zero();
+    cyskalyr::Vec3 gravityAsleep = cyskalyr::Vec3::zero();
+    uint64_t steps = 0;
+    bool kinematicDestroyed = false;
+    in(gravity);
+    in(gravityAsleep);
+    in(steps);
+    in(kinematicDestroyed);
+    const size_t bodiesAt = in.position();
+    uint32_t slots = 0;
+    in(slots);
+    in.rewind(bodiesAt);
+    if (!bodies_.readState(in, apply ? &stateChanges_ : nullptr)) return false;
+    const auto active = in.array<uint8_t>(slots);
+    if (!broadPhase_.readState(in, slots, apply) || !solver_.readState(in, apply)) return false;
+
+    uint32_t keyCount = 0;
+    in(keyCount);
+    const auto keysA = in.array<BodyId>(keyCount);
+    const auto keysB = in.array<BodyId>(keyCount);
+    const auto touches = in.list<BroadPhasePair>();
+    uint32_t exclusionCount = 0;
+    in(exclusionCount);
+    const auto exclusionsLo = in.array<uint64_t>(exclusionCount);
+    const auto exclusionsHi = in.array<uint64_t>(exclusionCount);
+    const auto exclusionCounts = in.array<uint32_t>(exclusionCount);
+    if (!in.ok()) return false;
+
+    const auto keyAt = [&keysA, &keysB](size_t i) {
+        ContactPairKey key{};
+        key.a = keysA[i];
+        key.b = keysB[i];
+        orderedPair(key.a, key.b, key.lo, key.hi);
+        return key;
+    };
+    const auto exclusionAt = [&](size_t i) { return CollisionExclusion{exclusionsLo[i], exclusionsHi[i], exclusionCounts[i]}; };
+    if (!apply) {
+        // Both lists are searched as sorted ones.
+        bool good = cyskalyr::isFinite(gravity) && cyskalyr::isFinite(gravityAsleep);
+        for (size_t i = 0; good && i < active.count; ++i) {
+            good = active[i] <= 1;
+        }
+        for (size_t i = 1; good && i < keyCount; ++i) {
+            good = keyAt(i - 1) < keyAt(i);
+        }
+        for (size_t i = 0; good && i < exclusionCount; ++i) {
+            good = exclusionCounts[i] != 0 && (i == 0 || lessLoHi(exclusionAt(i - 1), exclusionAt(i)));
+        }
+        if (!good) in.fail();
+        return in.ok();
+    }
+
+    gravity_ = gravity;
+    gravityAsleep_ = gravityAsleep;
+    stepCount_ = steps;
+    kinematicDestroyed_ = kinematicDestroyed;
+    broadPhaseActive_.resize(slots);
+    active.copyTo(broadPhaseActive_.data());
+    prevContactPairKeys_.clear();
+    for (size_t i = 0; i < keyCount; ++i) {
+        prevContactPairKeys_.push_back(keyAt(i));
+    }
+    restoredTouches_.resize(touches.count);
+    touches.copyTo(restoredTouches_.data());
+    manifolds_.clear();
+    collisionExclusions_.clear();
+    for (size_t i = 0; i < exclusionCount; ++i) {
+        collisionExclusions_.push_back(exclusionAt(i));
+    }
+
+    {
+        // The scene queries are told of the bodies that changed. Their trees answer the same whatever their shape.
+        const auto lock = queries_.lockForWrite();
+        for (const BodyId id : stateChanges_.gone) {
+            queries_.removeBody(id);
+        }
+        size_t leaving = 0;
+        for (uint32_t i = 0; i < slots; ++i) {
+            uint8_t& change = stateChanges_.slots[i];
+            if (bodies_.alive[i] == 0) {
+                change = 0;
+                continue;
+            }
+            const Shape* const shape = bodies_.complexShapes[i] ? bodies_.complexShapes[i].get() : bodies_.shapes[i].get();
+            if (shape != nullptr && shape->type() == ShapeType::TriangleMesh) {
+                change = BodyStorage::StateChanges::kOther; // it may have been deformed in place
+            }
+            if (change != BodyStorage::StateChanges::kMoved) continue;
+            switch (queries_.stageBodyTransform(bodies_.idAt(i), {bodies_.positionAt(i), bodies_.rotationAt(i)})) {
+            case SceneQueries::StagedTransform::Done: change = 0; break;
+            case SceneQueries::StagedTransform::NeedsTreeUpdate: ++leaving; break;
+            case SceneQueries::StagedTransform::UnknownBody: change = BodyStorage::StateChanges::kOther; break;
+            }
+        }
+        const bool rebuild = leaving != 0 && queries_.dynamicRebuildDue(leaving);
+        for (uint32_t i = 0; i < slots; ++i) {
+            const uint8_t change = stateChanges_.slots[i];
+            if (change != 0) syncBodyToQueries(i, change == BodyStorage::StateChanges::kMoved, rebuild);
+        }
+        if (rebuild) {
+            queries_.rebuildDynamicTree();
+        }
+    }
+
+    snapshotChanged_.clear();
+    bodies_.publishSnapshot(stepCount_);
+    snapshotEverything_ = true;
+    previousStepSparse_ = false;
+    return true;
 }
 
 uint64_t PhysicsWorld::stateHash64() const noexcept {

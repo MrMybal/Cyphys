@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/Solver.h"
+#include "cyphys/world/SavedState.h"
 #include "dynamics/SolverInternal.h"
 
 #include <algorithm>
@@ -42,6 +43,41 @@ void growWarm(std::vector<T>& v, size_t needed) {
 }
 
 } // namespace
+
+void TgsSoftSolver::saveState(StateWriter& out) const {
+    static_assert(sizeof(WarmPair) == 24 && sizeof(WarmPoint) == 32, "no padding in a saved state");
+    out(static_cast<uint32_t>(warm_.pairCount));
+    out.array(warm_.pairs.data(), warm_.pairCount);
+    out(static_cast<uint32_t>(warm_.pointCount));
+    out.array(warm_.points.data(), warm_.pointCount);
+}
+
+bool TgsSoftSolver::readState(StateReader& in, bool apply) {
+    const auto pairs = in.list<WarmPair>();
+    const auto points = in.list<WarmPoint>();
+    if (!in.ok()) return false;
+    if (!apply) {
+        // Sorted, and one after the other in the points: what the merge with the next manifolds relies on.
+        uint64_t next = 0;
+        for (size_t i = 0; i < pairs.count; ++i) {
+            const WarmPair pair = pairs[i];
+            if (pair.begin != next || (i != 0 && !warmKeyLess(pairs[i - 1].bodyA, pairs[i - 1].bodyB, pair.bodyA, pair.bodyB))) {
+                in.fail();
+                return false;
+            }
+            next += pair.count;
+        }
+        if (next != points.count) in.fail();
+        return in.ok();
+    }
+    growWarm(warm_.pairs, pairs.count);
+    pairs.copyTo(warm_.pairs.data());
+    warm_.pairCount = pairs.count;
+    growWarm(warm_.points, points.count);
+    points.copyTo(warm_.points.data());
+    warm_.pointCount = points.count;
+    return true;
+}
 
 // Merges the manifolds [seqBegin, seqEnd) of the chunk with the cached pairs [oldBegin, oldEnd) into outPairs /
 // outPoints: every manifold point receives the impulses cached under (bodyA, bodyB, featureId), rescaled when the

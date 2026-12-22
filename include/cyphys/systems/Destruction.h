@@ -14,6 +14,8 @@ struct FractureBond {
     uint32_t chunkA = 0;
     uint32_t chunkB = 0;
     ConstraintId jointId = ConstraintId::invalid();
+
+    static constexpr bool kPlainState = true; // no padding: see SavedState
 };
 
 /// Destructible cluster composed of rigid-body chunks bonded by a breakable Fixed-joint constraint graph.
@@ -53,6 +55,11 @@ public:
 
     [[nodiscard]] const std::vector<BodyId>& chunks() const noexcept { return chunks_; }
     [[nodiscard]] const std::vector<FractureBond>& bonds() const noexcept { return bonds_; }
+
+    /// See SavedState: the chunks and their bonds, whose motion and breaks are in the states of the world and of the
+    /// joints. The cluster restored needs not be built. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
 
 private:
     PhysicsWorld& world_;

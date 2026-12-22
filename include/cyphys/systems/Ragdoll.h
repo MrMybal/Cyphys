@@ -64,6 +64,12 @@ public:
     [[nodiscard]] cyskalyr::WorldRigidTransform boneTransform(size_t idx) const noexcept;
     [[nodiscard]] bool isFinite() const noexcept;
 
+    /// See SavedState: which bodies and joints are the bones, their motion being in the states of the world and of the
+    /// joints. To restore in a ragdoll built with the same bones, before the world is restored. A restore that fails
+    /// changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
+
 private:
     PhysicsWorld* world_ = nullptr;
     JointManager* joints_ = nullptr;

@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Ragdoll.h"
+#include "world/StateLists.h"
 
 namespace cyphys {
 
@@ -186,6 +187,40 @@ bool Ragdoll::isFinite() const noexcept {
         }
     }
     return true;
+}
+
+namespace {
+
+constexpr uint32_t kRagdollState = 0x4C444752u; // "RGDL"
+
+} // namespace
+
+void Ragdoll::saveState(StateWriter& out) const {
+    out.begin(kRagdollState);
+    out.list(boneBodies_);
+    out.array(boneJoints_.data(), boneBodies_.size());
+    saveBodyPairs(out, exclusions_);
+}
+
+Status Ragdoll::restoreState(StateReader& in) {
+    std::vector<BodyId> bodies;
+    std::vector<ConstraintId> joints;
+    BodyPairs exclusions;
+    if (in.begin(kRagdollState)) {
+        in.list(bodies);
+        const auto saved = in.array<ConstraintId>(bodies.size());
+        joints.resize(saved.count);
+        saved.copyTo(joints.data());
+        readBodyPairs(in, exclusions);
+        // The bones are not in the state: the anchors and the shapes are those this ragdoll was built with.
+        if (!bodies.empty() && bodies.size() != descs_.size()) in.fail();
+    }
+    if (in.ok()) {
+        boneBodies_ = std::move(bodies);
+        boneJoints_ = std::move(joints);
+        exclusions_ = std::move(exclusions);
+    }
+    return in.status();
 }
 
 } // namespace cyphys

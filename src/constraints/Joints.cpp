@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/world/PhysicsWorld.h"
+#include "cyphys/world/SavedState.h"
 #include "core/FpMode.h"
 
 #include <algorithm>
@@ -834,6 +835,176 @@ void JointManager::solveJoint(JointCache& c, float invH, bool useBias) noexcept 
         c.pointImpulse += P;
         applyLinearImpulse(A, B, c.rA, c.rB, P);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Saved states.
+
+namespace {
+
+constexpr uint32_t kJointsState = 0x544E494Au; // "JINT"
+
+/// The fields of a joint, in the order of a saved state: written by a StateWriter, read by a StateReader.
+template <typename Archive, typename Desc>
+void visitDesc(Archive& ar, Desc& d) {
+    ar(d.type);
+    ar(d.bodyA);
+    ar(d.bodyB);
+    ar(d.localFrameA);
+    ar(d.localFrameB);
+    ar(d.breakForce);
+    ar(d.breakTorque);
+    ar(d.collideConnected);
+    ar(d.stiffnessHertz);
+    ar(d.dampingRatio);
+    ar(d.minDistance);
+    ar(d.maxDistance);
+    ar(d.enableLimits);
+    ar(d.lowerLimit);
+    ar(d.upperLimit);
+    ar(d.enableMotor);
+    ar(d.motorTargetVelocity);
+    ar(d.maxMotorForceOrTorque);
+    ar(d.swingLimitY);
+    ar(d.swingLimitZ);
+    ar(d.twistLowerLimit);
+    ar(d.twistUpperLimit);
+    ar(d.enableAngularDrive);
+    ar(d.targetRelativeRotation);
+    ar(d.driveStiffness);
+    ar(d.driveDamping);
+    ar(d.maxDriveTorque);
+    for (auto* axes : {&d.linearAxes, &d.angularAxes}) {
+        for (auto& axis : *axes) {
+            ar(axis.motion);
+            ar(axis.lowerLimit);
+            ar(axis.upperLimit);
+            ar(axis.enableMotor);
+            ar(axis.motorTargetVelocity);
+            ar(axis.maxMotorForceOrTorque);
+        }
+    }
+}
+
+[[nodiscard]] bool acceptable(const JointDesc& d) noexcept {
+    bool good = static_cast<uint32_t>(d.type) <= static_cast<uint32_t>(JointType::SixDof);
+    for (uint32_t axis = 0; axis < 3; ++axis) {
+        good &= static_cast<uint32_t>(d.linearAxes[axis].motion) <= static_cast<uint32_t>(AxisMotion::Free);
+        good &= static_cast<uint32_t>(d.angularAxes[axis].motion) <= static_cast<uint32_t>(AxisMotion::Free);
+    }
+    return good;
+}
+
+} // namespace
+
+void JointManager::saveState(StateWriter& out) const {
+    out.begin(kJointsState);
+    out(static_cast<uint32_t>(slots_.size()));
+    out.list(freeSlots_);
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        const JointSlot& s = slots_[i];
+        out(s.generation);
+        out(s.alive);
+        if (!s.alive) continue;
+        visitDesc(out, s.desc);
+        out(s.broken);
+        out(s.exclusionAdded);
+        out(s.orphaned);
+        out(s.anchorPose);
+        out(s.lastForce);
+        out(s.lastTorque);
+        // Of the cache, what the next preparation starts from. The rest is computed again at every step.
+        const JointCache& c = caches_[i];
+        out(c.prevH);
+        out(c.pointImpulse);
+        out(c.angImpulse);
+        out(c.driveImpulse);
+        uint32_t rows = 0;
+        for (uint32_t r = 0; r < kRowCount; ++r) {
+            rows |= std::bit_cast<uint32_t>(c.rows[r].impulse) != 0u ? 1u << r : 0u;
+        }
+        out(rows);
+        for (uint32_t r = 0; r < kRowCount; ++r) {
+            if ((rows & (1u << r)) != 0) out(c.rows[r].impulse);
+        }
+    }
+}
+
+Status JointManager::restoreState(StateReader& in) {
+    if (in.begin(kJointsState)) {
+        const size_t start = in.position();
+        if (readState(in, false)) {
+            in.rewind(start);
+            (void)readState(in, true);
+        }
+    }
+    return in.status();
+}
+
+bool JointManager::readState(StateReader& in, bool apply) {
+    uint32_t count = 0;
+    in(count);
+    const auto free = in.list<uint32_t>();
+    if (!in.ok() || count > in.remaining()) { // a joint takes more than a byte
+        in.fail();
+        return false;
+    }
+    if (apply) {
+        slots_.resize(count);
+        caches_.resize(count);
+        freeSlots_.resize(free.count);
+        free.copyTo(freeSlots_.data());
+        activeCount_ = count - free.count;
+    }
+    std::vector<uint8_t> isFree(apply ? 0u : count, uint8_t{0});
+    for (size_t k = 0; !apply && k < free.count; ++k) {
+        const uint32_t slot = free[k];
+        if (slot >= count || isFree[slot] != 0) {
+            in.fail();
+            return false;
+        }
+        isFree[slot] = 1;
+    }
+    static const JointCache kFreshCache{}; // see createJoint
+    for (uint32_t i = 0; i < count; ++i) {
+        JointSlot s{};
+        in(s.generation);
+        in(s.alive);
+        if (!apply && (s.generation == 0 || s.alive != (isFree[i] == 0))) in.fail();
+        if (!in.ok()) return false;
+        if (apply) caches_[i] = kFreshCache;
+        if (s.alive) {
+            visitDesc(in, s.desc);
+            in(s.broken);
+            in(s.exclusionAdded);
+            in(s.orphaned);
+            in(s.anchorPose);
+            in(s.lastForce);
+            in(s.lastTorque);
+            float prevH = 0.0f;
+            cyskalyr::Vec3 impulses[3];
+            uint32_t rows = 0;
+            in(prevH);
+            for (cyskalyr::Vec3& impulse : impulses) in(impulse);
+            in(rows);
+            const auto rowImpulses = in.array<float>(static_cast<size_t>(std::popcount(rows)));
+            if (!acceptable(s.desc) || rows >> kRowCount != 0) in.fail();
+            if (!in.ok()) return false;
+            if (apply) {
+                JointCache& c = caches_[i];
+                c.prevH = prevH;
+                c.pointImpulse = impulses[0];
+                c.angImpulse = impulses[1];
+                c.driveImpulse = impulses[2];
+                size_t next = 0;
+                for (uint32_t r = 0; r < kRowCount; ++r) {
+                    if ((rows & (1u << r)) != 0) c.rows[r].impulse = rowImpulses[next++];
+                }
+            }
+        }
+        if (apply) slots_[i] = s;
+    }
+    return in.ok();
 }
 
 } // namespace cyphys

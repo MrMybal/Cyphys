@@ -4,6 +4,7 @@
 #include "cyphys/collision/ConvexHullShape.h"
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
+#include "cyphys/world/SavedState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -782,6 +783,72 @@ bool XpbdSoftBody::allFinite() const noexcept {
         if (!cyskalyr::isFinite(p.position) || !cyskalyr::isFinite(p.velocity)) return false;
     }
     return true;
+}
+
+namespace {
+
+constexpr uint32_t kSoftBodyState = 0x54464F53u; // "SOFT"
+
+} // namespace
+
+void XpbdSoftBody::saveState(StateWriter& out) const {
+    static_assert(sizeof(XpbdParticle) == 40 && sizeof(XpbdDistanceConstraint) == 20 && sizeof(XpbdTetrahedronConstraint) == 24
+                      && sizeof(XpbdBodyAttachment) == 28,
+                  "no padding in a saved state");
+    out.begin(kSoftBodyState);
+    out(origin_);
+    out.list(particles_);
+    out.list(constraints_);
+    out.list(tetConstraints_);
+    out.list(attachments_);
+    out.list(surfaceIndices_);
+}
+
+Status XpbdSoftBody::restoreState(StateReader& in) {
+    cyskalyr::DVec3 origin = cyskalyr::DVec3::zero();
+    if (!in.begin(kSoftBodyState)) return in.status();
+    in(origin);
+    const auto particles = in.list<XpbdParticle>();
+    const auto constraints = in.list<XpbdDistanceConstraint>();
+    const auto tetrahedra = in.list<XpbdTetrahedronConstraint>();
+    const auto attachments = in.list<XpbdBodyAttachment>();
+    const auto surface = in.list<uint32_t>();
+    if (!in.ok()) return in.status();
+
+    bool good = cyskalyr::isFinite(origin);
+    const size_t n = particles.count;
+    for (size_t i = 0; good && i < n; ++i) {
+        good = cyskalyr::isFinite(particles[i].position);
+    }
+    for (size_t i = 0; good && i < constraints.count; ++i) {
+        const XpbdDistanceConstraint c = constraints[i];
+        good = c.i < n && c.j < n;
+    }
+    for (size_t i = 0; good && i < tetrahedra.count; ++i) {
+        const XpbdTetrahedronConstraint t = tetrahedra[i];
+        good = t.i0 < n && t.i1 < n && t.i2 < n && t.i3 < n;
+    }
+    for (size_t i = 0; good && i < attachments.count; ++i) {
+        good = attachments[i].particleIndex < n;
+    }
+    for (size_t i = 0; good && i < surface.count; ++i) {
+        good = surface[i] < n;
+    }
+    if (!good) {
+        in.fail();
+        return in.status();
+    }
+    const auto take = [](const auto& from, auto& to) {
+        to.resize(from.count);
+        from.copyTo(to.data());
+    };
+    origin_ = origin;
+    take(particles, particles_);
+    take(constraints, constraints_);
+    take(tetrahedra, tetConstraints_);
+    take(attachments, attachments_);
+    take(surface, surfaceIndices_);
+    return in.status();
 }
 
 } // namespace cyphys

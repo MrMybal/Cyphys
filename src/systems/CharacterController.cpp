@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/CharacterController.h"
+#include "cyphys/world/SavedState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -394,6 +395,47 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
         groundState_ = GroundState::InAir;
         groundBodyId_ = BodyId::invalid();
     }
+}
+
+namespace {
+
+constexpr uint32_t kCharacterState = 0x52414843u; // "CHAR"
+
+} // namespace
+
+void CharacterController::saveState(StateWriter& out) const {
+    out.begin(kCharacterState);
+    out(position_);
+    out(velocity_);
+    out(groundState_);
+    out(groundNormal_);
+    out(groundBodyId_);
+}
+
+Status CharacterController::restoreState(StateReader& in) {
+    cyskalyr::DVec3 position = cyskalyr::DVec3::zero();
+    cyskalyr::Vec3 velocity = cyskalyr::Vec3::zero();
+    GroundState groundState = GroundState::InAir;
+    cyskalyr::Vec3 groundNormal = cyskalyr::Vec3::unitZ();
+    BodyId groundBody = BodyId::invalid();
+    if (in.begin(kCharacterState)) {
+        in(position);
+        in(velocity);
+        in(groundState);
+        in(groundNormal);
+        in(groundBody);
+        if (static_cast<uint32_t>(groundState) > static_cast<uint32_t>(GroundState::OnSteepSlope) || !cyskalyr::isFinite(position)) {
+            in.fail();
+        }
+    }
+    if (in.ok()) {
+        position_ = position;
+        velocity_ = velocity;
+        groundState_ = groundState;
+        groundNormal_ = groundNormal;
+        groundBodyId_ = groundBody;
+    }
+    return in.status();
 }
 
 } // namespace cyphys

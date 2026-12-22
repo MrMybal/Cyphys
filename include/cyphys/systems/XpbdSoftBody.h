@@ -17,6 +17,8 @@ struct XpbdParticle {
     cyskalyr::Vec3 prevPosition = cyskalyr::Vec3::zero();
     cyskalyr::Vec3 velocity = cyskalyr::Vec3::zero();
     float invMass = 1.0f;             // 0 = pinned/static
+
+    static constexpr bool kPlainState = true; // no padding: see SavedState
 };
 
 struct XpbdDistanceConstraint {
@@ -25,6 +27,8 @@ struct XpbdDistanceConstraint {
     float restLength = 10.0f; // cm
     float initialRestLength = 10.0f;
     float compliance = 0.0f;          // alpha = 1 / stiffness, s^2/kg (0 = infinitely stiff)
+
+    static constexpr bool kPlainState = true;
 };
 
 /// 3D volumetric tetrahedron constraint preserving signed volume (for squishy 3D soft bodies / tires / cushions).
@@ -35,6 +39,8 @@ struct XpbdTetrahedronConstraint {
     uint32_t i3 = 0;
     float restVolume = 0.0f;
     float compliance = 0.0f; // cm^4.s^2/kg on the volume (10^8 times the value in m^4.s^2/kg)
+
+    static constexpr bool kPlainState = true;
 };
 
 /// Attaches a soft-body particle to a rigid body or skeletal bone at a body-local anchor.
@@ -44,6 +50,8 @@ struct XpbdBodyAttachment {
     cyskalyr::Vec3 localAnchor = cyskalyr::Vec3::zero();
     /// 0.0 = hard kinematic pin to body anchor; > 0.0 = compliant elastic tether with reaction impulse.
     float compliance = 0.0f;
+
+    static constexpr bool kPlainState = true;
 };
 
 struct XpbdSettings {
@@ -149,6 +157,11 @@ public:
     [[nodiscard]] float averagePlasticStrain() const noexcept;
 
     [[nodiscard]] bool allFinite() const noexcept;
+
+    /// See SavedState: the particles, the constraints as plasticity left them, the attachments and the surface; not the
+    /// settings. The soft body restored needs not be built. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
 
 private:
     /// Rigid body overlapping the soft body's bounds, cached once per substep (bodies do not move during

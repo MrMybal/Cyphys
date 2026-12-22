@@ -114,10 +114,25 @@ struct ReadSnapshotView {
     uint64_t stepIndex = 0;
 };
 
+class StateReader;
+class StateWriter;
+
 /// 64-byte aligned Structure-of-Arrays rigid body storage with lock-free double-buffered snapshot.
 class BodyStorage {
 public:
     explicit BodyStorage(size_t initialCapacity = 256);
+
+    /// The bodies and the free slots, for PhysicsWorld::saveState.
+    void saveState(StateWriter& out) const;
+    /// What taking a state changed: the bodies that are no longer there, and per slot what is new to who knows the body.
+    struct StateChanges {
+        static constexpr uint8_t kMoved = 1;
+        static constexpr uint8_t kOther = 2; // another body, shape, filter, motion type or trigger flag
+        std::vector<uint8_t> slots;
+        std::vector<BodyId> gone;
+    };
+    /// Without `changes`, only checks the bodies of the state; with it, takes them (after a check that went well).
+    bool readState(StateReader& in, StateChanges* changes);
 
     /// Computes inverse mass, local inverse inertia and local center of mass for slot idx from its shape.
     void computeMassProperties(uint32_t idx, float massOverride) noexcept;

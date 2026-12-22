@@ -5,9 +5,11 @@
 #include <cyskalyr/geom/Ray.h>
 
 #include "cyphys/core/JobSystem.h"
+#include "cyphys/world/SavedState.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace cyphys {
@@ -39,9 +41,13 @@ void Dbvt::freeNode(int32_t nodeId) {
 }
 
 int32_t Dbvt::insert(BodyId id, const cyskalyr::DAabb& bounds) {
+    return insertFat(id, cyskalyr::inflated(bounds, kFatMargin));
+}
+
+int32_t Dbvt::insertFat(BodyId id, const cyskalyr::DAabb& fatBounds) {
     const int32_t leaf = allocateNode();
     Node& n = nodes_[static_cast<size_t>(leaf)];
-    n.bounds = cyskalyr::inflated(bounds, fatMargin_);
+    n.bounds = fatBounds;
     n.bodyId = id;
     n.height = 0;
     insertLeaf(leaf);
@@ -79,10 +85,7 @@ bool Dbvt::update(int32_t proxyId, const cyskalyr::DAabb& newBounds, const cyska
     if (cyskalyr::contains(n.bounds, newBounds)) {
         return false;
     }
-    removeLeaf(proxyId);
-    nodes_[static_cast<size_t>(proxyId)].bounds = fattened(newBounds, fatMargin_, displacement);
-    insertLeaf(proxyId);
-    ++reinsertions_;
+    setFatBounds(proxyId, fattened(newBounds, kFatMargin, displacement), false);
     return true;
 }
 
@@ -91,16 +94,30 @@ bool Dbvt::enlarge(int32_t proxyId, const cyskalyr::DAabb& newBounds, const cysk
     if (cyskalyr::contains(n.bounds, newBounds)) {
         return false;
     }
-    const cyskalyr::DAabb fat = fattened(newBounds, fatMargin_, displacement);
-    n.bounds = fat;
-    for (int32_t p = n.parent; p != kNullNode;) {
+    setFatBounds(proxyId, fattened(newBounds, kFatMargin, displacement), true);
+    return true;
+}
+
+void Dbvt::setFatBounds(int32_t proxyId, const cyskalyr::DAabb& fatBounds, bool widenOnly) {
+    if (widenOnly) {
+        nodes_[static_cast<size_t>(proxyId)].bounds = fatBounds;
+        widenAncestors(proxyId);
+    } else {
+        removeLeaf(proxyId);
+        nodes_[static_cast<size_t>(proxyId)].bounds = fatBounds;
+        insertLeaf(proxyId);
+    }
+    ++reinsertions_;
+}
+
+void Dbvt::widenAncestors(int32_t leaf) {
+    const cyskalyr::DAabb fat = nodes_[static_cast<size_t>(leaf)].bounds;
+    for (int32_t p = nodes_[static_cast<size_t>(leaf)].parent; p != kNullNode;) {
         Node& pn = nodes_[static_cast<size_t>(p)];
         if (cyskalyr::contains(pn.bounds, fat)) break; // every ancestor above already covers it
         pn.bounds = cyskalyr::merged(pn.bounds, fat);
         p = pn.parent;
     }
-    ++reinsertions_;
-    return true;
 }
 
 void Dbvt::insertLeaf(int32_t leaf) {
@@ -651,7 +668,11 @@ void MultiLayerBroadPhase::insert(BroadPhaseLayer layer, BodyId id, const cyskal
         remove(layer, BodyId{id.index, proxies_[id.index].generation});
     }
     remove(layer, id);
-    const int32_t proxy = trees_[static_cast<size_t>(layer)].insert(id, bounds);
+    insertFat(layer, id, cyskalyr::inflated(bounds, Dbvt::kFatMargin));
+}
+
+void MultiLayerBroadPhase::insertFat(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& fatBounds) {
+    const int32_t proxy = trees_[static_cast<size_t>(layer)].insertFat(id, fatBounds);
     ++changesSinceRebuild_[static_cast<size_t>(layer)];
     if (layer == BroadPhaseLayer::Dynamic || layer == BroadPhaseLayer::Static) {
         markPairsDirty(id);
@@ -756,6 +777,127 @@ void MultiLayerBroadPhase::clear() {
     std::fill(pairDirty_.begin(), pairDirty_.end(), uint8_t{0});
     pairDirtyList_.clear();
     trackPairs_ = false;
+}
+
+void MultiLayerBroadPhase::saveState(StateWriter& out) const {
+    size_t slots = proxies_.size();
+    while (slots != 0 && proxies_[slots - 1].generation == 0) --slots;
+    out(static_cast<uint32_t>(slots));
+    out.column<uint32_t>(slots, [this](size_t i) { return proxies_[i].generation; });
+    out.column<BroadPhaseLayer>(slots, [this](size_t i) { return proxies_[i].entry.layer; });
+    out.column<uint8_t>(slots, [this](size_t i) { return static_cast<uint8_t>(proxies_[i].entry.active ? 1 : 0); });
+    uint32_t count = 0;
+    for (size_t i = 0; i < slots; ++i) {
+        count += proxies_[i].generation != 0 ? 1u : 0u;
+    }
+    out(count);
+    size_t slot = 0;
+    out.column<cyskalyr::DAabb>(count, [this, &slot](size_t) {
+        while (proxies_[slot].generation == 0) ++slot;
+        const ProxyEntry& proxy = proxies_[slot++].entry;
+        return trees_[static_cast<size_t>(proxy.layer)].fatBounds(proxy.proxyId);
+    });
+    out.list(pairs_);
+    out.array(pairCache_.data(), pairs_.size());
+    out.list(pairDirtyList_);
+    out(trackPairs_);
+}
+
+bool MultiLayerBroadPhase::readState(StateReader& in, uint32_t slotCount, bool apply) {
+    uint32_t slots = 0;
+    in(slots);
+    const auto generations = in.array<uint32_t>(slots);
+    const auto layers = in.array<BroadPhaseLayer>(slots);
+    const auto active = in.array<uint8_t>(slots);
+    const auto bounds = in.list<cyskalyr::DAabb>();
+    const auto pairs = in.list<BroadPhasePair>();
+    const auto cache = in.array<uint32_t>(pairs.count);
+    const auto dirty = in.list<uint32_t>();
+    bool track = false;
+    in(track);
+    if (!in.ok()) return false;
+
+    if (!apply) {
+        bool good = slots <= slotCount;
+        size_t count = 0;
+        for (size_t i = 0; good && i < slots; ++i) {
+            count += generations[i] != 0 ? 1u : 0u;
+            good = static_cast<size_t>(layers[i]) < static_cast<size_t>(BroadPhaseLayer::Count) && active[i] <= 1;
+        }
+        good = good && count == bounds.count;
+        for (size_t i = 0; good && i < bounds.count; ++i) {
+            const cyskalyr::DAabb box = bounds[i];
+            good = cyskalyr::isFinite(box.lower) && cyskalyr::isFinite(box.upper) && box.lower.x <= box.upper.x
+                && box.lower.y <= box.upper.y && box.lower.z <= box.upper.z;
+        }
+        for (size_t i = 0; good && i < pairs.count; ++i) {
+            const BroadPhasePair pair = pairs[i];
+            good = pair.a < pair.b && pair.a.index < slotCount && pair.b.index < slotCount && (i == 0 || pairs[i - 1] < pair);
+        }
+        for (size_t i = 0; good && i < dirty.count; ++i) {
+            good = dirty[i] < slotCount;
+        }
+        if (!good) in.fail();
+        return in.ok();
+    }
+
+    // Until the end, no pair is marked: those of the state come with what changed since they were found.
+    trackPairs_ = false;
+    for (const uint32_t slot : pairDirtyList_) {
+        pairDirty_[slot] = 0;
+    }
+    pairDirtyList_.clear();
+
+    for (uint32_t i = 0; i < proxies_.size(); ++i) {
+        const ProxySlot proxy = proxies_[i];
+        if (proxy.generation != 0 && (i >= slots || proxy.generation != generations[i] || proxy.entry.layer != layers[i])) {
+            remove(proxy.entry.layer, BodyId{i, proxy.generation});
+        }
+    }
+    if (proxies_.size() < slots) {
+        proxies_.resize(slots);
+    }
+    const auto sameBounds = [this](const ProxyEntry& proxy, const cyskalyr::DAabb& box) noexcept {
+        const cyskalyr::DAabb mine = trees_[static_cast<size_t>(proxy.layer)].fatBounds(proxy.proxyId);
+        return std::memcmp(&mine, &box, sizeof(box)) == 0;
+    };
+    // As at the end of a step: when many leaves of the dynamic tree change, it is rebuilt rather than updated one by one.
+    size_t changing = 0;
+    for (uint32_t i = 0, k = 0; i < slots; ++i) {
+        if (generations[i] == 0) continue;
+        const cyskalyr::DAabb box = bounds[k++];
+        const ProxySlot& proxy = proxies_[i];
+        changing += layers[i] == BroadPhaseLayer::Dynamic && proxy.generation != 0 && !sameBounds(proxy.entry, box) ? 1u : 0u;
+    }
+    const bool rebuild = changing != 0 && dynamicRebuildDue(changing);
+    for (uint32_t i = 0, k = 0; i < slots; ++i) {
+        if (generations[i] == 0) continue;
+        const BodyId id{i, generations[i]};
+        const cyskalyr::DAabb box = bounds[k++];
+        const ProxySlot& proxy = proxies_[i];
+        if (proxy.generation == 0) {
+            insertFat(layers[i], id, box);
+        } else if (!sameBounds(proxy.entry, box)) {
+            const bool dynamic = layers[i] == BroadPhaseLayer::Dynamic;
+            trees_[static_cast<size_t>(layers[i])].setFatBounds(proxy.entry.proxyId, box, rebuild && dynamic);
+            if (!dynamic) ++changesSinceRebuild_[static_cast<size_t>(layers[i])];
+        }
+        setActive(id, active[i] != 0);
+    }
+    if (rebuild) {
+        rebuildDynamicTree();
+    }
+
+    pairs_.resize(pairs.count);
+    pairs.copyTo(pairs_.data());
+    pairCache_.resize(cache.count);
+    cache.copyTo(pairCache_.data());
+    trackPairs_ = true;
+    for (size_t i = 0; i < dirty.count; ++i) {
+        markPairsDirty(BodyId{dirty[i], 1u});
+    }
+    trackPairs_ = track;
+    return in.ok();
 }
 
 void MultiLayerBroadPhase::markPairsDirty(BodyId id) {

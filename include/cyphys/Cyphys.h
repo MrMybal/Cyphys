@@ -45,6 +45,7 @@
 #include "cyphys/systems/XpbdSoftBody.h"
 
 #include "cyphys/world/PhysicsWorld.h"
+#include "cyphys/world/SavedState.h"
 #include "cyphys/debug/DebugRenderer.h"
 
 #include "cyphys/cook/BinaryCodec.h"

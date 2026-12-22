@@ -22,6 +22,8 @@ struct PhysicsMaterial {
     float restitutionThreshold = 100.0f; // cm/s: slower impacts do not bounce
     /// kg/cm^3 (water: 1e-3). The default, 1e-6 kg/cm^3, is 1 kg/m^3.
     float density = 1.0e-6f;
+
+    static constexpr bool kPlainState = true; // no padding: see SavedState
 };
 
 struct BodyDesc {

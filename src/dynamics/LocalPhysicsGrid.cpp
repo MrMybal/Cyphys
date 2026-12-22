@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/dynamics/LocalPhysicsGrid.h"
+#include "cyphys/world/SavedState.h"
 
 #include <utility>
 
@@ -149,6 +150,38 @@ BodyId LocalPhysicsGrid::transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld
 
     globalWorld.destroyBody(globalBodyId);
     return localWorld_.createBody(desc);
+}
+
+namespace {
+
+constexpr uint32_t kGridState = 0x44495247u; // "GRID"
+
+} // namespace
+
+void LocalPhysicsGrid::saveState(StateWriter& out) const {
+    out.begin(kGridState);
+    out(transform_);
+    out(linearVelocity_);
+    out(angularVelocity_);
+    out(linearAcceleration_);
+    out(angularAcceleration_);
+    localWorld_.saveState(out);
+}
+
+Status LocalPhysicsGrid::restoreState(StateReader& in) {
+    if (!in.begin(kGridState)) return in.status();
+    cyskalyr::WorldRigidTransform transform = cyskalyr::WorldRigidTransform::identity();
+    cyskalyr::Vec3 motion[4];
+    in(transform);
+    for (cyskalyr::Vec3& v : motion) in(v);
+    if (!cyskalyr::isFinite(transform.translation) || !cyskalyr::isFinite(transform.rotation)) in.fail();
+    if (Status inside = localWorld_.restoreState(in); !inside.ok()) return inside;
+    transform_ = transform;
+    linearVelocity_ = motion[0];
+    angularVelocity_ = motion[1];
+    linearAcceleration_ = motion[2];
+    angularAcceleration_ = motion[3];
+    return in.status();
 }
 
 } // namespace cyphys

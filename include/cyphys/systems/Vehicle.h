@@ -79,6 +79,11 @@ public:
     [[nodiscard]] int currentGear() const noexcept { return currentGear_; }
     [[nodiscard]] float forwardSpeed() const noexcept;
 
+    /// See SavedState: the wheels, the engine and the gear, to restore in a vehicle with as many wheels; the chassis is
+    /// in the state of the world. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
+
 private:
     PhysicsWorld& world_;
     VehicleDesc desc_;

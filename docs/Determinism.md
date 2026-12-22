@@ -38,3 +38,6 @@ In the fast mode `tests/DeterminismRegression.cpp` still checks 1T == 4T == 8T (
 4. **Canonical State Hashing**:
    - `Hasher64` canonicalizes `-0.0f` / `-0.0` to `+0.0` before hashing bit patterns.
    - Covered by `tests/DeterminismRegression.cpp` over 1000 frames (1T vs 4T vs 8T, including a 480-body pile solved as one coloured island and a joint scene with every island coloured, joints included, whose joints must still hold) and `scripts/verify_simd.py`.
+5. **Exact Saved States**:
+   - `PhysicsWorld::saveState` writes whatever a later step reads and an earlier one wrote: besides the bodies, the free slots in their order, the fat bounds of the pair proxies (they decide which pairs exist), the pairs with their caches and the proxies changed since, the warm-start cache, the contact events under way and the sleepers held by a kinematic body. The shape of the trees is not saved, as it changes no result. Anything new that a step keeps for the next one must be added there.
+   - `tests/SavedStateRegression.cpp` plays a scene with every system, comes back and plays again, in the same world and in others with 3 and 8 threads: the events and the bytes of the saved states are the same.

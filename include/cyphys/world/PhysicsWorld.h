@@ -14,6 +14,7 @@
 #include "cyphys/dynamics/ContactListener.h"
 #include "cyphys/dynamics/IslandBuilder.h"
 #include "cyphys/dynamics/Solver.h"
+#include "cyphys/world/SavedState.h"
 
 #include <cstdint>
 #include <memory>
@@ -85,6 +86,19 @@ public:
     /// Advances the entire physics world by dt seconds (strictly deterministic, zero steady-state heap allocs).
     void step(float dt);
 
+    /// Writes everything the next steps depend on (see SavedState). Not during a step.
+    void saveState(StateWriter& out) const;
+    /// Comes back to a saved state, in this world or in one made with the same configuration: the next steps give what
+    /// they gave, to the last bit, and the bodies have the same ids. The cost goes with the bodies that changed.
+    ///
+    /// What owns bodies or joints and was made since the state was saved (Ragdoll, SkeletalPhysicsInstance,
+    /// FractureCluster, a JointManager's joints) must be destroyed first: its ids will be given to others. The contacts of
+    /// the last step are not in the state: debugDraw shows some again after the next one. A mesh deformed in place
+    /// (refit) is not either: give it back its form before restoring the world.
+    ///
+    /// Fails, and changes nothing, when the state is cut or damaged, or has a position that is not finite.
+    [[nodiscard]] Status restoreState(StateReader& in);
+
     /// Computes a strict 64-bit deterministic hash of all active body positions, rotations, velocities, and sleep states.
     [[nodiscard]] uint64_t stateHash64() const noexcept;
 
@@ -136,6 +150,8 @@ private:
     void wakeSleepersNear(uint32_t idx, const cyskalyr::DAabb& box);
     /// Before the contacts of the last step are replaced: the sleeping bodies a kinematic body touched.
     void noteSleepersOnKinematics();
+    /// Checks a state, or takes it (`apply`, after a check that went well).
+    bool readState(StateReader& in, bool apply);
     /// Once the new contacts are known and solved: wakes those that are no longer touched.
     void wakeSleepersLeftBehind();
 
@@ -226,6 +242,8 @@ private:
     std::vector<ContactPairKey> heldSleepers_; // a: the kinematic body, b: the sleeping one it touched
     std::vector<ContactPairKey> stillHeld_;    // of which, those this step's contacts still hold
     bool kinematicDestroyed_ = false;          // since the last step
+    std::vector<BroadPhasePair> restoredTouches_; // after restoreState, in place of the contacts of the last step
+    BodyStorage::StateChanges stateChanges_;      // scratch of restoreState
 
     struct CollisionExclusion {
         uint64_t lo = 0;

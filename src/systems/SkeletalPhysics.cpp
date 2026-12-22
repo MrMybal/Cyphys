@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/SkeletalPhysics.h"
 #include "cyphys/collision/Primitives.h"
+#include "world/StateLists.h"
 
 #include <cmath>
 
@@ -328,6 +329,65 @@ bool SkeletalPhysicsInstance::isFinite() const noexcept {
         }
     }
     return true;
+}
+
+namespace {
+
+constexpr uint32_t kSkeletonState = 0x4C454B53u; // "SKEL"
+
+} // namespace
+
+void SkeletalPhysicsInstance::saveState(StateWriter& out) const {
+    const size_t n = boneBodies_.size();
+    out.begin(kSkeletonState);
+    out.list(boneBodies_);
+    out.array(boneJoints_.data(), n);
+    out.array(boneModes_.data(), n);
+    for (const cyskalyr::WorldRigidTransform& tf : lastBodyTransforms_) {
+        out(tf);
+    }
+    out.array(lastLinearVelocities_.data(), n);
+    out.array(lastAngularVelocities_.data(), n);
+    saveBodyPairs(out, exclusions_);
+}
+
+Status SkeletalPhysicsInstance::restoreState(StateReader& in) {
+    if (!in.begin(kSkeletonState)) return in.status();
+    const auto bodies = in.list<BodyId>();
+    const size_t n = bodies.count;
+    const auto joints = in.array<ConstraintId>(n);
+    const auto modes = in.array<SkeletalBodyMode>(n);
+    // The bones are not in the state: they are those of the asset of this instance.
+    if (n != 0 && n != asset_.bones.size()) in.fail();
+    std::vector<cyskalyr::WorldRigidTransform> transforms(in.ok() ? n : 0u, cyskalyr::WorldRigidTransform::identity());
+    for (cyskalyr::WorldRigidTransform& tf : transforms) {
+        in(tf);
+    }
+    const auto linear = in.array<cyskalyr::Vec3>(n);
+    const auto angular = in.array<cyskalyr::Vec3>(n);
+    BodyPairs exclusions;
+    readBodyPairs(in, exclusions);
+    for (size_t i = 0; i < modes.count; ++i) {
+        if (static_cast<uint32_t>(modes[i]) > static_cast<uint32_t>(SkeletalBodyMode::PhysicalAnimation)) in.fail();
+    }
+    if (!in.ok()) return in.status();
+
+    const auto take = [](const auto& from, auto& to) {
+        to.resize(from.count);
+        from.copyTo(to.data());
+    };
+    take(bodies, boneBodies_);
+    take(joints, boneJoints_);
+    take(modes, boneModes_);
+    lastBodyTransforms_ = std::move(transforms);
+    take(linear, lastLinearVelocities_);
+    take(angular, lastAngularVelocities_);
+    exclusions_ = std::move(exclusions);
+    bodyToBone_.clear();
+    for (size_t i = 0; i < n; ++i) {
+        if (boneBodies_[i].valid()) bodyToBone_[boneBodies_[i].packed()] = static_cast<int32_t>(i);
+    }
+    return in.status();
 }
 
 } // namespace cyphys

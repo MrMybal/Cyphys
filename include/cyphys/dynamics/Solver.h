@@ -140,6 +140,9 @@ struct SubstepConstraintHooks {
     }
 };
 
+class StateReader;
+class StateWriter;
+
 /// TGS Soft (Temporal Gauss-Seidel with Substepping & Soft Constraints) rigid body solver.
 class TgsSoftSolver {
 public:
@@ -161,6 +164,11 @@ public:
 
     void clearWarmStartCache();
 
+    /// The impulses the next step starts from, for PhysicsWorld::saveState. Reading checks them, or takes them (`apply`,
+    /// after a check that went well).
+    void saveState(StateWriter& out) const;
+    bool readState(StateReader& in, bool apply);
+
     /// Number of contact points currently cached for warm starting (diagnostics / tests).
     [[nodiscard]] size_t warmStartEntryCount() const noexcept { return warm_.pointCount; }
     /// Number of contact points the cache holds without allocating.
@@ -178,6 +186,8 @@ private:
         uint64_t bodyB = 0;
         uint32_t begin = 0; // first point
         uint32_t count = 0;
+
+        static constexpr bool kPlainState = true;
     };
     struct WarmPoint {
         uint64_t lastStep = 0;
@@ -187,6 +197,9 @@ private:
         float tangentImpulse2 = 0.0f;
         /// Substep length the impulses were computed with (impulses are rescaled when it changes).
         float substepDt = 0.0f;
+        uint32_t unused = 0; // no padding: see SavedState
+
+        static constexpr bool kPlainState = true;
     };
     struct WarmStore {
         std::vector<WarmPair> pairs;

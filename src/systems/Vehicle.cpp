@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Vehicle.h"
+#include "cyphys/world/SavedState.h"
 
 #include <cmath>
 #include <utility>
@@ -276,6 +277,68 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         const float impulse = (cyskalyr::min)(wheelLoad(i) * dt, ws.compression / (dt * k));
         world_.applyImpulseAtPoint(ws.groundBody, ws.contactNormal * -impulse, ws.contactPoint);
     }
+}
+
+namespace {
+
+constexpr uint32_t kVehicleState = 0x4C434856u; // "VHCL"
+
+/// The fields of a wheel, in the order of a saved state: written by a StateWriter, read by a StateReader.
+template <typename Archive, typename Wheel>
+void visitWheel(Archive& ar, Wheel& w) {
+    ar(w.inContact);
+    ar(w.compression);
+    ar(w.prevCompression);
+    ar(w.suspensionForce);
+    ar(w.steerAngle);
+    ar(w.spinAngle);
+    ar(w.angularVelocity);
+    ar(w.contactPoint);
+    ar(w.contactNormal);
+    ar(w.groundBody);
+    ar(w.groundVelocity);
+    ar(w.longitudinalAxis);
+    ar(w.brakeImpulseLimit);
+    ar(w.brakeImpulse);
+}
+
+} // namespace
+
+void VehicleController::saveState(StateWriter& out) const {
+    out.begin(kVehicleState);
+    out(engineRpm_);
+    out(static_cast<int32_t>(currentGear_));
+    out(groundSpeed_);
+    out(static_cast<uint32_t>(wheelStates_.size()));
+    for (const WheelState& wheel : wheelStates_) {
+        visitWheel(out, wheel);
+    }
+}
+
+Status VehicleController::restoreState(StateReader& in) {
+    float rpm = 0.0f;
+    int32_t gear = 0;
+    float groundSpeed = 0.0f;
+    uint32_t count = 0;
+    if (in.begin(kVehicleState)) {
+        in(rpm);
+        in(gear);
+        in(groundSpeed);
+        in(count);
+        const int32_t gears = static_cast<int32_t>(desc_.gearRatios.size());
+        if (count != wheelStates_.size() || gear < 1 || gear > (cyskalyr::max)(gears, 1)) in.fail();
+    }
+    std::vector<WheelState> wheels(in.ok() ? count : 0u);
+    for (WheelState& wheel : wheels) {
+        visitWheel(in, wheel);
+    }
+    if (in.ok()) {
+        engineRpm_ = rpm;
+        currentGear_ = gear;
+        groundSpeed_ = groundSpeed;
+        wheelStates_ = std::move(wheels);
+    }
+    return in.status();
 }
 
 } // namespace cyphys

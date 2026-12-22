@@ -1,6 +1,7 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/Destruction.h"
 #include "cyphys/collision/Primitives.h"
+#include "cyphys/world/SavedState.h"
 
 #include <cmath>
 #include <queue>
@@ -149,6 +150,36 @@ size_t FractureCluster::connectedFragmentCount() const {
         }
     }
     return components;
+}
+
+namespace {
+
+constexpr uint32_t kClusterState = 0x54535543u; // "CUST"
+
+} // namespace
+
+void FractureCluster::saveState(StateWriter& out) const {
+    static_assert(sizeof(FractureBond) == 16, "no padding in a saved state");
+    out.begin(kClusterState);
+    out.list(chunks_);
+    out.list(bonds_);
+}
+
+Status FractureCluster::restoreState(StateReader& in) {
+    if (!in.begin(kClusterState)) return in.status();
+    const auto chunks = in.list<BodyId>();
+    const auto bonds = in.list<FractureBond>();
+    for (size_t i = 0; i < bonds.count; ++i) {
+        const FractureBond bond = bonds[i];
+        if (bond.chunkA >= chunks.count || bond.chunkB >= chunks.count) in.fail();
+    }
+    if (in.ok()) {
+        chunks_.resize(chunks.count);
+        chunks.copyTo(chunks_.data());
+        bonds_.resize(bonds.count);
+        bonds.copyTo(bonds_.data());
+    }
+    return in.status();
 }
 
 } // namespace cyphys

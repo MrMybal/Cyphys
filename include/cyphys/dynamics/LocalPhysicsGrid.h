@@ -61,6 +61,10 @@ public:
     /// Seamlessly transfers a body from the global PhysicsWorld into this LocalPhysicsGrid (e.g. entering a hangar).
     [[nodiscard]] BodyId transferBodyFromWorld(BodyId globalBodyId, PhysicsWorld& globalWorld);
 
+    /// See SavedState: the motion of the grid and its world. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
+
 private:
     cyskalyr::WorldRigidTransform transform_ = cyskalyr::WorldRigidTransform::identity();
     cyskalyr::Vec3 linearVelocity_ = cyskalyr::Vec3::zero();

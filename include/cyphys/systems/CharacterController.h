@@ -54,6 +54,10 @@ public:
     [[nodiscard]] const cyskalyr::Vec3& groundNormal() const noexcept { return groundNormal_; }
     [[nodiscard]] BodyId groundBodyId() const noexcept { return groundBodyId_; }
 
+    /// See SavedState. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
+
 private:
     void probeGround(bool allowSnap);
     bool tryStepUp(const cyskalyr::Vec3& horizMove, float& outStepHeight);

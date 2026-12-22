@@ -167,6 +167,7 @@ add_library(CyphysRuntime STATIC
     src/systems/XpbdSoftBody.cpp
     src/systems/Destruction.cpp
     src/world/PhysicsWorld.cpp
+    src/world/SavedState.cpp
 )
 add_library(Cyphys::Runtime ALIAS CyphysRuntime)
 set_target_properties(CyphysRuntime PROPERTIES
@@ -358,6 +359,7 @@ if(CYPHYS_BUILD_TESTS)
     # Ordinary game situations played through the whole world.
     cyphys_add_test(cyphys_scenario_regression tests/ScenarioRegression.cpp)
     cyphys_add_test(cyphys_query_regression tests/QueryRegression.cpp)
+    cyphys_add_test(cyphys_saved_state_regression tests/SavedStateRegression.cpp)
     cyphys_add_test(cyphys_determinism_regression tests/DeterminismRegression.cpp)
     cyphys_add_test(cyphys_jalon3_regression tests/Jalon3Regression.cpp)
     cyphys_add_test(cyphys_systems_regression tests/SystemsRegression.cpp)

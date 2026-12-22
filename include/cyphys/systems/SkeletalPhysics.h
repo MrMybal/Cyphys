@@ -115,6 +115,11 @@ public:
     [[nodiscard]] cyskalyr::WorldRigidTransform boneWorldTransform(size_t boneIndex) const noexcept;
     [[nodiscard]] bool isFinite() const noexcept;
 
+    /// See SavedState: the bodies and the joints of the bones, their modes and the last pose of the animation. To restore
+    /// in an instance of the same asset, made before the world is restored. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
+
 private:
     void applyBoneMode(size_t idx, SkeletalBodyMode mode);
     [[nodiscard]] cyskalyr::Quat driveTargetFromPose(size_t idx, const cyskalyr::Quat& parentBoneRot, const cyskalyr::Quat& childBoneRot) const noexcept;

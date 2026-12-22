@@ -18,6 +18,8 @@ struct BroadPhasePair {
     BodyId a = BodyId::invalid();
     BodyId b = BodyId::invalid();
 
+    static constexpr bool kPlainState = true; // no padding: see SavedState
+
     [[nodiscard]] constexpr bool operator==(const BroadPhasePair& o) const noexcept = default;
     [[nodiscard]] constexpr bool operator<(const BroadPhasePair& o) const noexcept {
         if (a != o.a) {
@@ -27,14 +29,22 @@ struct BroadPhasePair {
     }
 };
 
+class StateReader;
+class StateWriter;
+
 /// Dynamic Bounding Volume Tree in LWC double coordinates (cyskalyr::DAabb).
 class Dbvt {
 public:
     static constexpr int32_t kNullNode = -1;
+    /// What the fat bounds of a proxy have on each side beyond the bounds of its body.
+    static constexpr double kFatMargin = 10.0; // cm
 
     Dbvt() = default;
 
     int32_t insert(BodyId id, const cyskalyr::DAabb& bounds);
+    /// insert() and update() with the fat bounds themselves. widenOnly: as enlarge(), the leaf stays where it is.
+    int32_t insertFat(BodyId id, const cyskalyr::DAabb& fatBounds);
+    void setFatBounds(int32_t proxyId, const cyskalyr::DAabb& fatBounds, bool widenOnly);
     void remove(int32_t proxyId);
     bool update(int32_t proxyId, const cyskalyr::DAabb& newBounds, const cyskalyr::DVec3& displacement = cyskalyr::DVec3::zero());
     /// Same leaf bounds as update(), but the leaf stays where it is: its ancestors are only widened to cover it.
@@ -128,6 +138,7 @@ private:
     void freeNode(int32_t nodeId);
     void insertLeaf(int32_t leaf);
     void removeLeaf(int32_t leaf);
+    void widenAncestors(int32_t leaf);
     int32_t balance(int32_t nodeA);
     /// A leaf as the top-down build sees it: copied once, then partitioned in place (no node indirection).
     struct BuildLeaf {
@@ -142,7 +153,6 @@ private:
     int32_t freeList_ = kNullNode;
     size_t leafCount_ = 0;
     size_t reinsertions_ = 0;
-    double fatMargin_ = 10.0; // cm
     std::vector<BuildLeaf> buildScratch_;
 };
 
@@ -163,6 +173,13 @@ public:
     /// Read-only, safe from several threads: false when update(layer, id, bounds, ...) would change nothing
     /// (the proxy exists in that layer and `bounds` still fits its fat bounds).
     [[nodiscard]] bool needsUpdate(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds) const noexcept;
+
+    /// For PhysicsWorld::saveState: the proxies with their fat bounds, which say which pairs exist, and the pairs of the
+    /// last search with what changed since. Not the shape of the trees, on which no pair depends.
+    void saveState(StateWriter& out) const;
+    /// Checks the state of a world of `slotCount` body slots, or takes it (`apply`, after a check that went well): only
+    /// the proxies that differ are touched.
+    bool readState(StateReader& in, uint32_t slotCount, bool apply);
 
     /// The fat bounds of the proxy of a body; an empty box when it has none.
     [[nodiscard]] cyskalyr::DAabb fatBounds(BodyId id) const noexcept {
@@ -249,6 +266,7 @@ private:
         bool active = true;
     };
 
+    void insertFat(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& fatBounds);
     void collectPairsOfRange(size_t begin, size_t end, std::vector<BroadPhasePair>& out) const;
     void computeAllPairs(IJobSystem* jobs);
     void computeAllPairsInto(std::vector<BroadPhasePair>& outPairs, IJobSystem* jobs);

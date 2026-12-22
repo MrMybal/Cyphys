@@ -11,6 +11,9 @@
 namespace cyphys {
 
 class PhysicsWorld;
+class StateReader;
+class StateWriter;
+struct Status;
 
 /// Manages all rigid-body joints and integrates directly with PhysicsWorld's TGS Soft solver.
 ///
@@ -43,6 +46,11 @@ public:
     void setAngularDriveEnabled(ConstraintId id, bool enabled);
 
     [[nodiscard]] size_t activeJointCount() const noexcept { return activeCount_; }
+
+    /// The joints with the impulses their next step starts from: see SavedState. Goes with the state of the world, which
+    /// holds the bodies and the collision exclusions. A restore that fails changes nothing.
+    void saveState(StateWriter& out) const;
+    [[nodiscard]] Status restoreState(StateReader& in);
 
 private:
     enum class RowKind : uint8_t { Equality = 0, Lower = 1, Motor = 2 };
@@ -158,6 +166,8 @@ private:
     static void accumulateJointLoad(JointCache& cache, float invH) noexcept;
     static void solveJoint(JointCache& cache, float invH, bool useBias) noexcept;
     void wakeJointBodies(const JointSlot& slot);
+    /// Checks the joints of a state, or takes them (`apply`, after a check that went well).
+    bool readState(StateReader& in, bool apply);
 
     PhysicsWorld& world_;
     std::vector<JointSlot> slots_;
