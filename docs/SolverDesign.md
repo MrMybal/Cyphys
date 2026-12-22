@@ -153,4 +153,4 @@ Inside a rotating / accelerating grid every awake dynamic body receives
 - **3D Volumetric Tetrahedral Soft Bodies** (`buildTetrahedralBox`, `addTetrahedronConstraint`) with exact signed-volume gradients (`volumePressureScale` for incompressible jelly/rubber or inflated bodies).
 - **Plastic Deformation** (`plasticYieldStrain`, `plasticCreepRate`, `maxPlasticStrain`) for permanent denting/crumpling.
 - **Rigid-Body & Skeletal Bone Attachments** (`attachParticleToBody`) for capes, ropes, and soft appendages.
-- **Full bidirectional contacts + surface friction** against `Sphere`, `Box`, `Capsule`, `ConvexHull`, `HeightField`, and `TriangleMesh`, plus zero-allocation surface BVH refit (`refitSurfaceMesh`).
+- **Full bidirectional contacts + surface friction** against every shape, chosen and filtered as for the contacts between bodies (`XpbdSettings::filter`), plus zero-allocation surface BVH refit (`refitSurfaceMesh`).

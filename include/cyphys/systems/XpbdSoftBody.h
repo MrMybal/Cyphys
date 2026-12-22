@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cyphys/collision/Channels.h"
 #include "cyphys/collision/TriangleMeshShape.h"
 #include <cyskalyr/linear/RigidTransform.h>
 #include <cyskalyr/lwc/WorldRigidTransform.h>
@@ -52,6 +53,9 @@ struct XpbdSettings {
     float particleRadius = 4.0f; // cm
     float friction = 0.45f;
     bool coupleWithRigidBodies = true;
+    /// What the soft body is for the bodies, and what it touches: as for two bodies, both sides must block. A trigger
+    /// is never touched.
+    CollisionFilter filter{};
 
     /// Volume multiplier for tetrahedral soft bodies (1.0 = incompressible, > 1.0 = pressurized/inflated).
     float volumePressureScale = 1.0f;
@@ -69,7 +73,7 @@ struct XpbdSettings {
 /// - 3D Volumetric Tetrahedral Soft Bodies (volume conservation / inflation)
 /// - Permanent Plastic Deformation (crumpled metal / denting)
 /// - Rigid-Body & Skeletal Bone Attachments (`attachParticleToBody`)
-/// - Bidirectional collisions against Sphere, Box, Capsule, ConvexHull, HeightField, and TriangleMesh
+/// - Bidirectional collisions against every shape; the one the contacts of the body use (simple, or else complex)
 /// - In-place deformable surface refit (`refitSurfaceMesh`)
 class XpbdSoftBody {
 public:
@@ -152,13 +156,14 @@ private:
     struct ContactCandidate {
         uint32_t bodyIndex = 0;
         BodyId bodyId = BodyId::invalid();
-        const Shape* shape = nullptr;
-        cyskalyr::RigidTransform localTf = cyskalyr::RigidTransform::identity(); // body pose in the soft-body frame
+        const Shape* shape = nullptr;                              // never a compound: one candidate per child
+        cyskalyr::RigidTransform localTf = cyskalyr::RigidTransform::identity(); // shape pose in the soft-body frame
         cyskalyr::Aabb localBox = cyskalyr::Aabb::empty();         // shape bounds in the soft-body frame, inflated by particleRadius
     };
 
     void resolveAttachments(PhysicsWorld& world, float h, float invH2, bool hardPinsOnly);
     void gatherContactCandidates(PhysicsWorld& world, float subDt);
+    void addContactCandidates(BodyId id, const Shape& shape, const cyskalyr::RigidTransform& localTf, const cyskalyr::Aabb& softBox);
     void resolveRigidBodyContacts(PhysicsWorld& world, float subDt);
     void updateSolveInvMasses(const PhysicsWorld& world);
 

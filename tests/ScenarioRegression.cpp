@@ -4,12 +4,14 @@
 //
 // Without argument every scenario runs; with one, only the scenarios whose name contains it.
 
+#include "cyphys/collision/CompoundShape.h"
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/collision/TriangleMeshShape.h"
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
+#include "cyphys/systems/XpbdSoftBody.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <algorithm>
@@ -578,6 +580,76 @@ void pileOfDrums() {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+/// B8: a cloth let go above something rests on it, or falls to the floor when that is nothing it should touch.
+/// Returns the height of its lowest particle.
+double dropCloth(const BodyDesc& under, const cyphys::XpbdSettings& settings = {}) {
+    PhysicsWorld world(config(1));
+    (void)add(world, MotionType::Static, box(2000, 2000, 50), at(0, 0, -50));
+    (void)world.createBody(under);
+    cyphys::XpbdSoftBody cloth({-50, -50, 160}, settings);
+    cloth.buildClothGrid(11, 11, 10.0f, 0.05f, 0.0f, 1e-4f, false);
+    for (int i = 0; i < 90; ++i) {
+        cloth.step(world, kDt);
+        world.step(kDt);
+    }
+    CHECK(cloth.allFinite());
+    double lowest = 1e9;
+    for (size_t i = 0; i < cloth.particles().size(); ++i) {
+        lowest = (std::min)(lowest, cloth.particleWorldPosition(i).z);
+    }
+    return lowest;
+}
+
+void clothTouches() {
+    const auto under = [](const ShapePtr& shape, const ShapePtr& complexShape, double z) {
+        BodyDesc d;
+        d.motionType = MotionType::Static;
+        d.shape = shape;
+        d.complexShape = complexShape;
+        d.transform = at(0, 0, z);
+        return d;
+    };
+    const auto rests = [](double lowest) { return lowest > 99.0 && lowest < 106.0; };
+    const auto falls = [](double lowest) { return lowest > -1.0 && lowest < 6.0; };
+    const ShapePtr block = box(80, 80, 50);
+
+    // What blocks it, whatever its shape: the top of each is at 100.
+    CHECK(rests(dropCloth(under(block, nullptr, 50))));
+    CHECK(rests(dropCloth(under(std::make_shared<cyphys::CylinderShape>(90.0f, 50.0f), nullptr, 50))));
+    CHECK(rests(dropCloth(under(nullptr, gridMesh(8, 50.0f, 0.0f), 100))));
+    std::vector<cyphys::SubShape> halves(2);
+    halves[0].shape = box(80, 40, 10);
+    halves[0].localTransform.translation = {0, -40, 40};
+    halves[1].shape = box(40, 80, 10); // turned a quarter turn
+    halves[1].localTransform = {{0, 40, 40}, cyskalyr::Quat::fromAxisAngle({0, 0, 1}, 0.5f * cyskalyr::kPi)};
+    std::vector<cyphys::SubShape> nested(1);
+    nested[0].shape = std::make_shared<cyphys::CompoundShape>(halves);
+    CHECK(rests(dropCloth(under(std::make_shared<cyphys::CompoundShape>(halves), nullptr, 50))));
+    CHECK(rests(dropCloth(under(std::make_shared<cyphys::CompoundShape>(nested), nullptr, 50))));
+
+    // A cylinder lying down: held by its side.
+    BodyDesc log = under(std::make_shared<cyphys::CylinderShape>(50.0f, 80.0f), nullptr, 50);
+    log.transform.rotation = kLying;
+    cyphys::XpbdSettings rough{};
+    rough.friction = 5.0f;
+    CHECK(dropCloth(log, rough) > 6.0);
+
+    // What does not block it.
+    BodyDesc zone = under(block, nullptr, 50);
+    zone.isTrigger = true;
+    CHECK(falls(dropCloth(zone)));
+    BodyDesc ghost = under(block, nullptr, 50);
+    ghost.filter.blockMask = 0;
+    CHECK(falls(dropCloth(ghost)));
+    ghost.filter.overlapMask = cyphys::kAllChannelsMask;
+    CHECK(falls(dropCloth(ghost)));
+    cyphys::XpbdSettings hair{};
+    hair.filter.blockMask = ~cyphys::channelBit(cyphys::CollisionChannel::Pawn);
+    BodyDesc pawn = under(block, nullptr, 50);
+    pawn.filter.channel = cyphys::CollisionChannel::Pawn;
+    CHECK(falls(dropCloth(pawn, hair)));
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -600,6 +672,7 @@ const Scenario kScenarios[] = {
     {"standing drums", standingDrums},
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
+    {"cloth on what it should touch", clothTouches},
 };
 
 } // namespace

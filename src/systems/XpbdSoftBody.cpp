@@ -1,5 +1,6 @@
 #include <CyInsightLib/Macros.hpp>
 #include "cyphys/systems/XpbdSoftBody.h"
+#include "cyphys/collision/CompoundShape.h"
 #include "cyphys/collision/ConvexHullShape.h"
 #include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
@@ -9,6 +10,7 @@
 #include <limits>
 #include <set>
 #include <utility>
+#include "collision/CompoundFrames.h"
 #include "math/PointBounds.h"
 
 namespace cyphys {
@@ -384,16 +386,36 @@ void XpbdSoftBody::gatherContactCandidates(PhysicsWorld& world, float subDt) {
     for (BodyId id : candidateIds_) {
         if (!bodies.isValid(id)) continue;
         const uint32_t bi = id.index;
-        if (!bodies.shapes[bi]) continue;
-        ContactCandidate c{};
-        c.bodyIndex = bi;
-        c.bodyId = id;
-        c.shape = bodies.shapes[bi].get();
-        c.localTf = cyskalyr::RigidTransform{cyskalyr::toCameraRelative(bodies.positionAt(bi), origin_), bodies.rotationAt(bi)};
-        c.localBox = cyskalyr::inflated(cyskalyr::transformed(c.localTf, c.shape->localBounds()), pRad);
-        if (!cyskalyr::overlaps(c.localBox, softBox)) continue;
-        contactCandidates_.push_back(c);
+        // The same bodies and the same shape as for the contacts between bodies (PhysicsWorld).
+        if (bodies.isTrigger[bi] != 0
+            || CollisionFilter::evaluatePair(settings_.filter, bodies.filters[bi]) != CollisionResponse::Block) {
+            continue;
+        }
+        const Shape* shape = bodies.shapes[bi] ? bodies.shapes[bi].get() : bodies.complexShapes[bi].get();
+        if (shape == nullptr) continue;
+        addContactCandidates(
+            id, *shape,
+            cyskalyr::RigidTransform{cyskalyr::toCameraRelative(bodies.positionAt(bi), origin_), bodies.rotationAt(bi)},
+            softBox);
     }
+}
+
+void XpbdSoftBody::addContactCandidates(
+    BodyId id,
+    const Shape& shape,
+    const cyskalyr::RigidTransform& localTf,
+    const cyskalyr::Aabb& softBox) {
+    const cyskalyr::Aabb localBox = cyskalyr::inflated(cyskalyr::transformed(localTf, shape.localBounds()), settings_.particleRadius);
+    if (!cyskalyr::overlaps(localBox, softBox)) return;
+    if (shape.type() == ShapeType::Compound) {
+        for (const SubShape& child : static_cast<const CompoundShape&>(shape).children()) {
+            if (child.shape) {
+                addContactCandidates(id, *child.shape, childPose(localTf, child.localTransform), softBox);
+            }
+        }
+        return;
+    }
+    contactCandidates_.push_back({id.index, id, &shape, localTf, localBox});
 }
 
 void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
@@ -466,6 +488,26 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 const cyskalyr::Vec3 localN = (dist > kLengthEpsilon) ? (diff * (1.0f / dist)) : cyskalyr::Vec3::unitY();
                 pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, localN), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = r - dist;
+            } else if (st == ShapeType::Cylinder) {
+                const auto& cylinder = static_cast<const CylinderShape&>(shape);
+                const cyskalyr::Vec3 pLocal = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.position);
+                const cyskalyr::Vec3 radial{pLocal.x, pLocal.y, 0.0f};
+                const float axisDist = cyskalyr::length(radial);
+                const cyskalyr::Vec3 outward = (axisDist > kLengthEpsilon) ? (radial * (1.0f / axisDist)) : cyskalyr::Vec3::unitY();
+                const cyskalyr::Vec3 along{0.0f, 0.0f, (pLocal.z >= 0.0f) ? 1.0f : -1.0f};
+                const float beyondSide = axisDist - cylinder.radius();
+                const float beyondCap = cyskalyr::abs(pLocal.z) - cylinder.halfHeight();
+                cyskalyr::Vec3 localN;
+                if (beyondSide > 0.0f && beyondCap > 0.0f) { // nearest to the rim
+                    const float dist = cyskalyr::sqrt(beyondSide * beyondSide + beyondCap * beyondCap);
+                    localN = (outward * beyondSide + along * beyondCap) * (1.0f / dist);
+                    pen = pRad - dist;
+                } else {
+                    localN = (beyondSide > beyondCap) ? outward : along;
+                    pen = pRad - (cyskalyr::max)(beyondSide, beyondCap);
+                }
+                if (pen <= 0.0f) continue;
+                pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, localN), cyskalyr::Vec3::unitZ(), 1e-6f);
             } else if (st == ShapeType::ConvexHull) {
                 const auto& hull = static_cast<const ConvexHullShape&>(shape);
                 if (hull.faces().empty()) continue;
