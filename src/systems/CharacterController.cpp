@@ -29,7 +29,7 @@ CharacterController::CharacterController(
 
 QueryFilter CharacterController::makeQueryFilter() const noexcept {
     QueryFilter qf{};
-    qf.complexity = QueryComplexity::Any;
+    qf.complexity = QueryComplexity::Complex;
     qf.filter = settings_.filter;
     return qf;
 }
@@ -134,7 +134,7 @@ bool CharacterController::depenetrate() {
             const uint32_t idx = id.index;
             if (bodies.isTrigger[idx] != 0) continue;
             if (CollisionFilter::evaluatePair(settings_.filter, bodies.filters[idx]) != CollisionResponse::Block) continue;
-            // Same shape selection as the sweeps (QueryComplexity::Any): complex first, then simple.
+            // Same shape selection as the sweeps (QueryComplexity::Complex): complex first, then simple.
             const Shape* shape = bodies.complexShapes[idx] ? bodies.complexShapes[idx].get() : bodies.shapes[idx].get();
             if (!shape) continue;
 

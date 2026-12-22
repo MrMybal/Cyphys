@@ -98,7 +98,7 @@ void VehicleController::update(const VehicleInput& input, float dt) {
         : 0.0f;
 
     QueryFilter qf{};
-    qf.complexity = QueryComplexity::Any;
+    qf.complexity = QueryComplexity::Complex;
     qf.filter = {CollisionChannel::Vehicle, kAllChannelsMask, kNoChannelsMask};
     qf.ignoreBody = desc_.chassisBody;
 

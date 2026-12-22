@@ -11,6 +11,7 @@
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
 #include "cyphys/cook/ConvexCooker.h"
+#include "cyphys/systems/CharacterController.h"
 #include "cyphys/systems/Vehicle.h"
 #include "cyphys/systems/XpbdSoftBody.h"
 #include "cyphys/world/PhysicsWorld.h"
@@ -779,6 +780,59 @@ void carOnLoosePlates() {
     }
 }
 
+/// B10: a bush that only blocks the view stops nothing, and continuous collision stops a ball where the contacts do.
+void throughSightBlockers() {
+    const auto ballStopsAt = [](const BodyDesc& obstacle, bool ccd) {
+        PhysicsWorld world(config(1));
+        (void)world.createBody(obstacle);
+        BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::SphereShape>(10.0f), at(-300, 0, 0), 1.0f);
+        d.linearVelocity = {3000, 0, 0};
+        d.gravityFactor = 0.0f;
+        d.enableCcd = ccd;
+        const BodyId ball = world.createBody(d);
+        run(world, 30);
+        return world.getBodyTransform(ball).translation.x;
+    };
+    BodyDesc bush;
+    bush.motionType = MotionType::Static;
+    bush.visibilityShape = box(60, 300, 100);
+    CHECK(ballStopsAt(bush, false) > 1000.0);
+    CHECK(ballStopsAt(bush, true) > 1000.0);
+
+    // A thick simple shape around a thin complex one: the contacts use the simple one.
+    BodyDesc wall = bush;
+    wall.shape = box(60, 300, 100);
+    wall.complexShape = box(5, 300, 100);
+    CHECK(ballStopsAt(wall, false) < -60.0);
+    CHECK(ballStopsAt(wall, true) < -60.0 && ballStopsAt(wall, true) > -80.0);
+    // The other way round: only the trunk of a tree stops a ball, not its leaves.
+    wall.shape = box(5, 300, 100);
+    wall.complexShape = box(60, 300, 100);
+    CHECK(ballStopsAt(wall, true) > -20.0 && ballStopsAt(wall, true) < -10.0);
+
+    PhysicsWorld world(config(1));
+    (void)add(world, MotionType::Static, box(2000, 2000, 50), at(0, 0, -50));
+    bush.transform = at(300, 0, 100);
+    (void)world.createBody(bush);
+    cyphys::CharacterController character(world, {0, 0, 92});
+    for (int i = 0; i < 90; ++i) {
+        character.update({400, 0, 0}, kDt);
+        world.step(kDt);
+    }
+    CHECK(std::fabs(character.position().x - 600.0) < 1.0);
+
+    // Tall grass under a car: the wheels stand on the ground.
+    BodyDesc grass = bush;
+    grass.visibilityShape = box(300, 300, 20);
+    grass.transform = at(-1000, 0, 20);
+    (void)world.createBody(grass);
+    Car car(world, -1000, 95);
+    car.drive(world, kBraked, 60);
+    for (const cyphys::WheelState& wheel : car.controller.wheelStates()) {
+        CHECK(wheel.inContact && std::fabs(wheel.contactPoint.z) < 0.1);
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -802,6 +856,7 @@ const Scenario kScenarios[] = {
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
     {"cloth on what it should touch", clothTouches},
+    {"through what only blocks the view", throughSightBlockers},
     {"car on a ferry", carOnFerry},
     {"car on a raft", carOnRaft},
     {"car on loose plates", carOnLoosePlates},

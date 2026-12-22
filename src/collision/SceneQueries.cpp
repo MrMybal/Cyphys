@@ -451,6 +451,8 @@ const Shape* SceneQueries::selectShape(const QueryBodyEntry& entry, QueryComplex
         if (entry.complexShape) return entry.complexShape.get();
         if (entry.simpleShape) return entry.simpleShape.get();
         return entry.visibilityShape.get();
+    case QueryComplexity::Contact:
+        return entry.simpleShape ? entry.simpleShape.get() : entry.complexShape.get();
     }
     return nullptr;
 }

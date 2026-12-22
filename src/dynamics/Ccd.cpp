@@ -77,7 +77,7 @@ void CcdSystem::resolveFastBodies(
 
         const BodyId id = bodies.idAt(i);
         QueryFilter qf{};
-        qf.complexity = QueryComplexity::Any;
+        qf.complexity = QueryComplexity::Contact;
         qf.filter = bodies.filters[i];
         qf.ignoreBody = id;
         const CcdIgnoreContext ignoreCtx{&bodies, &settings, id};

@@ -86,11 +86,13 @@ struct CollisionFilter {
     }
 };
 
+/// Which shape of a body a query looks at. A body without that shape is not there for the query.
 enum class QueryComplexity : uint8_t {
-    Simple = 0,
-    Complex = 1,
-    Visibility = 2,
-    Any = 3,
+    Simple = 0,     ///< the simple shape
+    Complex = 1,    ///< the complex shape, or else the simple one
+    Visibility = 2, ///< the visibility shape, or else one flagged for visibility
+    Any = 3,        ///< complex, simple, or else visibility: also what only blocks the view (picking, tools)
+    Contact = 4,    ///< the simple shape, or else the complex one: what the contacts between bodies use
 };
 
 enum class BroadPhaseLayer : uint8_t {

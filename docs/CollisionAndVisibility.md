@@ -13,6 +13,10 @@ Every body can carry up to three independent shapes:
 | `QueryComplexity::Simple` | `Primitives`, `ConvexHullShape`, `CompoundShape` | Fast gameplay sweeps, rigid-body dynamics, character movement |
 | `QueryComplexity::Complex` | `TriangleMeshShape` (BVH4/BVH8 SIMD + anti-ghost active edges) | Exact static world collision, precise projectile impacts |
 | `QueryComplexity::Visibility` | Visibility `TriangleMeshShape` + `TriangleSurfaceFlags` + UV0 alpha-test hook | Camera boom, hitscan weapons, picking, foot IK, `CyDSP` audio occlusion |
+| `QueryComplexity::Contact` | The simple shape, or else the complex one: what the contacts between bodies use | Predicting what a body will hit (used by the CCD) |
+| `QueryComplexity::Any` | Complex, simple, or else visibility | Picking in tools: also finds what only blocks the view |
+
+Characters and wheels use `Complex` (the complex shape, or else the simple one). Like the contacts, they ignore a body that has only a visibility shape.
 
 ## Anti-Ghost Collisions (Active Edges)
 
