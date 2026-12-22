@@ -5,7 +5,7 @@ description: Choose characters, vehicles, joints, cloth and fracture systems.
 section: Manual
 order: 60
 parent: simulation
-revision: 1
+revision: 2
 ---
 
 ## Joints and ragdolls {#joints}
@@ -16,7 +16,7 @@ revision: 1
 
 ## Character and vehicle {#controllers}
 
-`CharacterController` is a virtual capsule controller. Configure radius, half height, slope limit, step height and push strength, then call `update(desiredVelocity, dt)` from the fixed-step loop. Read `groundState`, `groundNormal` and `groundBodyId` for locomotion decisions. Keep the referenced world alive.
+`CharacterController` is a virtual capsule controller. Configure radius, half height, slope limit, step height and push strength, then call `update(desiredVelocity, dt)` from the fixed-step loop. Read `groundState`, `groundNormal` and `groundBodyId` for locomotion decisions, and `groundMaterialSlot` for footsteps. Keep the referenced world alive.
 
 `VehicleController` uses a chassis body, wheel descriptions and `VehicleInput`. Call `update(input, dt)` consistently with world stepping. Read wheel contacts, engine RPM, gear and forward speed for presentation. Suspension, tyres and anti-roll are physics features; no vehicle renderer is included.
 

@@ -132,7 +132,23 @@ constexpr size_t kCompoundChildMinBytes = 12 + 16 + 4 + 5 + 4;
     return n <= static_cast<size_t>(std::numeric_limits<uint32_t>::max());
 }
 
-Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
+// The first version that holds the materials and the holes of a HeightField.
+constexpr uint32_t kCellMaterialsVersion = 4;
+
+/// True when a height field in the shape has materials or holes.
+[[nodiscard]] bool hasCellMaterials(const Shape& shape, uint32_t depth) {
+    if (shape.type() == ShapeType::HeightField) {
+        return !static_cast<const HeightFieldShape&>(shape).cellMaterials().empty();
+    }
+    if (shape.type() == ShapeType::Compound && depth <= kCyphysMaxCompoundDepth) {
+        for (const auto& c : static_cast<const CompoundShape&>(shape).children()) {
+            if (c.shape && hasCellMaterials(*c.shape, depth + 1u)) return true;
+        }
+    }
+    return false;
+}
+
+Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth, uint32_t version) {
     if (depth > kCyphysMaxCompoundDepth) {
         return Status::Error(StatusCode::InvalidArgument, "CompoundShape nesting exceeds kCyphysMaxCompoundDepth");
     }
@@ -198,7 +214,7 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
             if (!c.shape) {
                 return Status::Error(StatusCode::InvalidArgument, "Null child in CompoundShape");
             }
-            Status st = writeShapeBody(*c.shape, w, depth + 1u);
+            Status st = writeShapeBody(*c.shape, w, depth + 1u, version);
             if (!st.ok()) return st;
         }
         return Status::Ok();
@@ -267,6 +283,10 @@ Status writeShapeBody(const Shape& shape, ByteWriter& w, uint32_t depth) {
         w.writeFloat(s.cellSizeY());
         w.writeU32(static_cast<uint32_t>(s.samples().size()));
         for (float h : s.samples()) w.writeFloat(h);
+        if (version >= kCellMaterialsVersion) {
+            w.writeU32(static_cast<uint32_t>(s.cellMaterials().size())); // 0, or one per cell
+            for (const uint16_t m : s.cellMaterials()) w.writeU16(m);
+        }
         return Status::Ok();
     }
     }
@@ -590,7 +610,19 @@ ShapeResult readShapeBody(ByteReader& r, uint32_t depth, uint32_t version) {
             if (!r.readFloat(samples[i])) return corrupt("Truncated HeightField samples");
             if (!cyskalyr::isFinite(samples[i])) return corrupt("Non-finite HeightField sample");
         }
-        out = std::make_shared<HeightFieldShape>(w, h, cx, cz, std::move(samples));
+        std::vector<uint16_t> cellMaterials;
+        if (version >= kCellMaterialsVersion) {
+            uint32_t mCount = 0;
+            if (!r.readCount(mCount, 2)) return corrupt("Truncated/oversized HeightField materials");
+            if (mCount != 0 && static_cast<uint64_t>(w - 1u) * (h - 1u) != mCount) {
+                return corrupt("HeightField material count does not match its cells");
+            }
+            cellMaterials.resize(mCount);
+            for (uint32_t i = 0; i < mCount; ++i) {
+                if (!r.readU16(cellMaterials[i])) return corrupt("Truncated HeightField materials");
+            }
+        }
+        out = std::make_shared<HeightFieldShape>(w, h, cx, cz, std::move(samples), std::move(cellMaterials));
         break;
     }
     default:
@@ -629,7 +661,7 @@ ShapeResult deserializeShapeImpl(const uint8_t* data, size_t size) {
                 "the current version (+X forward, +Z up, centimetres)");
         }
         return ShapeResult::Error(StatusCode::UnsupportedVersion,
-            "Unsupported .cyphys version " + std::to_string(version) + " (this build reads versions 2 and 3)");
+            "Unsupported .cyphys version " + std::to_string(version) + " (this build reads versions 2 to 4)");
     }
     auto res = readShapeBody(r, 0u, version);
     if (res.ok() && r.remaining() != 0) {
@@ -646,8 +678,9 @@ Status serializeShape(const Shape& shape, std::vector<uint8_t>& outBytes) noexce
         outBytes.clear();
         ByteWriter w(outBytes);
         w.writeU32(kCyphysMagic);
-        w.writeU32(kCyphysFormatVersion);
-        Status st = writeShapeBody(shape, w, 0u);
+        const uint32_t version = hasCellMaterials(shape, 0u) ? kCellMaterialsVersion : kCellMaterialsVersion - 1u;
+        w.writeU32(version);
+        Status st = writeShapeBody(shape, w, 0u, version);
         if (!st.ok()) {
             CYI_LOG(Error, "Cyphys/Codec", st.message.c_str());
             outBytes.clear();

@@ -61,6 +61,8 @@ struct ShapeCastHit {
     float fraction = 1.0f;
     uint32_t subIndex = 0;
     uint32_t childIndex = 0xFFFFFFFFu;
+    /// Of the triangle met, of a mesh or a height field; 0 for the other shapes.
+    uint16_t materialSlotId = 0;
 };
 
 struct OverlapHit {

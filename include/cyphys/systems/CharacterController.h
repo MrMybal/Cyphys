@@ -53,6 +53,8 @@ public:
     [[nodiscard]] bool isGrounded() const noexcept { return groundState_ == GroundState::OnGround; }
     [[nodiscard]] const cyskalyr::Vec3& groundNormal() const noexcept { return groundNormal_; }
     [[nodiscard]] BodyId groundBodyId() const noexcept { return groundBodyId_; }
+    /// The material slot of the triangle underfoot (mesh or height field), for footsteps; 0 on the other shapes.
+    [[nodiscard]] uint16_t groundMaterialSlot() const noexcept { return groundMaterialSlot_; }
 
     /// See SavedState. A restore that fails changes nothing.
     void saveState(StateWriter& out) const;
@@ -78,6 +80,7 @@ private:
     GroundState groundState_ = GroundState::InAir;
     cyskalyr::Vec3 groundNormal_ = cyskalyr::Vec3::unitZ();
     BodyId groundBodyId_ = BodyId::invalid();
+    uint16_t groundMaterialSlot_ = 0;
 
     // Scratch reused every update (no steady-state allocation).
     std::vector<BodyId> overlapCandidates_;

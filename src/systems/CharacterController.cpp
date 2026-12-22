@@ -98,6 +98,7 @@ void CharacterController::probeGround(bool allowSnap) {
         if (walkable) {
             groundNormal_ = supportNormal;
             groundBodyId_ = hit.bodyId;
+            groundMaterialSlot_ = hit.materialSlotId;
             groundState_ = GroundState::OnGround;
             const float drop = (cyskalyr::max)(0.0f, hitDist - settings_.skinWidth);
             position_.z -= static_cast<double>(drop);
@@ -106,6 +107,7 @@ void CharacterController::probeGround(bool allowSnap) {
         if (hitDist <= contactDist) {
             groundNormal_ = cyskalyr::normalizeOr(hit.normal, cyskalyr::Vec3::unitZ(), 1e-6f);
             groundBodyId_ = hit.bodyId;
+            groundMaterialSlot_ = hit.materialSlotId;
             groundState_ = GroundState::OnSteepSlope;
             return;
         }
@@ -113,6 +115,7 @@ void CharacterController::probeGround(bool allowSnap) {
     groundState_ = GroundState::InAir;
     groundNormal_ = cyskalyr::Vec3::unitZ();
     groundBodyId_ = BodyId::invalid();
+    groundMaterialSlot_ = 0;
 }
 
 bool CharacterController::depenetrate() {
@@ -394,6 +397,7 @@ void CharacterController::update(const cyskalyr::Vec3& desiredVelocity, float dt
     } else {
         groundState_ = GroundState::InAir;
         groundBodyId_ = BodyId::invalid();
+        groundMaterialSlot_ = 0;
     }
 }
 
@@ -410,6 +414,7 @@ void CharacterController::saveState(StateWriter& out) const {
     out(groundState_);
     out(groundNormal_);
     out(groundBodyId_);
+    out(groundMaterialSlot_);
 }
 
 Status CharacterController::restoreState(StateReader& in) {
@@ -418,12 +423,14 @@ Status CharacterController::restoreState(StateReader& in) {
     GroundState groundState = GroundState::InAir;
     cyskalyr::Vec3 groundNormal = cyskalyr::Vec3::unitZ();
     BodyId groundBody = BodyId::invalid();
+    uint16_t groundMaterial = 0;
     if (in.begin(kCharacterState)) {
         in(position);
         in(velocity);
         in(groundState);
         in(groundNormal);
         in(groundBody);
+        in(groundMaterial);
         if (static_cast<uint32_t>(groundState) > static_cast<uint32_t>(GroundState::OnSteepSlope) || !cyskalyr::isFinite(position)) {
             in.fail();
         }
@@ -434,6 +441,7 @@ Status CharacterController::restoreState(StateReader& in) {
         groundState_ = groundState;
         groundNormal_ = groundNormal;
         groundBodyId_ = groundBody;
+        groundMaterialSlot_ = groundMaterial;
     }
     return in.status();
 }

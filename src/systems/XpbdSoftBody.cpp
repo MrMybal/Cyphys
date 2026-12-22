@@ -536,6 +536,12 @@ void XpbdSoftBody::resolveRigidBodyContacts(PhysicsWorld& world, float subDt) {
                 }
                 const float hSurf = hf.interpolateHeight(pLocal.x, pLocal.y);
                 if (pLocal.z >= hSurf + pRad) continue;
+                if (hf.hasHoles()) {
+                    // The ground has an underneath, a cave or a cellar: only what comes from above lands on it.
+                    if (hf.materialAt(pLocal.x, pLocal.y) == HeightFieldShape::kHole) continue;
+                    const cyskalyr::Vec3 before = cyskalyr::inverseTransformPoint(bodyLocalTf, pt.prevPosition);
+                    if (before.z < hf.interpolateHeight(before.x, before.y) - pRad) continue;
+                }
                 pushNormal = cyskalyr::normalizeOr(cyskalyr::transformDirection(bodyLocalTf, cyskalyr::Vec3::unitZ()), cyskalyr::Vec3::unitZ(), 1e-6f);
                 pen = (hSurf + pRad) - pLocal.z;
             } else if (st == ShapeType::TriangleMesh) {

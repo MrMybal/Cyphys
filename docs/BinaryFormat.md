@@ -7,7 +7,7 @@ Portable, deterministic little-endian binary format implemented in [BinaryCodec.
 | Offset | Size | Field |
 | --- | --- | --- |
 | `0` | 4 B | Magic `0x48505943` (`"CYPH"`) |
-| `4` | 4 B | Format version (`3` is written; `2` is still read) |
+| `4` | 4 B | Format version (`3` is written, or `4` when the shape needs it; `2` is still read) |
 | `8` | N B | Shape payload (`ShapeType`, `ShapeFlags`, shape-specific geometry, quantised BVH8 + BVH4 nodes, `activeEdges`, `surfaceFlags`, `materialSlotId`, optional UV0) |
 | `8 + N` | 8 B | `Hasher64` integrity checksum over bytes `[0 .. 8+N)` |
 
@@ -19,7 +19,8 @@ Negative zero (`-0.0f`) is canonicalized to `+0.0f` during serialization so cook
 | --- | --- |
 | `1` | Y up, metres (Cyphys 0.1). Refused (`UnsupportedVersion`): cook the asset again. |
 | `2` | Cyngine's frame and unit (+X forward, +Y right, +Z up, 1 unit = 1 cm). BVH8 of a `TriangleMesh` with float bounds. Still read. |
-| `3` | As version 2, with the BVH8 of a `TriangleMesh` quantised. Written by `serializeShape`. |
+| `3` | As version 2, with the BVH8 of a `TriangleMesh` quantised. Written by `serializeShape` for every shape that does not need version 4: its files are the same as before, and builds that stop at version 3 read them. |
+| `4` | As version 3, with the materials and the holes of the cells of a `HeightField`. Written when a height field in the shape has some. |
 
 ### BVH8 of a `TriangleMesh`
 
@@ -44,6 +45,11 @@ max x, y, z) and `childRef`: 228 bytes. Reading it builds the quantised nodes.
 The BVH4 follows in both versions: node count, then per node `childCount` and four slots of six float bounds and
 `childRef`.
 
+### Cells of a `HeightField`
+
+Version 4, after the samples: a count (`u32`), `0` or `(width - 1) * (height - 1)`, then one `u16` per cell, row by row
+(`iy * (width - 1) + ix`): its material slot, or `0xFFFF` for a hole (`HeightFieldShape::kHole`).
+
 ### Decoder hardening
 
 `deserializeShape` treats every blob as untrusted. It is `noexcept`: allocation failure is reported as
@@ -64,7 +70,7 @@ The BVH4 follows in both versions: node count, then per node `childCount` and fo
     and depth `<= kMaxBvh8Depth` (18) / `kMaxBvh4Depth` (42); finite child bounds where they are floats (BVH4,
     BVH8 of version 2); for the quantised BVH8 a finite grid origin, grid exponents in `-40 .. 40`, a zero
     padding byte and no child after an unused slot (any stored box is then valid);
-  - `HeightField`: `width, height >= 2`, `sampleCount == width * height`, finite positive cell sizes, finite samples.
+  - `HeightField`: `width, height >= 2`, `sampleCount == width * height`, finite positive cell sizes, finite samples, and as many cell materials as cells, or none.
 
 ### Cooked BVH guarantees
 

@@ -5,7 +5,7 @@ description: Choisir personnages, véhicules, articulations, tissus et fragmenta
 section: Manuel
 order: 60
 parent: simulation
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Articulations et ragdolls {#joints}
@@ -16,7 +16,7 @@ sourceRevision: 1
 
 ## Personnage et véhicule {#controllers}
 
-`CharacterController` est un contrôleur de capsule virtuelle. Configurez rayon, demi-hauteur, pente maximale, hauteur de marche et force de poussée, puis appelez `update(desiredVelocity, dt)` dans la boucle à pas fixe. Consultez `groundState`, `groundNormal` et `groundBodyId` pour la locomotion. Gardez le monde référencé vivant.
+`CharacterController` est un contrôleur de capsule virtuelle. Configurez rayon, demi-hauteur, pente maximale, hauteur de marche et force de poussée, puis appelez `update(desiredVelocity, dt)` dans la boucle à pas fixe. Consultez `groundState`, `groundNormal` et `groundBodyId` pour la locomotion, et `groundMaterialSlot` pour les bruits de pas. Gardez le monde référencé vivant.
 
 `VehicleController` utilise un châssis, des descriptions de roues et `VehicleInput`. Appelez `update(input, dt)` de façon cohérente avec le pas du monde. Lisez contacts des roues, régime moteur, rapport et vitesse avant pour la présentation. Suspension, pneus et antiroulis sont des fonctions physiques ; aucun rendu de véhicule n'est inclus.
 

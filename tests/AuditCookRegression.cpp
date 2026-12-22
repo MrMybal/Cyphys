@@ -173,7 +173,7 @@ void testCodecHostileInputs() {
             b.f32(50.0f);
             return b.finish();
         };
-        CHECK(cook::kCyphysFormatVersion == 3u && cook::kCyphysOldestReadableVersion == 2u);
+        CHECK(cook::kCyphysFormatVersion == 4u && cook::kCyphysOldestReadableVersion == 2u);
         CHECK(cook::deserializeShape(sphereFile(2u)).ok()); // version 2 is still read
         const auto v1 = cook::deserializeShape(sphereFile(1u));
         CHECK(!v1.ok() && v1.status.code == StatusCode::UnsupportedVersion);
@@ -402,10 +402,10 @@ void testVersion2MeshStillRead() {
     CHECK(mesh.raycastBruteForceLocal({80.0f, 80.0f, 200.0f}, {0, 0, -1}, 500.0f, ref));
     CHECK(hit.subIndex == 1u && hit.t == ref.t);
 
-    // Written back as the current version, with the same tree.
+    // Written back with the quantised tree of version 3, which is all it needs, and the same one.
     std::vector<uint8_t> bytes;
     CHECK(cook::serializeShape(mesh, bytes).ok());
-    CHECK(bytes.size() > 8 && bytes[4] == cook::kCyphysFormatVersion);
+    CHECK(bytes.size() > 8 && bytes[4] == 3u);
     const auto again = cook::deserializeShape(bytes);
     CHECK(again.ok());
     if (!again.ok()) return;
@@ -422,6 +422,68 @@ void testVersion2MeshStillRead() {
     patchU32(future, 4, cook::kCyphysFormatVersion + 1u);
     const auto bad = cook::deserializeShape(reseal(future));
     CHECK(!bad.ok() && bad.status.code == StatusCode::UnsupportedVersion);
+}
+
+// ---------------------------------------------------------------------------
+// Materials and holes of a height field (version 4)
+// ---------------------------------------------------------------------------
+
+void testHeightFieldMaterials() {
+    using cyphys::HeightFieldShape;
+    const std::vector<float> heights{0, 10, 20, 30, 5, 15, 25, 35, 0, 0, 0, 1};
+    const std::vector<uint16_t> cells{3, HeightFieldShape::kHole, 0, 65534, 7, 7};
+    const auto plain = std::make_shared<HeightFieldShape>(4u, 3u, 50.0f, 80.0f, heights);
+    const auto field = std::make_shared<HeightFieldShape>(4u, 3u, 50.0f, 80.0f, heights, cells);
+    const auto inside = [](const std::shared_ptr<HeightFieldShape>& child) {
+        std::vector<cyphys::SubShape> children(2);
+        children[0].shape = std::make_shared<cyphys::SphereShape>(25.0f);
+        children[1].shape = child;
+        return std::make_shared<cyphys::CompoundShape>(std::move(children));
+    };
+
+    // Only a shape that has them needs version 4: the other files do not change, and older builds read them.
+    std::vector<uint8_t> bytes;
+    CHECK(cook::serializeShape(*plain, bytes).ok() && bytes[4] == 3u);
+    CHECK(cook::serializeShape(*inside(plain), bytes).ok() && bytes[4] == 3u);
+
+    CHECK(cook::serializeShape(*inside(field), bytes).ok() && bytes[4] == 4u);
+    auto read = cook::deserializeShape(bytes);
+    CHECK(read.ok());
+    if (read.ok()) {
+        const auto& children = static_cast<const cyphys::CompoundShape&>(*read.value).children();
+        CHECK(static_cast<const HeightFieldShape&>(*children[1].shape).cellMaterials() == cells);
+    }
+
+    CHECK(cook::serializeShape(*field, bytes).ok() && bytes[4] == 4u);
+    read = cook::deserializeShape(bytes);
+    CHECK(read.ok());
+    if (!read.ok()) return;
+    const auto& back = static_cast<const HeightFieldShape&>(*read.value);
+    CHECK(back.samples() == heights && back.cellMaterials() == cells && back.hasHoles());
+    CHECK(back.localBounds().upper == field->localBounds().upper);
+    std::vector<uint8_t> again;
+    CHECK(cook::serializeShape(back, again).ok() && again == bytes);
+
+    // One without materials is read from a version 4 file too (a terrain beside another one).
+    Blob b;
+    b.header();
+    b.shapeHeader(cyphys::ShapeType::HeightField);
+    b.u32(2); b.u32(2); b.f32(100); b.f32(100); b.u32(4);
+    for (int i = 0; i < 4; ++i) b.f32(1);
+    b.u32(0);
+    CHECK(cook::deserializeShape(b.finish()).ok());
+
+    // The count is that of the cells, or none.
+    const size_t countAt = bytes.size() - 8 - 2 * cells.size() - 4;
+    for (const uint32_t count : {1u, 5u, 7u, 0xFFFFFFFFu}) {
+        auto bad = bytes;
+        patchU32(bad, countAt, count);
+        CHECK(isCorrupt(reseal(bad)));
+    }
+    for (size_t size = 16; size < bytes.size(); ++size) {
+        std::vector<uint8_t> cut(bytes.begin(), bytes.begin() + static_cast<ptrdiff_t>(size));
+        CHECK(isCorrupt(reseal(cut)));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -741,6 +803,7 @@ void testDecomposition() {
 int main() {
     testCodecHostileInputs();
     testVersion2MeshStillRead();
+    testHeightFieldMaterials();
     testBvhDepthBound();
     testSmallHullMassProps();
     testHullClosure();

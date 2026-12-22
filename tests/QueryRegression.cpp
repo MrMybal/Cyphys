@@ -273,6 +273,141 @@ void sweepsMissNothing() {
     CHECK(differentField == 0);
 }
 
+/// A3: the cells of a height field have materials, and some are holes. It is then the same ground as a mesh without the
+/// triangles of the holes, for rays, sweeps and overlaps.
+void terrainWithHoles() {
+    using cyphys::HeightFieldShape;
+    constexpr int kCells = 40;
+    constexpr float kCell = 50.0f;
+    Random random(11);
+    std::vector<float> heights;
+    std::vector<uint16_t> materials;
+    cyphys::cook::MeshInput mesh;
+    for (int y = 0; y <= kCells; ++y) {
+        for (int x = 0; x <= kCells; ++x) {
+            heights.push_back(groundHeight(x, y));
+            mesh.vertices.push_back({static_cast<float>(x) * kCell, static_cast<float>(y) * kCell, heights.back()});
+        }
+    }
+    for (int y = 0; y < kCells; ++y) {
+        for (int x = 0; x < kCells; ++x) {
+            // A wide pit, holes of one cell here and there, and the first and the last cells of the grid.
+            const bool pit = x >= 12 && x < 18 && y >= 20 && y < 29;
+            const bool corner = (x == 0 && y == 0) || (x == kCells - 1 && y == kCells - 1);
+            const bool hole = pit || corner || random.between(0, 1) < 0.15;
+            materials.push_back(hole ? HeightFieldShape::kHole : static_cast<uint16_t>(1 + (x * 5 + y * 3) % 9));
+            if (hole) continue;
+            const uint32_t row = kCells + 1;
+            const uint32_t a = static_cast<uint32_t>(y) * row + static_cast<uint32_t>(x);
+            for (const uint32_t i : {a, a + 1, a + row, a + row, a + 1, a + row + 1}) {
+                mesh.indices.push_back(i);
+            }
+            mesh.triangleMaterialSlots.insert(mesh.triangleMaterialSlots.end(), 2, materials.back());
+        }
+    }
+    // What some tools write where there is no ground, in the middle of the pit: it must not show in the bounds.
+    heights[24 * (kCells + 1) + 15] = -1.0e30f;
+
+    const auto field = std::make_shared<HeightFieldShape>(kCells + 1u, kCells + 1u, kCell, kCell, heights, materials);
+    const auto same = cyphys::cook::cookTriangleMesh(mesh);
+    CHECK(same.ok() && field->hasHoles());
+    CHECK(field->localBounds().lower.z > -100.0f);
+    CHECK(field->materialAt(15.0f * kCell, 24.0f * kCell) == HeightFieldShape::kHole);
+    CHECK(field->materialAt(-1.0f, 100.0f) == HeightFieldShape::kHole);
+    for (int i = 0; i < 200; ++i) {
+        const int x = static_cast<int>(random.between(0, kCells));
+        const int y = static_cast<int>(random.between(0, kCells));
+        CHECK(field->materialAt((static_cast<float>(x) + 0.5f) * kCell, (static_cast<float>(y) + 0.1f) * kCell) == materials[static_cast<size_t>(y * kCells + x)]);
+    }
+
+    const Quat turn = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{1, -2, 5}), 0.6f);
+    const DVec3 place{-1200.0, 350.0, 80.0};
+    PhysicsWorld fields;
+    PhysicsWorld meshes;
+    (void)addStatic(fields, field, place, turn);
+    (void)addStatic(meshes, same.value, place, turn);
+    const ShapePtr shapes[] = {
+        std::make_shared<cyphys::SphereShape>(10.0f),
+        std::make_shared<cyphys::CapsuleShape>(8.0f, 40.0f),
+        std::make_shared<cyphys::BoxShape>(Vec3{30.0f, 15.0f, 5.0f}),
+    };
+    int hits[3] = {};
+    int different[3] = {};
+    std::vector<cyphys::OverlapHit> overlapA;
+    std::vector<cyphys::OverlapHit> overlapB;
+    for (int i = 0; i < 12000; ++i) {
+        const auto inGround = [&](double low, double high) {
+            return DVec3(cyskalyr::rotate(turn, Vec3{static_cast<float>(random.between(-100, 2100)), static_cast<float>(random.between(-100, 2100)),
+                                                     static_cast<float>(random.between(low, high))})) + place;
+        };
+        cyskalyr::WorldRigidTransform from;
+        from.translation = inGround(-60, 200);
+        from.rotation = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{1, static_cast<float>(random.between(-1, 1)), 0.3f}), static_cast<float>(random.between(-3, 3)));
+        Vec3 way = cyskalyr::rotate(turn, Vec3{0.0f, 0.0f, -1.0f}); // straight down
+        if (i % 3 != 0) way = cyskalyr::normalize(Vec3(inGround(-60, 200) - from.translation));
+        const float length = static_cast<float>(random.between(1, 2500));
+
+        cyphys::RaycastHit rayA, rayB;
+        const bool hitA = fields.queries().raycast(from.translation, way, length, anyShape(), rayA);
+        const bool hitB = meshes.queries().raycast(from.translation, way, length, anyShape(), rayB);
+        hits[0] += hitA ? 1 : 0;
+        different[0] += (hitA != hitB || (hitA && (std::fabs(rayA.distance - rayB.distance) > 0.02f || rayA.materialSlotId != rayB.materialSlotId))) ? 1 : 0;
+        if (hitA) CHECK(rayA.materialSlotId == field->triangleMaterial(rayA.subIndex));
+
+        const Shape& shape = *shapes[i % 3];
+        cyphys::ShapeCastHit castA, castB;
+        const bool metA = fields.queries().shapeCast(shape, from, way, length, anyShape(), castA);
+        const bool metB = meshes.queries().shapeCast(shape, from, way, length, anyShape(), castB);
+        hits[1] += metA ? 1 : 0;
+        different[1] += (metA != metB || (metA && std::fabs(castA.fraction - castB.fraction) * length > 0.02f)) ? 1 : 0;
+        if (metA) CHECK(castA.materialSlotId == field->triangleMaterial(castA.subIndex) && castA.materialSlotId != HeightFieldShape::kHole);
+        if (metB) CHECK(castB.materialSlotId != 0);
+
+        fields.queries().overlap(shape, from, anyShape(), overlapA);
+        meshes.queries().overlap(shape, from, anyShape(), overlapB);
+        hits[2] += overlapA.empty() ? 0 : 1;
+        different[2] += overlapA.size() != overlapB.size() ? 1 : 0;
+    }
+    // Two triangles of different materials may be hit along the edge they share.
+    CHECK(hits[0] > 4000 && different[0] <= 3);
+    CHECK(hits[1] > 4000 && different[1] == 0);
+    CHECK(hits[2] > 1000 && different[2] == 0);
+
+    // The walk of a ray along the cells against every triangle in turn.
+    for (int i = 0; i < 3000; ++i) {
+        const auto point = [&] {
+            return Vec3{static_cast<float>(random.between(-100, 2100)), static_cast<float>(random.between(-100, 2100)), static_cast<float>(random.between(-60, 200))};
+        };
+        const Vec3 from = point();
+        const Vec3 way = cyskalyr::normalize(point() - from);
+        cyphys::LocalRayHit a, b;
+        const bool hitA = field->raycastLocal(from, way, 4000.0f, a);
+        const bool hitB = field->raycastBruteForceLocal(from, way, 4000.0f, b);
+        CHECK(hitA == hitB && (!hitA || (a.t == b.t && a.subIndex == b.subIndex && a.materialSlotId == b.materialSlotId)));
+    }
+
+    // On flat ground no edge is active but around the holes and the terrain.
+    std::vector<uint16_t> one(9, 0);
+    one[4] = HeightFieldShape::kHole;
+    const HeightFieldShape flat(4u, 4u, kCell, kCell, std::vector<float>(16, 0.0f), one);
+    CHECK((flat.cellTriangle(1, 0, 1).activeEdges & 4u) != 0); // the edge of the hole
+    CHECK((flat.cellTriangle(0, 1, 1).activeEdges & 2u) != 0);
+    CHECK((flat.cellTriangle(2, 1, 0).activeEdges & 4u) != 0);
+    CHECK((flat.cellTriangle(1, 2, 0).activeEdges & 1u) != 0);
+    CHECK(flat.cellTriangle(1, 0, 0).activeEdges == 1u); // the edge of the terrain
+    CHECK(flat.cellTriangle(2, 2, 0).activeEdges == 0u);
+    int triangles = 0;
+    flat.queryTrianglesLocal(flat.localBounds(), [&](const cyphys::HeightFieldTriangle&) { ++triangles; });
+    CHECK(triangles == 16);
+
+    // Nothing but holes, and a list of the wrong size: nothing to touch.
+    const HeightFieldShape nothing(3u, 3u, kCell, kCell, std::vector<float>(9, 5.0f), std::vector<uint16_t>(4, HeightFieldShape::kHole));
+    const HeightFieldShape wrong(3u, 3u, kCell, kCell, std::vector<float>(9, 5.0f), std::vector<uint16_t>(9, 1));
+    cyphys::LocalRayHit hit;
+    CHECK(!nothing.raycastLocal({20, 30, 100}, {0, 0, -1}, 200.0f, hit));
+    CHECK(!wrong.raycastLocal({20, 30, 100}, {0, 0, -1}, 200.0f, hit) && wrong.gridWidth() == 0);
+}
+
 /// O1: a long sweep costs what lies along it. Across the diagonal of a level it looked at all of its triangles, fifty
 /// times the work of the same sweep along an axis.
 void longSweepsStayCheap() {
@@ -479,6 +614,7 @@ int main() {
     compoundsOfManyChildren();
     standOnManyChildren();
     sweepsMissNothing();
+    terrainWithHoles();
     longSweepsStayCheap();
     longShots();
     raysOnSeams();

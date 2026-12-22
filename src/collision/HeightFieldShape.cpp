@@ -75,32 +75,57 @@ HeightFieldShape::HeightFieldShape(
     uint32_t height,
     float cellSizeX,
     float cellSizeY,
-    std::vector<float> samples)
+    std::vector<float> samples,
+    std::vector<uint16_t> cellMaterials)
     : width_(width),
       height_(height),
       cellSizeX_((cyskalyr::max)(cellSizeX, 1e-2f)),
       cellSizeY_((cyskalyr::max)(cellSizeY, 1e-2f)),
-      samples_(std::move(samples)) {
+      samples_(std::move(samples)),
+      cellMaterials_(std::move(cellMaterials)) {
     flags_ = ShapeFlag_ComplexCollision | ShapeFlag_VisibilityCollision;
-    if (width_ >= 2 && height_ >= 2 && samples_.size() >= static_cast<size_t>(width_) * height_) {
-        float minH = std::numeric_limits<float>::max();
-        float maxH = -std::numeric_limits<float>::max();
-        for (size_t i = 0; i < static_cast<size_t>(width_) * height_; ++i) {
-            minH = (cyskalyr::min)(minH, samples_[i]);
-            maxH = (cyskalyr::max)(maxH, samples_[i]);
-        }
-        bounds_.lower = {0.0f, 0.0f, minH};
-        bounds_.upper = {
-            static_cast<float>(width_ - 1) * cellSizeX_,
-            static_cast<float>(height_ - 1) * cellSizeY_,
-            maxH,
-        };
+    if (width_ >= 2 && height_ >= 2 && samples_.size() >= static_cast<size_t>(width_) * height_
+        && (cellMaterials_.empty() || cellMaterials_.size() == static_cast<size_t>(width_ - 1) * (height_ - 1))) {
+        hasHoles_ = std::find(cellMaterials_.begin(), cellMaterials_.end(), kHole) != cellMaterials_.end();
+        computeBounds();
     } else {
         // Not a usable grid: queries must treat it as empty.
         width_ = 0;
         height_ = 0;
+        cellMaterials_.clear();
         bounds_ = cyskalyr::Aabb::fromCenterExtents(cyskalyr::Vec3::zero(), {1.0f, 1.0f, 1.0f});
     }
+}
+
+void HeightFieldShape::computeBounds() {
+    float minH = std::numeric_limits<float>::max();
+    float maxH = -std::numeric_limits<float>::max();
+    if (!hasHoles_) {
+        for (size_t i = 0; i < static_cast<size_t>(width_) * height_; ++i) {
+            minH = (cyskalyr::min)(minH, samples_[i]);
+            maxH = (cyskalyr::max)(maxH, samples_[i]);
+        }
+    } else {
+        // The samples in the middle of a hole may be anything: some tools mark a hole with a huge height.
+        for (uint32_t iy = 0; iy + 1 < height_; ++iy) {
+            for (uint32_t ix = 0; ix + 1 < width_; ++ix) {
+                if (isHole(ix, iy)) continue;
+                for (const float h : {sampleAt(ix, iy), sampleAt(ix + 1, iy), sampleAt(ix, iy + 1), sampleAt(ix + 1, iy + 1)}) {
+                    minH = (cyskalyr::min)(minH, h);
+                    maxH = (cyskalyr::max)(maxH, h);
+                }
+            }
+        }
+        if (minH > maxH) {
+            minH = maxH = 0.0f; // nothing but holes
+        }
+    }
+    bounds_.lower = {0.0f, 0.0f, minH};
+    bounds_.upper = {
+        static_cast<float>(width_ - 1) * cellSizeX_,
+        static_cast<float>(height_ - 1) * cellSizeY_,
+        maxH,
+    };
 }
 
 float HeightFieldShape::sampleAt(uint32_t ix, uint32_t iy) const noexcept {
@@ -135,6 +160,16 @@ float HeightFieldShape::interpolateHeight(float x, float y) const noexcept {
     return h11 + (1.0f - ty) * (h10 - h11) + (1.0f - tx) * (h01 - h11);
 }
 
+uint16_t HeightFieldShape::materialAt(float x, float y) const noexcept {
+    const float fx = x / cellSizeX_;
+    const float fy = y / cellSizeY_;
+    if (width_ < 2 || height_ < 2 || !(fx >= 0.0f && fx <= static_cast<float>(width_ - 1))
+        || !(fy >= 0.0f && fy <= static_cast<float>(height_ - 1))) {
+        return kHole;
+    }
+    return cellMaterial((std::min)(static_cast<uint32_t>(fx), width_ - 2), (std::min)(static_cast<uint32_t>(fy), height_ - 2));
+}
+
 MassProperties HeightFieldShape::computeMassProperties(float density) const noexcept {
     const cyskalyr::Vec3 e = bounds_.extents();
     const float vol = (cyskalyr::max)(8.0f * e.x * e.y * e.z, 1.0f); // cm^3
@@ -154,7 +189,7 @@ cyskalyr::Vec3 HeightFieldShape::gridPoint(int64_t ix, int64_t iy) const noexcep
 // cross(v1 - v0, v2 - v0) points up (+Z), clockwise seen from above.
 // For each local edge we look up the opposite vertex of the neighbouring triangle; the edge is active only
 // when that vertex lies strictly behind this triangle's plane (convex ridge). Border edges stay active so a
-// body sliding off the terrain edge never meets an invisible extension of the last triangle.
+// body sliding off the terrain edge never meets an invisible extension of the last triangle; so do those of a hole.
 uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t which) const noexcept {
     const int64_t x = ix;
     const int64_t y = iy;
@@ -168,11 +203,11 @@ uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t 
         v[0] = gridPoint(x, y);
         v[1] = gridPoint(x + 1, y);
         v[2] = gridPoint(x, y + 1);
-        hasNeighbor[0] = (y >= 1);          // edge y = iy: cell (ix, iy-1).T1
+        hasNeighbor[0] = (y >= 1) && !isHole(ix, iy - 1); // edge y = iy: cell (ix, iy-1).T1
         opp[0][0] = x + 1; opp[0][1] = y - 1;
         hasNeighbor[1] = true;              // diagonal: same cell T1
         opp[1][0] = x + 1; opp[1][1] = y + 1;
-        hasNeighbor[2] = (x >= 1);          // edge x = ix: cell (ix-1, iy).T1
+        hasNeighbor[2] = (x >= 1) && !isHole(ix - 1, iy); // edge x = ix: cell (ix-1, iy).T1
         opp[2][0] = x - 1; opp[2][1] = y + 1;
     } else {
         v[0] = gridPoint(x, y + 1);
@@ -180,9 +215,9 @@ uint8_t HeightFieldShape::computeActiveEdges(uint32_t ix, uint32_t iy, uint32_t 
         v[2] = gridPoint(x + 1, y + 1);
         hasNeighbor[0] = true;              // diagonal: same cell T0
         opp[0][0] = x; opp[0][1] = y;
-        hasNeighbor[1] = (x + 2 <= lastX);  // edge x = ix+1: cell (ix+1, iy).T0
+        hasNeighbor[1] = (x + 2 <= lastX) && !isHole(ix + 1, iy); // edge x = ix+1: cell (ix+1, iy).T0
         opp[1][0] = x + 2; opp[1][1] = y;
-        hasNeighbor[2] = (y + 2 <= lastY);  // edge y = iy+1: cell (ix, iy+1).T0
+        hasNeighbor[2] = (y + 2 <= lastY) && !isHole(ix, iy + 1); // edge y = iy+1: cell (ix, iy+1).T0
         opp[2][0] = x; opp[2][1] = y + 2;
     }
 
@@ -230,6 +265,7 @@ void HeightFieldShape::queryAabbLocal(
     }
     for (int32_t iy = minY; iy <= maxY; ++iy) {
         for (int32_t ix = minX; ix <= maxX; ++ix) {
+            if (isHole(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy))) continue;
             const cyskalyr::Vec3 p00 = gridPoint(ix, iy);
             const cyskalyr::Vec3 p10 = gridPoint(ix + 1, iy);
             const cyskalyr::Vec3 p01 = gridPoint(ix, iy + 1);
@@ -303,6 +339,7 @@ void HeightFieldShape::castBoxLocal(
         for (int32_t c = minCell; c <= maxCell; ++c) {
             const int32_t ix = (along == 0) ? row : c;
             const int32_t iy = (along == 0) ? c : row;
+            if (isHole(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy))) continue;
             const cyskalyr::Vec3 p00 = gridPoint(ix, iy);
             const cyskalyr::Vec3 p10 = gridPoint(ix + 1, iy);
             const cyskalyr::Vec3 p01 = gridPoint(ix, iy + 1);
@@ -333,6 +370,7 @@ void HeightFieldShape::queryTrianglesLocal(
     }
     for (int32_t iy = minY; iy <= maxY; ++iy) {
         for (int32_t ix = minX; ix <= maxX; ++ix) {
+            if (isHole(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy))) continue;
             callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), 0u));
             callback(cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), 1u));
         }
@@ -352,6 +390,7 @@ bool HeightFieldShape::raycastBruteForceLocal(
     LocalRayHit best{};
     for (uint32_t iy = 0; iy + 1 < height_; ++iy) {
         for (uint32_t ix = 0; ix + 1 < width_; ++ix) {
+            if (isHole(ix, iy)) continue;
             for (uint32_t w = 0; w < 2; ++w) {
                 const HeightFieldTriangle tri = cellTriangle(ix, iy, w);
                 float t = 0.0f;
@@ -362,7 +401,7 @@ bool HeightFieldShape::raycastBruteForceLocal(
                         best.t = t;
                         best.normal = n;
                         best.subIndex = tri.triId;
-                        best.materialSlotId = 0;
+                        best.materialSlotId = triangleMaterial(tri.triId);
                         hit = true;
                     }
                 }
@@ -439,7 +478,8 @@ bool HeightFieldShape::raycastLocal(
         const float tExitY = nextBoundaryT(iy, stepY, cellSizeY_, origin.y, dir.y);
         const float cellExit = (cyskalyr::min)(tExitX, tExitY);
 
-        for (uint32_t w = 0; w < 2; ++w) {
+        const bool hole = isHole(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy));
+        for (uint32_t w = 0; w < 2 && !hole; ++w) {
             const HeightFieldTriangle tri = cellTriangle(static_cast<uint32_t>(ix), static_cast<uint32_t>(iy), w);
             float t = 0.0f;
             cyskalyr::Vec3 n = cyskalyr::Vec3::unitZ();
@@ -449,7 +489,7 @@ bool HeightFieldShape::raycastLocal(
                     best.t = t;
                     best.normal = n;
                     best.subIndex = tri.triId;
-                    best.materialSlotId = 0;
+                    best.materialSlotId = triangleMaterial(tri.triId);
                     hit = true;
                 }
             }

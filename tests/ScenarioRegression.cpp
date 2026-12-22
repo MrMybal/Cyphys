@@ -1340,6 +1340,114 @@ void footbridge() {
     }
 }
 
+/// A terrain with a pit 4 m wide over a cellar: what is on the ground stays there, what comes over the pit falls in it,
+/// and what is in the cellar is not taken for something sunk in the ground.
+void terrainWithPit() {
+    using cyphys::HeightFieldShape;
+    constexpr uint32_t kCells = 20; // of 1 m
+    constexpr uint16_t kGrass = 3;
+    constexpr uint16_t kGravel = 8;
+    std::vector<uint16_t> cells(kCells * kCells, kGrass);
+    for (uint32_t y = 0; y < kCells; ++y) {
+        for (uint32_t x = 0; x < kCells; ++x) {
+            if (x >= 8 && x < 12 && y >= 8 && y < 12) {
+                cells[y * kCells + x] = HeightFieldShape::kHole;
+            } else if (x >= 12) {
+                cells[y * kCells + x] = kGravel;
+            }
+        }
+    }
+    const ShapePtr terrain = std::make_shared<HeightFieldShape>(kCells + 1, kCells + 1, 100.0f, 100.0f, std::vector<float>((kCells + 1) * (kCells + 1), 0.0f), cells);
+    const auto addGround = [&](PhysicsWorld& world) {
+        BodyDesc d = bodyDesc(MotionType::Static, terrain, at(-1000, -1000, 0));
+        d.material.friction = 0.5f;
+        (void)world.createBody(d);
+        (void)add(world, MotionType::Static, box(1000, 1000, 10), at(0, 0, -410)); // the floor of the cellar, at -400
+    };
+    {
+        PhysicsWorld world(config());
+        addGround(world);
+        const ShapePtr shapes[] = {
+            box(25, 25, 25),
+            std::make_shared<cyphys::SphereShape>(25.0f),
+            std::make_shared<cyphys::CylinderShape>(25.0f, 25.0f),
+            hullBox({-25, -25, -25}, {25, 25, 25}),
+        };
+        std::vector<BodyId> over;
+        std::vector<BodyId> beside;
+        std::vector<BodyId> inside;
+        for (int i = 0; i < 4; ++i) {
+            over.push_back(add(world, MotionType::Dynamic, shapes[i], at(-120 + 80 * i, 10, 60), 20.0f));
+            beside.push_back(add(world, MotionType::Dynamic, shapes[i], at(-230, -120 + 80 * i, 25.5), 20.0f)); // 30 cm from the edge
+            inside.push_back(add(world, MotionType::Dynamic, shapes[i], at(400 + 80 * i, 10, -374), 20.0f)); // under the grass
+        }
+        const BodyId cover = add(world, MotionType::Dynamic, box(230, 60, 5), at(0, 300, 5.5), 60.0f); // beside the pit
+        const BodyId bridge = add(world, MotionType::Dynamic, box(230, 15, 5), at(0, -180, 5.5), 60.0f); // across it
+        run(world, 240);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(std::abs(height(world, over[static_cast<size_t>(i)]) + 375.0) < 0.5);
+            CHECK(std::abs(height(world, beside[static_cast<size_t>(i)]) - 25.0) < 0.5);
+            CHECK(std::abs(height(world, inside[static_cast<size_t>(i)]) + 375.0) < 0.5);
+        }
+        CHECK(std::abs(height(world, cover) - 5.0) < 0.5);
+        CHECK(std::abs(height(world, bridge) - 5.0) < 0.5);
+    }
+    {
+        // A crate slides past the pit, its side 5 cm from it, without catching the edge.
+        PhysicsWorld world(config());
+        addGround(world);
+        BodyDesc d = bodyDesc(MotionType::Dynamic, box(25, 25, 25), at(-600, -230, 25), 20.0f);
+        d.material.friction = 0.0f;
+        d.linearDamping = 0.0f;
+        d.linearVelocity = {600, 0, 0};
+        const BodyId crate = world.createBody(d);
+        run(world, 120);
+        CHECK(std::abs(world.getBodyTransform(crate).translation.x - 600.0) < 2.0);
+        CHECK(std::abs(world.getBodyTransform(crate).translation.y + 230.0) < 0.5);
+        CHECK(std::abs(height(world, crate) - 25.0) < 0.2);
+    }
+    {
+        // Somebody walks on the grass, then on the gravel, and into the pit.
+        PhysicsWorld world(config());
+        addGround(world);
+        cyphys::CharacterController walker(world, {-300, 500, 110});
+        const auto walk = [&](const Vec3& velocity, int steps) {
+            for (int i = 0; i < steps; ++i) {
+                walker.update(velocity, kDt);
+                world.step(kDt);
+            }
+        };
+        walk({0, 0, 0}, 60);
+        CHECK(walker.isGrounded() && walker.groundMaterialSlot() == kGrass);
+        walk({300, 0, 0}, 60);
+        CHECK(walker.isGrounded() && walker.groundMaterialSlot() == kGrass);
+        walk({300, 0, 0}, 120);
+        CHECK(walker.isGrounded() && walker.groundMaterialSlot() == kGravel);
+        const double standing = walker.position().z;
+        walk({-300, -300, 0}, 90);
+        walk({0, 0, 0}, 120);
+        CHECK(walker.isGrounded() && std::abs(walker.position().z - standing + 400.0) < 1.0);
+        CHECK(walker.groundMaterialSlot() == 0); // the floor is a box
+    }
+    {
+        // A cloth falls through the pit, another lands on the grass, and one hangs in the cellar.
+        PhysicsWorld world(config());
+        addGround(world);
+        struct Cloth { cyskalyr::DVec3 corner; double end; };
+        for (const Cloth& c : {Cloth{{-40, -40, 50}, -400}, Cloth{{-640, -40, 50}, 0}, Cloth{{560, -40, -300}, -400}}) {
+            cyphys::XpbdSoftBody cloth(c.corner);
+            cloth.buildClothGrid(9, 9, 10.0f, 0.05f, 0.0f, 1e-4f, false);
+            for (int i = 0; i < 120; ++i) {
+                cloth.step(world, kDt);
+                world.step(kDt);
+            }
+            for (size_t i = 0; i < cloth.particles().size(); ++i) {
+                CHECK(std::abs(cloth.particleWorldPosition(i).z - c.end - 4.0) < 2.0); // it is 4 cm thick
+            }
+        }
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -1363,6 +1471,7 @@ const Scenario kScenarios[] = {
     {"crates on a lift and a turntable", crateOnLiftAndTurntable},
     {"bowl of objects", bowlOfObjects},
     {"footbridge", footbridge},
+    {"terrain with a pit", terrainWithPit},
     {"ball against a kerb", ballAgainstKerb},
     {"fall along a platform", fallAlongPlatform},
     {"standing drums", standingDrums},

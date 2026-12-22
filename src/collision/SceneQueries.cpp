@@ -194,6 +194,7 @@ struct SweepState {
     cyskalyr::Vec3 normal = cyskalyr::Vec3::unitZ();
     uint32_t subIndex = 0;
     uint32_t childIndex = kNoChild;
+    uint16_t materialSlotId = 0;
 };
 
 // Returns true and the TOI (<= maxT) of the convex cast shape against one convex target proxy.
@@ -245,7 +246,7 @@ bool advanceConvex(const SweepState& s, const GjkConvex& target, float maxT, flo
     return false;
 }
 
-void offerHit(SweepState& s, float t, const cyskalyr::Vec3& p, const cyskalyr::Vec3& n, uint32_t sub, uint32_t child) {
+void offerHit(SweepState& s, float t, const cyskalyr::Vec3& p, const cyskalyr::Vec3& n, uint32_t sub, uint32_t child, uint16_t material) {
     if (!s.hit || t < s.bestT || (t == s.bestT && (child < s.childIndex || (child == s.childIndex && sub < s.subIndex)))) {
         s.hit = true;
         s.bestT = t;
@@ -253,6 +254,7 @@ void offerHit(SweepState& s, float t, const cyskalyr::Vec3& p, const cyskalyr::V
         s.normal = n;
         s.subIndex = sub;
         s.childIndex = child;
+        s.materialSlotId = material;
     }
 }
 
@@ -268,7 +270,7 @@ struct LocalSweep {
 };
 
 void sweepAgainstTriangle(SweepState& s, const cyskalyr::RigidTransform& targetTf, const cyskalyr::Vec3& a,
-                          const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t triIdx, uint32_t childIndex) {
+                          const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t triIdx, uint32_t childIndex, uint16_t material) {
     const cyskalyr::Vec3 w[3] = {
         cyskalyr::transformPoint(targetTf, a),
         cyskalyr::transformPoint(targetTf, b),
@@ -277,7 +279,7 @@ void sweepAgainstTriangle(SweepState& s, const cyskalyr::RigidTransform& targetT
     float t = 0.0f;
     cyskalyr::Vec3 p{}, n{};
     if (advanceConvex(s, GjkConvex::fromPoints(w, 3), s.bestT, t, p, n)) {
-        offerHit(s, t, p, n, triIdx, childIndex);
+        offerHit(s, t, p, n, triIdx, childIndex, material);
     }
 }
 
@@ -286,7 +288,7 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
         float t = 0.0f;
         cyskalyr::Vec3 p{}, n{};
         if (advanceConvex(s, GjkConvex::fromShapeCore(target, targetTf), s.bestT, t, p, n)) {
-            offerHit(s, t, p, n, 0u, childIndex);
+            offerHit(s, t, p, n, 0u, childIndex, 0);
         }
         return;
     }
@@ -306,7 +308,7 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
         mesh.castBoxLocal(local.box, local.displacement, s.bestT, [&](uint32_t triIdx) {
             const auto& tri = mesh.triangles()[triIdx];
             sweepAgainstTriangle(s, targetTf, mesh.vertices()[tri.i0], mesh.vertices()[tri.i1], mesh.vertices()[tri.i2],
-                                 triIdx, childIndex);
+                                 triIdx, childIndex, tri.materialSlotId);
             return s.bestT;
         });
         return;
@@ -316,7 +318,7 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
         const LocalSweep local(s, targetTf);
         hf.castBoxLocal(local.box, local.displacement, s.bestT,
                         [&](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t triIdx) {
-                            sweepAgainstTriangle(s, targetTf, a, b, c, triIdx, childIndex);
+                            sweepAgainstTriangle(s, targetTf, a, b, c, triIdx, childIndex, hf.triangleMaterial(triIdx));
                             return s.bestT;
                         });
     }
@@ -335,7 +337,8 @@ bool sweepShapeLocal(
     cyskalyr::Vec3& outPoint,
     cyskalyr::Vec3& outNormal,
     uint32_t& outSubIndex,
-    uint32_t& outChildIndex) {
+    uint32_t& outChildIndex,
+    uint16_t& outMaterial) {
     const float dispLen = cyskalyr::length(disp);
     if (dispLen <= 1e-10f) { // cm
         return false;
@@ -369,6 +372,7 @@ bool sweepShapeLocal(
     outNormal = cyskalyr::normalizeOr(s.normal, -disp * (1.0f / dispLen), 1e-6f);
     outSubIndex = s.subIndex;
     outChildIndex = s.childIndex;
+    outMaterial = s.materialSlotId;
     return true;
 }
 
@@ -666,7 +670,8 @@ bool SceneQueries::shapeCast(
         cyskalyr::Vec3 norm = cyskalyr::Vec3::unitZ();
         uint32_t sub = 0;
         uint32_t child = kNoChild;
-        if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub, child)) {
+        uint16_t material = 0;
+        if (sweepShapeLocal(castShape, localStart, disp, *targetShape, localTarget, bestFrac, frac, pt, norm, sub, child, material)) {
             if (!hit || frac < bestFrac || (frac == bestFrac && id < best.bodyId)) {
                 bestFrac = frac;
                 best.bodyId = id;
@@ -675,6 +680,7 @@ bool SceneQueries::shapeCast(
                 best.normal = norm;
                 best.subIndex = sub;
                 best.childIndex = child;
+                best.materialSlotId = material;
                 hit = true;
             }
         }
