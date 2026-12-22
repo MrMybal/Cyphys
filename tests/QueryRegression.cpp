@@ -590,6 +590,105 @@ void standOnManyChildren() {
     }
 }
 
+/// The six faces of a box, as a mesh: hollow.
+ShapePtr boxMesh(const Vec3& h) {
+    cyphys::cook::MeshInput mesh;
+    for (int i = 0; i < 8; ++i) {
+        mesh.vertices.push_back({(i & 1) != 0 ? h.x : -h.x, (i & 2) != 0 ? h.y : -h.y, (i & 4) != 0 ? h.z : -h.z});
+    }
+    mesh.indices = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+    auto result = cyphys::cook::cookTriangleMesh(mesh);
+    CHECK(result.ok());
+    return result.value;
+}
+
+/// B20: a mesh or a height field placed as an overlap query touches what its triangles touch, not what its bounds do.
+void overlapsOfMeshes() {
+    const auto touches = [](const PhysicsWorld& world, const Shape& shape, const cyskalyr::WorldRigidTransform& tf) {
+        std::vector<cyphys::OverlapHit> hits;
+        world.queries().overlap(shape, tf, anyShape(), hits);
+        return !hits.empty();
+    };
+    const Vec3 big{60, 40, 50};
+    const Vec3 small{15, 25, 20};
+    const ShapePtr solid = std::make_shared<cyphys::BoxShape>(small);
+    const ShapePtr hollow = boxMesh(small);
+    const ShapePtr query = boxMesh(big);
+    const cyphys::BoxShape solidQuery(big);
+    std::vector<cyphys::SubShape> children(2);
+    children[0].shape = std::make_shared<cyphys::SphereShape>(1.0f);
+    children[0].localTransform.translation = {0, 0, 5000};
+    children[1].shape = hollow;
+    const ShapePtr group = std::make_shared<cyphys::CompoundShape>(children);
+
+    // The targets are at the origin, one world each. The surfaces of two boxes touch when the boxes do, unless one is
+    // inside the other: what two solid boxes say, already exact, tells what to expect.
+    PhysicsWorld worlds[3];
+    (void)addStatic(worlds[0], solid, DVec3::zero());
+    (void)addStatic(worlds[1], hollow, DVec3::zero());
+    (void)addStatic(worlds[2], group, DVec3::zero());
+    Random random(20);
+    int inside = 0;
+    int apart = 0;
+    int touching = 0;
+    int wrong[3] = {};
+    for (int i = 0; i < 4000; ++i) {
+        const Quat q = cyskalyr::normalize(Quat{static_cast<float>(random.between(-1, 1)), static_cast<float>(random.between(-1, 1)),
+                                                static_cast<float>(random.between(-1, 1)), static_cast<float>(random.between(0.1, 1))});
+        const double reach = i % 2 == 0 ? 25.0 : 90.0;
+        const cyskalyr::WorldRigidTransform tf{{random.between(-reach, reach), random.between(-reach, reach), random.between(-reach, reach)}, q};
+        double margin = 1e9; // of the small box inside the big one
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 corner{(c & 1) != 0 ? small.x : -small.x, (c & 2) != 0 ? small.y : -small.y, (c & 4) != 0 ? small.z : -small.z};
+            const Vec3 p = cyskalyr::inverseRotate(q, Vec3(DVec3(corner) - tf.translation));
+            margin = (std::min)(margin, static_cast<double>((std::min)({big.x - std::abs(p.x), big.y - std::abs(p.y), big.z - std::abs(p.z)})));
+        }
+        if (std::abs(margin) < 0.01) continue; // too close to call
+        const bool contained = margin > 0.0;
+        const bool expected = touches(worlds[0], solidQuery, tf) && !contained;
+        inside += contained ? 1 : 0;
+        touching += expected ? 1 : 0;
+        apart += !contained && !expected ? 1 : 0;
+        for (int w = 0; w < 3; ++w) {
+            wrong[w] += touches(worlds[w], *query, tf) != expected ? 1 : 0;
+        }
+    }
+    CHECK(inside > 200 && apart > 200 && touching > 200);
+    CHECK(wrong[0] == 0);
+    CHECK(wrong[1] == 0);
+    CHECK(wrong[2] == 0);
+
+    // What is touched is told: the child, and a triangle of it that is there.
+    std::vector<cyphys::OverlapHit> hits;
+    worlds[2].queries().overlap(*query, {{big.x, 0, 0}, Quat::identity()}, anyShape(), hits);
+    CHECK(hits.size() == 1 && hits[0].childIndex == 1 && hits[0].subIndex < 12);
+
+    // A terrain as the query, over a ball, a hollow box and a terrain: the same answer the other way round.
+    const ShapePtr field = groundField(12, 50.0f);
+    const ShapePtr land = groundMesh(0, 0, 12, 50.0f);
+    const ShapePtr ball = std::make_shared<cyphys::SphereShape>(20.0f);
+    PhysicsWorld ground;
+    (void)addStatic(ground, field, DVec3::zero());
+    int same = 0;
+    int found = 0;
+    for (const ShapePtr& target : {ball, solid, hollow, land, field}) {
+        PhysicsWorld world;
+        (void)addStatic(world, target, DVec3::zero());
+        const bool large = target == land || target == field;
+        for (int i = 0; i < 300; ++i) {
+            const DVec3 at = large ? DVec3{random.between(-500, 500), random.between(-500, 500), random.between(-160, 160)}
+                                   : DVec3{random.between(50, 550), random.between(50, 550), random.between(-100, 130)};
+            const bool other = touches(ground, *target, {at, Quat::identity()});
+            const bool terrain = touches(world, *field, {-at, Quat::identity()});
+            const bool mesh = touches(world, *land, {-at, Quat::identity()});
+            same += other == terrain && terrain == mesh ? 1 : 0;
+            found += terrain ? 1 : 0;
+        }
+    }
+    CHECK(same == 1500);
+    CHECK(found > 300 && found < 1200);
+}
+
 /// A body that falls asleep is seen where it stopped, not where it was one step before.
 void seenWhereItFellAsleep() {
     PhysicsWorld world{cyphys::PhysicsWorldConfig{.workerThreads = 1}};
@@ -611,6 +710,7 @@ void seenWhereItFellAsleep() {
 
 int main() {
     seenWhereItFellAsleep();
+    overlapsOfMeshes();
     compoundsOfManyChildren();
     standOnManyChildren();
     sweepsMissNothing();

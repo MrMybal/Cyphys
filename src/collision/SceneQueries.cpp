@@ -84,6 +84,46 @@ bool convexOverlap(const GjkConvex& a, const GjkConvex& b) noexcept {
 /// Rounding of a box brought from one frame to another before it is tested against exact bounds, cm.
 constexpr float kOverlapMargin = 1e-2f;
 
+/// The triangles of a mesh or a height field whose bounds meet a box, everything in the frame of the shape:
+/// fn(the three corners, the index of the triangle).
+template <typename Fn>
+void trianglesIn(const Shape& shape, const cyskalyr::Aabb& box, Fn&& fn) {
+    if (shape.type() == ShapeType::TriangleMesh) {
+        const auto& mesh = static_cast<const TriangleMeshShape&>(shape);
+        mesh.queryAabbLocal(box, [&](uint32_t index) {
+            const auto& tri = mesh.triangles()[index];
+            const cyskalyr::Vec3 v[3] = {mesh.vertices()[tri.i0], mesh.vertices()[tri.i1], mesh.vertices()[tri.i2]};
+            fn(v, index);
+        });
+    } else if (shape.type() == ShapeType::HeightField) {
+        static_cast<const HeightFieldShape&>(shape).queryAabbLocal(
+            box, [&](const cyskalyr::Vec3& a, const cyskalyr::Vec3& b, const cyskalyr::Vec3& c, uint32_t index) {
+                const cyskalyr::Vec3 v[3] = {a, b, c};
+                fn(v, index);
+            });
+    }
+}
+
+bool convexTouchesTriangles(
+    const Shape& convex,
+    const cyskalyr::RigidTransform& tfC,
+    const Shape& triangles,
+    const cyskalyr::RigidTransform& tfT,
+    uint32_t& outIndex) {
+    const GjkConvex c = GjkConvex::fromShapeCore(convex, tfC);
+    const cyskalyr::Aabb box = cyskalyr::transformed(cyskalyr::relativeTo(tfC, tfT), convex.localBounds());
+    bool hit = false;
+    trianglesIn(triangles, cyskalyr::inflated(box, kOverlapMargin), [&](const cyskalyr::Vec3 (&v)[3], uint32_t index) {
+        if (hit) return;
+        const cyskalyr::Vec3 w[3] = {cyskalyr::transformPoint(tfT, v[0]), cyskalyr::transformPoint(tfT, v[1]), cyskalyr::transformPoint(tfT, v[2])};
+        if (convexOverlap(c, GjkConvex::fromPoints(w, 3))) {
+            hit = true;
+            outIndex = index;
+        }
+    });
+    return hit;
+}
+
 bool shapeOverlapLocal(
     const Shape& queryShape,
     const cyskalyr::RigidTransform& tfQ,
@@ -132,47 +172,32 @@ bool shapeOverlapLocal(
         return found != kNoChild;
     }
 
-    if (!queryShape.isConvex()) {
-        return cyskalyr::overlaps(cyskalyr::transformed(tfQ, queryShape.localBounds()), cyskalyr::transformed(tfT, targetShape.localBounds()));
+    // At least one of the two is made of triangles.
+    if (queryShape.isConvex()) {
+        return convexTouchesTriangles(queryShape, tfQ, targetShape, tfT, outSubIndex);
     }
-    const GjkConvex q = GjkConvex::fromShapeCore(queryShape, tfQ);
-
-    if (targetShape.type() == ShapeType::TriangleMesh) {
-        const auto& mesh = static_cast<const TriangleMeshShape&>(targetShape);
-        const cyskalyr::Aabb qBox = cyskalyr::transformed(cyskalyr::relativeTo(tfQ, tfT), queryShape.localBounds());
-        bool hit = false;
-        mesh.queryAabbLocal(qBox, [&](uint32_t triIdx) {
-            if (hit) return;
-            const auto& tri = mesh.triangles()[triIdx];
-            const cyskalyr::Vec3 w[3] = {
-                cyskalyr::transformPoint(tfT, mesh.vertices()[tri.i0]),
-                cyskalyr::transformPoint(tfT, mesh.vertices()[tri.i1]),
-                cyskalyr::transformPoint(tfT, mesh.vertices()[tri.i2]),
-            };
-            if (convexOverlap(q, GjkConvex::fromPoints(w, 3))) {
+    if (targetShape.isConvex()) {
+        uint32_t queryTriangle = 0; // of the query shape: not told
+        return convexTouchesTriangles(targetShape, tfT, queryShape, tfQ, queryTriangle);
+    }
+    const cyskalyr::RigidTransform targetInQuery = cyskalyr::relativeTo(tfT, tfQ);
+    const cyskalyr::RigidTransform queryInTarget = cyskalyr::relativeTo(tfQ, tfT);
+    bool hit = false;
+    trianglesIn(queryShape, cyskalyr::inflated(cyskalyr::transformed(targetInQuery, targetShape.localBounds()), kOverlapMargin),
+                [&](const cyskalyr::Vec3 (&v)[3], uint32_t) {
+        if (hit) return;
+        const cyskalyr::Vec3 q[3] = {cyskalyr::transformPoint(queryInTarget, v[0]), cyskalyr::transformPoint(queryInTarget, v[1]),
+                                     cyskalyr::transformPoint(queryInTarget, v[2])};
+        cyskalyr::Aabb box = cyskalyr::Aabb::empty();
+        for (const cyskalyr::Vec3& p : q) box.expand(p);
+        trianglesIn(targetShape, cyskalyr::inflated(box, kOverlapMargin), [&](const cyskalyr::Vec3 (&w)[3], uint32_t index) {
+            if (!hit && convexOverlap(GjkConvex::fromPoints(q, 3), GjkConvex::fromPoints(w, 3))) {
                 hit = true;
-                outSubIndex = triIdx;
+                outSubIndex = index;
             }
         });
-        return hit;
-    }
-
-    if (targetShape.type() == ShapeType::HeightField) {
-        const auto& hf = static_cast<const HeightFieldShape&>(targetShape);
-        const cyskalyr::Aabb qBox = cyskalyr::transformed(cyskalyr::relativeTo(tfQ, tfT), queryShape.localBounds());
-        bool hit = false;
-        hf.queryTrianglesLocal(qBox, [&](const HeightFieldTriangle& ht) {
-            if (hit) return;
-            const cyskalyr::Vec3 w[3] = {cyskalyr::transformPoint(tfT, ht.v[0]), cyskalyr::transformPoint(tfT, ht.v[1]), cyskalyr::transformPoint(tfT, ht.v[2])};
-            if (convexOverlap(q, GjkConvex::fromPoints(w, 3))) {
-                hit = true;
-                outSubIndex = ht.triId;
-            }
-        });
-        return hit;
-    }
-
-    return cyskalyr::overlaps(cyskalyr::transformed(tfQ, queryShape.localBounds()), cyskalyr::transformed(tfT, targetShape.localBounds()));
+    });
+    return hit;
 }
 
 // ----------------------------------------------------------------------------

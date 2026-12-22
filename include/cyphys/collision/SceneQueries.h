@@ -158,6 +158,8 @@ public:
         const QueryFilter& queryFilter,
         ShapeCastHit& outHit) const;
 
+    /// Every body a shape of any kind touches where it is placed, one hit per body, in the order of their ids. A mesh
+    /// and a height field, as the query or as a body, are surfaces: what is inside a closed mesh does not touch it.
     void overlap(
         const Shape& queryShape,
         const cyskalyr::WorldRigidTransform& transform,
