@@ -602,6 +602,170 @@ void crateTakenAsleep() {
     CHECK(world.isBodySleeping(taken) && world.isBodySleeping(other));
 }
 
+/// B13: crates asleep on something, three of them in a stack, and one asleep on the floor far from there.
+struct Sleepers {
+    PhysicsWorld world{config(1)};
+    BodyId support;
+    BodyId crates[3];
+    BodyId away;
+
+    explicit Sleepers(MotionType supportType, const ShapePtr& shape = box(100, 100, 20)) {
+        (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+        BodyDesc d = bodyDesc(supportType, shape, at(0, 0, 200), 500.0f);
+        if (shape->type() == cyphys::ShapeType::TriangleMesh) {
+            d.shape = nullptr;
+            d.complexShape = shape;
+        }
+        if (supportType == MotionType::Dynamic) { // on a block
+            d.transform = at(0, 0, 20);
+        }
+        support = world.createBody(d);
+        const double top = d.transform.translation.z + static_cast<double>(shape->localBounds().upper.z);
+        for (int i = 0; i < 3; ++i) {
+            crates[i] = add(world, MotionType::Dynamic, box(20, 20, 20), at(0, 0, top + 20 + 40 * i), 10.0f);
+        }
+        away = add(world, MotionType::Dynamic, box(20, 20, 20), at(1000, 0, 20), 10.0f);
+        run(world, 200);
+        CHECK(asleep() == 3 && world.isBodySleeping(away));
+    }
+    int asleep() const {
+        int n = 0;
+        for (const BodyId id : crates) n += world.isBodySleeping(id) ? 1 : 0;
+        return n;
+    }
+    /// The heights of the three crates once at rest on something whose top is at `top`.
+    bool restAt(double top) {
+        run(world, 300);
+        bool ok = world.isBodySleeping(away);
+        for (int i = 0; i < 3; ++i) {
+            const double z = world.getBodyTransform(crates[i]).translation.z;
+            ok = ok && z > top && z < top + 125.0 && std::fabs(z - (top + 20 + 40 * i)) < 1.0;
+        }
+        return ok;
+    }
+};
+
+/// B13: sleepers fall when what they rest on is destroyed, moved or changed, and sleep on when nothing changes.
+void supportGoes() {
+    for (const MotionType type : {MotionType::Static, MotionType::Kinematic}) {
+        Sleepers destroyed(type);
+        CHECK(destroyed.world.destroyBody(destroyed.support));
+        run(destroyed.world, 90);
+        CHECK(destroyed.world.getBodyTransform(destroyed.crates[2]).translation.z < 150.0);
+        Sleepers moved(type);
+        moved.world.setBodyTransform(moved.support, at(500, 0, 200));
+        run(moved.world, 90);
+        CHECK(moved.world.getBodyTransform(moved.crates[2]).translation.z < 150.0);
+        Sleepers movedThenDestroyed(type);
+        movedThenDestroyed.world.setBodyTransform(movedThenDestroyed.support, at(500, 0, 200));
+        CHECK(movedThenDestroyed.world.destroyBody(movedThenDestroyed.support));
+        run(movedThenDestroyed.world, 90);
+        CHECK(movedThenDestroyed.world.getBodyTransform(movedThenDestroyed.crates[2]).translation.z < 150.0);
+        Sleepers still(type);
+        for (int i = 0; i < 30; ++i) { // set at every step where it is, as a game may do
+            still.world.setBodyTransform(still.support, still.world.getBodyTransform(still.support));
+            run(still.world, 1);
+            CHECK(still.asleep() == 3);
+        }
+        CHECK(still.restAt(220.0));
+    }
+    Sleepers pulled(MotionType::Dynamic);
+    pulled.world.setBodyTransform(pulled.support, at(500, 0, 20));
+    CHECK(pulled.restAt(0.0));
+    Sleepers middle(MotionType::Static);
+    CHECK(middle.world.destroyBody(middle.crates[1]));
+    run(middle.world, 200);
+    CHECK(std::fabs(middle.world.getBodyTransform(middle.crates[2]).translation.z - 280.0) < 1.0);
+
+    // A mesh lowered in place.
+    cyphys::cook::MeshInput plate;
+    plate.vertices = {{-100, -100, 20}, {100, -100, 20}, {100, 100, 20}, {-100, 100, 20}};
+    plate.indices = {0, 1, 2, 0, 2, 3};
+    auto cookedMesh = cyphys::cook::cookTriangleMesh(plate);
+    CHECK(cookedMesh.ok());
+    Sleepers onMesh(MotionType::Static, cookedMesh.value);
+    std::vector<Vec3> lowered = cookedMesh.value->vertices();
+    for (Vec3& v : lowered) v.z -= 100.0f;
+    CHECK(cookedMesh.value->refitVertices(lowered));
+    onMesh.world.notifyShapeBoundsChanged(onMesh.support);
+    CHECK(onMesh.restAt(120.0));
+
+    // No longer held by what they still touch.
+    Sleepers excluded(MotionType::Static);
+    for (const BodyId id : excluded.crates) excluded.world.addCollisionExclusion(excluded.support, id);
+    CHECK(excluded.restAt(0.0));
+    // Gravity: the same one about lets them sleep, another one does not.
+    Sleepers floating(MotionType::Static);
+    floating.world.setGravity({0, 5, -978});
+    CHECK(floating.asleep() == 3);
+    floating.world.setGravity({0, 0, 400});
+    run(floating.world, 60);
+    CHECK(floating.world.getBodyTransform(floating.away).translation.z > 100.0);
+}
+
+/// B13: what a static body or a trigger, created or brought over sleepers, does to them.
+void newNeighbours() {
+    struct Listener final : cyphys::IContactListener {
+        int added = 0;
+        void onContactAdded(const cyphys::ContactEvent&) override { ++added; }
+    };
+    Sleepers walled(MotionType::Static);
+    (void)add(walled.world, MotionType::Static, box(50, 50, 200), at(-60, 0, 300)); // 10 cm into the crates
+    run(walled.world, 120);
+    CHECK(walled.world.getBodyTransform(walled.crates[0]).translation.x > 9.0);
+
+    for (const bool brought : {false, true}) {
+        Sleepers zoned(MotionType::Static);
+        Listener listener;
+        zoned.world.setContactListener(&listener);
+        BodyDesc zone = bodyDesc(MotionType::Static, box(200, 200, 200), at(brought ? 3000 : 0, 0, 300), 0.0f);
+        zone.isTrigger = true;
+        const BodyId id = zoned.world.createBody(zone);
+        run(zoned.world, 5);
+        if (brought) {
+            CHECK(listener.added == 0);
+            zoned.world.setBodyTransform(id, at(0, 0, 300));
+            run(zoned.world, 5);
+        }
+        CHECK(listener.added >= 3);
+        zoned.world.setContactListener(nullptr);
+        CHECK(zoned.restAt(220.0)); // and they sleep again
+        CHECK(zoned.asleep() == 3);
+    }
+}
+
+/// B13: a lamp asleep falls when its anchor is destroyed, and follows it when it is moved.
+void lampAsleep() {
+    for (const MotionType type : {MotionType::Static, MotionType::Kinematic}) {
+        for (const bool destroyed : {false, true}) {
+            PhysicsWorld world(config(1));
+            cyphys::JointManager joints(world);
+            (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+            const BodyId anchor = add(world, type, box(10, 10, 10), at(0, 0, 500));
+            const BodyId lamp = add(world, MotionType::Dynamic, box(20, 20, 20), at(0, 0, 450), 10.0f);
+            cyphys::JointDesc d;
+            d.type = cyphys::JointType::Fixed;
+            d.bodyA = anchor;
+            d.bodyB = lamp;
+            d.localFrameA.translation = {0, 0, -25};
+            d.localFrameB.translation = {0, 0, 25};
+            (void)joints.createJoint(d);
+            run(world, 180);
+            CHECK(world.isBodySleeping(lamp));
+            if (destroyed) {
+                CHECK(world.destroyBody(anchor));
+            } else {
+                world.setBodyTransform(anchor, at(80, 0, 500));
+            }
+            run(world, 200);
+            const cyskalyr::DVec3 p = world.getBodyTransform(lamp).translation;
+            CHECK(std::fabs(p.z - (destroyed ? 20.0 : 450.0)) < 1.0);
+            CHECK(destroyed || std::fabs(p.x - 80.0) < 1.0);
+            CHECK(world.isBodySleeping(lamp));
+        }
+    }
+}
+
 /// B8: a cloth let go above something rests on it, or falls to the floor when that is nothing it should touch.
 /// Returns the height of its lowest particle.
 double dropCloth(const BodyDesc& under, const cyphys::XpbdSettings& settings = {}) {
@@ -902,6 +1066,9 @@ const Scenario kScenarios[] = {
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
     {"sleeping crate taken by a script", crateTakenAsleep},
+    {"sleepers whose support goes", supportGoes},
+    {"sleepers met by something new", newNeighbours},
+    {"lamp asleep on its anchor", lampAsleep},
     {"cloth on what it should touch", clothTouches},
     {"through what only blocks the view", throughSightBlockers},
     {"walking into loose objects", walkingIntoObjects},

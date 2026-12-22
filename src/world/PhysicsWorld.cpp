@@ -33,6 +33,7 @@ inline BroadPhaseLayer motionToLayer(MotionType mt) noexcept {
 
 PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& config)
     : gravity_(config.gravity),
+      gravityAsleep_(config.gravity),
       solverSettings_(config.solver),
       frameAllocator_(config.frameAllocatorBytes),
       bodies_(config.initialBodyCapacity) {
@@ -53,6 +54,8 @@ PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& config)
     constraintPairs_.reserve(256);
     prevContactPairKeys_.reserve(1024);
     curContactPairKeys_.reserve(1024);
+    heldSleepers_.reserve(256);
+    stillHeld_.reserve(256);
 
     ccdSettings_.pairExclusionUser = this;
     ccdSettings_.isPairExcluded = [](const void* user, BodyId a, BodyId b) {
@@ -72,6 +75,9 @@ BodyId PhysicsWorld::createBody(const BodyDesc& desc) {
         const auto lock = queries_.lockForWrite();
         syncBodyToBroadPhase(id.index);
     }
+    if (desc.motionType == MotionType::Static) {
+        wakeSleepersNear(id.index, bodyWorldBounds(id.index)); // the others are awake, and meet them by themselves
+    }
     // The read snapshot is published once per step() (publishing per creation made bulk loading O(N^2)).
     return id;
 }
@@ -80,6 +86,10 @@ bool PhysicsWorld::destroyBody(BodyId id) {
     if (!bodies_.isValid(id)) {
         return false;
     }
+    if (bodies_.isTrigger[id.index] == 0) {
+        wakeSleepersNear(id.index, bodyWorldBounds(id.index)); // what rested on it, or against it
+    }
+    kinematicDestroyed_ = kinematicDestroyed_ || bodies_.motionType[id.index] == MotionType::Kinematic;
     const BroadPhaseLayer layer = motionToLayer(bodies_.motionType[id.index]);
     broadPhase_.remove(layer, id);
     {
@@ -101,6 +111,8 @@ void PhysicsWorld::addCollisionExclusion(BodyId a, BodyId b) {
     }
     key.refCount = 1;
     collisionExclusions_.insert(it, key);
+    wakeBody(a); // one may have rested on the other
+    wakeBody(b);
 }
 
 void PhysicsWorld::removeCollisionExclusion(BodyId a, BodyId b) {
@@ -111,6 +123,8 @@ void PhysicsWorld::removeCollisionExclusion(BodyId a, BodyId b) {
     if (it == collisionExclusions_.end() || it->lo != key.lo || it->hi != key.hi) return;
     if (--it->refCount == 0) {
         collisionExclusions_.erase(it);
+        wakeBody(a); // they may be one in the other
+        wakeBody(b);
     }
 }
 
@@ -162,10 +176,20 @@ void PhysicsWorld::noteBodyChanged(uint32_t idx) {
 
 void PhysicsWorld::setBodyTransform(BodyId id, const cyskalyr::WorldRigidTransform& tf) {
     if (!bodies_.isValid(id)) return;
+    // What rested on the body where it was, and what a static body now meets. A kinematic body is often moved this way
+    // at every step, with what stands on it: the contacts tell what it leaves (noteSleepersOnKinematics).
+    const bool moves = !(bodies_.positionAt(id.index) == tf.translation && bodies_.rotationAt(id.index) == tf.rotation);
+    const bool wakesNeighbours = moves && bodies_.motionType[id.index] != MotionType::Kinematic && bodies_.isTrigger[id.index] == 0;
+    if (wakesNeighbours) {
+        wakeSleepersNear(id.index, bodyWorldBounds(id.index));
+    }
     noteBodyChanged(id.index);
     bodies_.setPositionAt(id.index, tf.translation);
     bodies_.setRotationAt(id.index, tf.rotation);
     bodies_.updateWorldInertia(id.index);
+    if (moves && bodies_.motionType[id.index] == MotionType::Static) {
+        wakeSleepersNear(id.index, bodyWorldBounds(id.index));
+    }
     if (bodies_.motionType[id.index] != MotionType::Static) {
         bodies_.sleeping[id.index] = 0;
         bodies_.sleepTimer[id.index] = 0.0f;
@@ -289,8 +313,83 @@ void PhysicsWorld::setBodyMotionType(BodyId id, MotionType newType, float massOv
     syncBodyToBroadPhase(idx);
 }
 
+void PhysicsWorld::setGravity(const cyskalyr::Vec3& g) {
+    gravity_ = g;
+    const float tolerance = (cyskalyr::max)(0.05f * cyskalyr::length(gravityAsleep_), 1.0f); // cm/s^2
+    if (cyskalyr::length(g - gravityAsleep_) <= tolerance) return;
+    gravityAsleep_ = g;
+    for (uint32_t i = 0; i < bodies_.slotCount(); ++i) {
+        if (bodies_.alive[i] && bodies_.motionType[i] == MotionType::Dynamic && bodies_.sleeping[i] != 0) {
+            wakeBody(bodies_.idAt(i));
+        }
+    }
+}
+
+cyskalyr::DAabb PhysicsWorld::bodyWorldBounds(uint32_t idx) const noexcept {
+    const cyskalyr::WorldRigidTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
+    return cyskalyr::inflated(cyskalyr::transformed(tf, bodyLocalBounds(idx)), static_cast<double>(solverSettings_.speculativeDistance));
+}
+
+void PhysicsWorld::wakeSleepersNear(uint32_t idx, const cyskalyr::DAabb& box) {
+    // Bodies already awake are left alone, their sleep timers included: only a body asleep has missed something.
+    broadPhase_.queryAabb(layerBit(BroadPhaseLayer::Dynamic), box, [this, idx, &box](BodyId other) {
+        const uint32_t i = other.index;
+        if (i == idx || !bodies_.isValid(other) || bodies_.motionType[i] != MotionType::Dynamic || bodies_.sleeping[i] == 0) {
+            return;
+        }
+        if (cyskalyr::overlaps(box, bodyWorldBounds(i))) { // the proxies are wider than the bodies
+            wakeBody(other);
+        }
+    });
+}
+
+void PhysicsWorld::noteSleepersOnKinematics() {
+    heldSleepers_.clear();
+    for (const ContactManifold& m : manifolds_) {
+        if (m.isTrigger || m.pointCount == 0) continue;
+        const auto asleep = [this](BodyId id) {
+            return bodies_.isValid(id) && bodies_.motionType[id.index] == MotionType::Dynamic && bodies_.sleeping[id.index] != 0;
+        };
+        const auto carries = [this](BodyId id) { // or did: a body destroyed since is no longer there to say
+            return !bodies_.isValid(id) || bodies_.motionType[id.index] == MotionType::Kinematic;
+        };
+        const bool aSleeps = asleep(m.bodyA);
+        if (!(aSleeps ? carries(m.bodyB) : asleep(m.bodyB) && carries(m.bodyA))) continue;
+        ContactPairKey key{};
+        orderedPair(m.bodyA, m.bodyB, key.lo, key.hi);
+        key.a = aSleeps ? m.bodyB : m.bodyA;
+        key.b = aSleeps ? m.bodyA : m.bodyB;
+        heldSleepers_.push_back(key);
+    }
+}
+
+void PhysicsWorld::wakeSleepersLeftBehind() {
+    if (heldSleepers_.empty()) return;
+    std::sort(heldSleepers_.begin(), heldSleepers_.end());
+    stillHeld_.clear();
+    for (const ContactManifold& m : manifolds_) {
+        if (m.isTrigger || m.pointCount == 0) continue;
+        ContactPairKey key{};
+        orderedPair(m.bodyA, m.bodyB, key.lo, key.hi);
+        if (std::binary_search(heldSleepers_.begin(), heldSleepers_.end(), key)) {
+            stillHeld_.push_back(key);
+        }
+    }
+    std::sort(stillHeld_.begin(), stillHeld_.end());
+    for (const ContactPairKey& held : heldSleepers_) {
+        if (!std::binary_search(stillHeld_.begin(), stillHeld_.end(), held) && isBodySleeping(held.b)) {
+            wakeBody(held.b);
+        }
+    }
+}
+
 void PhysicsWorld::notifyShapeBoundsChanged(BodyId id) {
     if (!bodies_.isValid(id)) return;
+    if (bodies_.motionType[id.index] != MotionType::Kinematic && bodies_.isTrigger[id.index] == 0) {
+        // Its surface may have left them, or come to them: where it was (its proxy still says it) and where it is.
+        wakeBody(id);
+        wakeSleepersNear(id.index, cyskalyr::merged(broadPhase_.fatBounds(id), bodyWorldBounds(id.index)));
+    }
     const auto lock = queries_.lockForWrite();
     syncBodyToBroadPhase(id.index);
 }
@@ -396,12 +495,15 @@ void PhysicsWorld::step(float dt) {
     // Static trees changed by many insertions or removals are rebuilt top-down (same results, faster).
     broadPhase_.optimize(false);
     queries_.optimizeBroadPhase(false);
+    bool kinematics = kinematicDestroyed_;
+    kinematicDestroyed_ = false;
     const uint32_t* const beforeSlots = sparse ? movingBefore_.data() : nullptr;
     const size_t beforeCount = sparse ? movingBefore_.size() : n;
     for (size_t k = 0; k < beforeCount; ++k) {
         const uint32_t i = beforeSlots != nullptr ? beforeSlots[k] : static_cast<uint32_t>(k);
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
+            kinematics = true;
             const cyskalyr::Vec3 v = bodies_.linearVelocityAt(i);
             const cyskalyr::Vec3 w = bodies_.angularVelocityAt(i);
             bodies_.posX[i] += static_cast<double>(v.x * dt);
@@ -414,6 +516,10 @@ void PhysicsWorld::step(float dt) {
         } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i] && bodies_.ccdEnabled[i]) {
             syncBodyToBroadPhase(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
+    }
+    heldSleepers_.clear();
+    if (kinematics) {
+        noteSleepersOnKinematics();
     }
     }
 
@@ -622,6 +728,9 @@ void PhysicsWorld::step(float dt) {
         *jobSystem_,
         hasConstraintHooks_ ? &constraintHooks_ : nullptr,
         &constraintPairs_);
+
+    // After the solve: the pair search of this step did not look at what else holds these bodies.
+    wakeSleepersLeftBehind();
 
     if (postStepHook_) {
         postStepHook_(dt);

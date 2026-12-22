@@ -69,7 +69,9 @@ public:
     /// Refreshes broad-phase and scene-query bounds after in-place deformable shape mutation (e.g. BVH refit).
     void notifyShapeBoundsChanged(BodyId id);
 
-    void setGravity(const cyskalyr::Vec3& g) noexcept { gravity_ = g; }
+    /// Wakes the sleeping bodies once the gravity is more than 5 % away from the one they fell asleep under, so
+    /// that a gravity set at every step, about the same, lets them sleep.
+    void setGravity(const cyskalyr::Vec3& g);
     [[nodiscard]] const cyskalyr::Vec3& gravity() const noexcept { return gravity_; }
 
     void setContactListener(IContactListener* listener) noexcept { contactListener_ = listener; }
@@ -128,8 +130,17 @@ private:
     [[nodiscard]] cyskalyr::Aabb bodyLocalBounds(uint32_t idx) const noexcept;
     [[nodiscard]] bool isPairExcluded(uint32_t idxA, uint32_t idxB) const noexcept;
     void dispatchContactEvents();
+    /// The bounds of a body as the pair search sees them, without the fat margin of its proxy.
+    [[nodiscard]] cyskalyr::DAabb bodyWorldBounds(uint32_t idx) const noexcept;
+    /// Wakes the sleeping dynamic bodies, other than `idx`, whose bounds meet `box`: something changes there.
+    void wakeSleepersNear(uint32_t idx, const cyskalyr::DAabb& box);
+    /// Before the contacts of the last step are replaced: the sleeping bodies a kinematic body touched.
+    void noteSleepersOnKinematics();
+    /// Once the new contacts are known and solved: wakes those that are no longer touched.
+    void wakeSleepersLeftBehind();
 
     cyskalyr::Vec3 gravity_{0.0f, 0.0f, -kStandardGravity};
+    cyskalyr::Vec3 gravityAsleep_{0.0f, 0.0f, -kStandardGravity}; // the one the sleeping bodies fell asleep under, or close
     SolverSettings solverSettings_{};
 
     std::unique_ptr<WorkStealingJobSystem> ownedJobSystem_;
@@ -211,6 +222,9 @@ private:
     };
     std::vector<ContactPairKey> prevContactPairKeys_;
     std::vector<ContactPairKey> curContactPairKeys_;
+    std::vector<ContactPairKey> heldSleepers_; // a: the kinematic body, b: the sleeping one it touched
+    std::vector<ContactPairKey> stillHeld_;    // of which, those this step's contacts still hold
+    bool kinematicDestroyed_ = false;          // since the last step
 
     struct CollisionExclusion {
         uint64_t lo = 0;

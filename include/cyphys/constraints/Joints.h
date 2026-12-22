@@ -134,6 +134,8 @@ private:
         bool alive = false;
         bool broken = false;
         bool exclusionAdded = false;
+        bool orphaned = false; // one of its bodies was destroyed, and the other one told
+        cyskalyr::WorldRigidTransform anchorPose = cyskalyr::WorldRigidTransform::identity(); // of its body that is not dynamic, if any
         float lastForce = 0.0f;
         float lastTorque = 0.0f;
     };

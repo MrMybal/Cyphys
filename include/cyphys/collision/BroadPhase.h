@@ -147,6 +147,12 @@ public:
     /// (the proxy exists in that layer and `bounds` still fits its fat bounds).
     [[nodiscard]] bool needsUpdate(BroadPhaseLayer layer, BodyId id, const cyskalyr::DAabb& bounds) const noexcept;
 
+    /// The fat bounds of the proxy of a body; an empty box when it has none.
+    [[nodiscard]] cyskalyr::DAabb fatBounds(BodyId id) const noexcept {
+        const ProxyEntry* const proxy = findProxy(id);
+        return proxy != nullptr ? trees_[static_cast<size_t>(proxy->layer)].fatBounds(proxy->proxyId) : cyskalyr::DAabb::empty();
+    }
+
     void queryAabb(
         BroadPhaseLayerMask layerMask,
         const cyskalyr::DAabb& box,

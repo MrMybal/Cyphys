@@ -120,6 +120,7 @@ ConstraintId JointManager::createJoint(const JointDesc& desc) {
     s.desc.targetRelativeRotation = cyskalyr::normalizeOr(desc.targetRelativeRotation, cyskalyr::Quat::identity(), 1e-6f);
     s.alive = true;
     s.broken = false;
+    s.orphaned = false;
     s.lastForce = 0.0f;
     s.lastTorque = 0.0f;
     s.exclusionAdded = !desc.collideConnected;
@@ -208,7 +209,27 @@ void JointManager::collectBodyPairs(std::vector<std::pair<uint32_t, uint32_t>>& 
             s.exclusionAdded = false;
         }
         if (!s.alive || s.broken) continue;
-        if (!world_.isBodyValid(s.desc.bodyA) || !world_.isBodyValid(s.desc.bodyB)) continue;
+        if (!world_.isBodyValid(s.desc.bodyA) || !world_.isBodyValid(s.desc.bodyB)) {
+            if (!s.orphaned) {
+                // What hung from the destroyed body must fall, even if it was asleep.
+                s.orphaned = true;
+                wakeJointBodies(s);
+            }
+            continue;
+        }
+        const auto& bodies = std::as_const(world_).bodies();
+        const bool aMoves = bodies.motionType[s.desc.bodyA.index] == MotionType::Dynamic;
+        const bool bMoves = bodies.motionType[s.desc.bodyB.index] == MotionType::Dynamic;
+        if (aMoves != bMoves) {
+            // What hangs from a body moved by hand must follow, even if it was asleep.
+            const cyskalyr::WorldRigidTransform pose = world_.getBodyTransform(aMoves ? s.desc.bodyB : s.desc.bodyA);
+            if (!(pose.translation == s.anchorPose.translation && pose.rotation == s.anchorPose.rotation)) {
+                s.anchorPose = pose;
+                if (bodies.sleeping[(aMoves ? s.desc.bodyA : s.desc.bodyB).index] != 0) {
+                    wakeJointBodies(s);
+                }
+            }
+        }
         outPairs.emplace_back(s.desc.bodyA.index, s.desc.bodyB.index);
         activePairToSlot_.push_back(i);
     }
