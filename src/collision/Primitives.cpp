@@ -1,8 +1,20 @@
 #include "cyphys/collision/Primitives.h"
+#include "collision/RayTriangle.h"
 
 #include <cmath>
 
 namespace cyphys {
+
+float rayTriangleTolerance(
+    const cyskalyr::Vec3& tvec,
+    const cyskalyr::Vec3& e1,
+    const cyskalyr::Vec3& e2,
+    float invDet) noexcept {
+    const float reach = cyskalyr::abs(tvec.x) + cyskalyr::abs(tvec.y) + cyskalyr::abs(tvec.z);
+    const float edges = cyskalyr::abs(e1.x) + cyskalyr::abs(e1.y) + cyskalyr::abs(e1.z)
+        + cyskalyr::abs(e2.x) + cyskalyr::abs(e2.y) + cyskalyr::abs(e2.z);
+    return (cyskalyr::min)(1e-6f + 2.5e-7f * reach * edges * cyskalyr::abs(invDet), kMaxRayTriangleTolerance);
+}
 
 namespace {
 

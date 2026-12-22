@@ -557,13 +557,12 @@ bool TriangleMeshShape::intersectTriangleRay(
     const float invDet = 1.0f / det;
     const cyskalyr::Vec3 tvec = origin - v0;
     const float u = cyskalyr::dot(tvec, pvec) * invDet;
-    const float tolerance = rayTriangleTolerance(tvec, e1, e2, invDet);
-    if (u < -tolerance || u > 1.0f + tolerance) {
+    if (rayBesideTriangle(u, u, tvec, e1, e2, invDet)) {
         return false;
     }
     const cyskalyr::Vec3 qvec = cyskalyr::cross(tvec, e1);
     const float v = cyskalyr::dot(dir, qvec) * invDet;
-    if (v < -tolerance || u + v > 1.0f + tolerance) {
+    if (rayBesideTriangle(v, u + v, tvec, e1, e2, invDet)) {
         return false;
     }
     const float t = cyskalyr::dot(e2, qvec) * invDet;
