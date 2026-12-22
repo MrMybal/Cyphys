@@ -1086,6 +1086,260 @@ void walkingIntoObjects() {
     }
 }
 
+/// A long floor whose top goes through the origin, going down along X by `angle`: a box, a mesh or a height field.
+struct Slope {
+    Quat rotation;
+    Vec3 down;
+    Vec3 up;
+};
+
+enum class Ground { Box, Mesh, HeightField };
+constexpr Ground kGrounds[] = {Ground::Box, Ground::Mesh, Ground::HeightField};
+
+Slope addSlope(PhysicsWorld& world, Ground ground, float angle, float friction) {
+    const Quat q = Quat::fromAxisAngle(Vec3::unitY(), angle);
+    ShapePtr shape;
+    Vec3 pivot = Vec3::zero(); // where the pivot of the shape is, from the middle of its top
+    if (ground == Ground::Box) {
+        shape = box(3000, 600, 50);
+        pivot = {0, 0, -50};
+    } else if (ground == Ground::Mesh) {
+        shape = gridMesh(60, 100.0f, 0.0f);
+    } else {
+        shape = std::make_shared<cyphys::HeightFieldShape>(61u, 61u, 100.0f, 100.0f, std::vector<float>(61 * 61, 0.0f));
+        pivot = {-3000, -3000, 0};
+    }
+    pivot = cyskalyr::rotate(q, pivot);
+    BodyDesc d = bodyDesc(MotionType::Static, shape, at(pivot.x, pivot.y, pivot.z, q));
+    d.material.friction = friction;
+    (void)world.createBody(d);
+    return {q, cyskalyr::rotate(q, Vec3::unitX()), cyskalyr::rotate(q, Vec3::unitZ())};
+}
+
+/// On a slope, a crate holds or slides, and a ball rolls, as the textbook says.
+void crateAndBallOnSlope() {
+    const float angle = 0.35f; // 20 degrees
+    const float g = cyphys::kStandardGravity;
+    struct Case { ShapePtr shape; float friction; float acceleration; };
+    const Case cases[] = {
+        {box(25, 25, 25), 0.5f, 0.0f},
+        {box(25, 25, 25), 0.2f, g * (std::sin(angle) - 0.2f * std::cos(angle))},
+        {std::make_shared<cyphys::SphereShape>(25.0f), 0.8f, g * std::sin(angle) / 1.4f},
+    };
+    for (const Ground ground : kGrounds) {
+        for (const Case& c : cases) {
+            PhysicsWorld world(config());
+            const Slope slope = addSlope(world, ground, angle, c.friction);
+            const Vec3 start = slope.down * -2000.0f + slope.up * 25.0f;
+            BodyDesc d = bodyDesc(MotionType::Dynamic, c.shape, at(start.x, start.y, start.z, slope.rotation), 20.0f);
+            d.material.friction = c.friction;
+            d.linearDamping = 0.0f;
+            d.angularDamping = 0.0f;
+            const BodyId id = world.createBody(d);
+            run(world, 120);
+            const Vec3 moved = Vec3(world.getBodyTransform(id).translation) - start;
+            CHECK(std::abs(cyskalyr::dot(moved, slope.down) - 0.5f * c.acceleration * 4.0f) < 2.0f); // cm, of up to 480
+            CHECK(std::abs(moved.y) < 0.5f);
+            CHECK(std::abs(cyskalyr::dot(moved, slope.up)) < 0.2f);
+            CHECK(world.isBodySleeping(id) == (c.acceleration == 0.0f));
+        }
+    }
+}
+
+/// A ball bounces back to e^2 of the height it fell from, on any ground.
+void bouncingBall() {
+    for (const Ground ground : kGrounds) {
+        for (const float restitution : {0.0f, 0.5f, 0.8f, 1.0f}) {
+            PhysicsWorld world(config());
+            (void)addSlope(world, ground, 0.0f, 0.5f);
+            BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::SphereShape>(20.0f), at(13, 27, 220), 5.0f);
+            d.material.restitution = restitution;
+            d.linearDamping = 0.0f;
+            const BodyId id = world.createBody(d);
+            double top = 0.0;
+            bool bounced = false;
+            for (int i = 0; i < 100; ++i) { // it falls for 38 steps
+                world.step(kDt);
+                bounced = bounced || height(world, id) < 23.0;
+                if (bounced && world.getBodyLinearVelocity(id).z > 0.0f) {
+                    top = std::max(top, height(world, id) - 20.0);
+                }
+            }
+            CHECK(bounced);
+            CHECK(std::abs(top - 200.0 * restitution * restitution) < 6.0);
+        }
+    }
+}
+
+/// A weight hung on a point swings with the right period, and as wide after 20 s as at the start.
+void pendulum() {
+    const float length = 200.0f;
+    // The period of a pendulum of this amplitude: 2 pi sqrt(L / g) (1 + a^2 / 16 + 11 a^4 / 3072).
+    for (const float amplitude : {0.1f, 1.0f}) {
+        PhysicsWorld world(config());
+        cyphys::JointManager joints(world);
+        const BodyId hook = add(world, MotionType::Static, box(5, 5, 5), at(0, 0, 0));
+        const Vec3 arm{length * std::sin(amplitude), 0.0f, -length * std::cos(amplitude)};
+        BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::SphereShape>(1.0f), at(arm.x, 0, arm.z), 10.0f);
+        d.linearDamping = 0.0f;
+        d.angularDamping = 0.0f;
+        d.allowSleep = false;
+        const BodyId weight = world.createBody(d);
+        cyphys::JointDesc joint;
+        joint.type = cyphys::JointType::Point;
+        joint.bodyA = hook;
+        joint.bodyB = weight;
+        joint.localFrameB.translation = -arm;
+        (void)joints.createJoint(joint);
+
+        double before = arm.x;
+        double first = 0.0;
+        double last = 0.0;
+        double widest = 0.0;
+        int swings = -1;
+        for (int i = 0; i < 1200; ++i) {
+            world.step(kDt);
+            const double x = world.getBodyTransform(weight).translation.x;
+            if (before > 0.0 && x <= 0.0) { // when it went through the lowest point, between two steps
+                last = (i + before / (before - x)) * kDt;
+                first = (swings < 0) ? last : first;
+                ++swings;
+            }
+            before = x;
+            widest = (i > 1000) ? std::max(widest, x) : widest;
+        }
+        const double a2 = static_cast<double>(amplitude) * amplitude;
+        const double period = 2.0 * cyskalyr::kPi * std::sqrt(length / cyphys::kStandardGravity) * (1.0 + a2 / 16.0 + 11.0 * a2 * a2 / 3072.0);
+        CHECK(swings >= 5);
+        CHECK(std::abs((last - first) / swings / period - 1.0) < 0.005);
+        CHECK(std::abs(widest / arm.x - 1.0) < 0.01);
+    }
+}
+
+/// Crates stacked on a lift go up, stop and come down with it; one on a turntable turns with it.
+void crateOnLiftAndTurntable() {
+    {
+        PhysicsWorld world(config());
+        const BodyId lift = add(world, MotionType::Kinematic, box(150, 150, 10), at(0, 0, -10));
+        const BodyId lower = add(world, MotionType::Dynamic, box(25, 25, 25), at(60, 0, 25), 20.0f);
+        const BodyId upper = add(world, MotionType::Dynamic, box(25, 25, 25), at(60, 0, 75), 20.0f);
+        // Known limit: a kinematic body is moved before the contacts of the step are looked for, and what it carries
+        // is then solved against that pose and against its speed. The crates are up to 0.7 of a step of the lift too
+        // high on the way up (2.4 cm at 200 cm/s), less than half of one too low on the way down, and creep a little.
+        double furthest = 0.0;
+        for (int i = 0; i <= 480; ++i) { // up to 200 cm/s and back to rest in 4 s, then the same downwards
+            world.setBodyLinearVelocity(lift, {0.0f, 0.0f, 200.0f * std::sin(static_cast<float>(i) * (2.0f * cyskalyr::kPi / 480.0f))});
+            world.step(kDt);
+            furthest = std::max(furthest, std::abs(height(world, lower) - height(world, lift) - 35.0));
+            CHECK(std::abs(height(world, upper) - height(world, lower) - 50.0) < 0.25);
+        }
+        CHECK(furthest < 200.0 * kDt);
+        world.setBodyLinearVelocity(lift, Vec3::zero());
+        run(world, 60);
+        CHECK(std::abs(height(world, lower) - height(world, lift) - 35.0) < 0.1);
+        const auto end = world.getBodyTransform(upper).translation;
+        CHECK(std::hypot(end.x - 60.0, end.y) < 8.0);
+        CHECK(world.isBodySleeping(upper));
+    }
+    {
+        PhysicsWorld world(config());
+        const BodyId table = add(world, MotionType::Kinematic, box(150, 150, 10), at(0, 0, -10));
+        const BodyId crate = add(world, MotionType::Dynamic, box(25, 25, 25), at(60, 0, 25), 20.0f);
+        world.setBodyAngularVelocity(table, {0.0f, 0.0f, 0.5f});
+        run(world, 240);
+        const auto tf = world.getBodyTransform(crate);
+        CHECK(std::abs(std::atan2(tf.translation.y, tf.translation.x) - 2.0) < 0.05); // radians
+        CHECK(std::abs(2.0f * std::atan2(tf.rotation.z, tf.rotation.w) - 2.0f) < 0.05f);
+        CHECK(std::abs(std::hypot(tf.translation.x, tf.translation.y) - 60.0) < 2.0);
+    }
+}
+
+/// All kinds of objects poured into a bowl stay in it, and fall asleep.
+void bowlOfObjects() {
+    constexpr float kCurve = 0.0012f; // the bowl is z = kCurve (x^2 + y^2), 9.6 m wide
+    cyphys::cook::MeshInput mesh;
+    const uint32_t cells = 24;
+    for (uint32_t y = 0; y <= cells; ++y) {
+        for (uint32_t x = 0; x <= cells; ++x) {
+            const float px = (static_cast<float>(x) - 12.0f) * 40.0f;
+            const float py = (static_cast<float>(y) - 12.0f) * 40.0f;
+            mesh.vertices.push_back({px, py, kCurve * (px * px + py * py)});
+        }
+    }
+    for (uint32_t y = 0; y < cells; ++y) {
+        for (uint32_t x = 0; x < cells; ++x) {
+            const uint32_t v = y * (cells + 1) + x;
+            const uint32_t row = cells + 1;
+            mesh.indices.insert(mesh.indices.end(), {v, v + 1, v + row + 1, v, v + row + 1, v + row});
+        }
+    }
+    PhysicsWorld world(config(4));
+    (void)add(world, MotionType::Static, cooked(mesh), at(0, 0, 0));
+    const ShapePtr shapes[] = {
+        box(15, 15, 15),
+        std::make_shared<cyphys::SphereShape>(14.0f),
+        std::make_shared<cyphys::CapsuleShape>(10.0f, 16.0f),
+        std::make_shared<cyphys::CylinderShape>(14.0f, 18.0f),
+        hullBox({-10, -20, 0}, {10, 20, 14}),
+    };
+    std::vector<BodyId> objects;
+    for (int i = 0; i < 150; ++i) {
+        objects.push_back(add(world, MotionType::Dynamic, shapes[i % 5], at(-90 + 45 * (i % 5), -90 + 45 * (i / 5 % 5), 80 + 45 * (i / 25)), 5.0f));
+    }
+    run(world, 1200);
+    int asleep = 0;
+    for (const BodyId id : objects) {
+        const auto p = world.getBodyTransform(id).translation;
+        CHECK(std::hypot(p.x, p.y) < 480.0);
+        CHECK(p.z > kCurve * (p.x * p.x + p.y * p.y) - 2.0); // the centre, or the base of the last shape
+        asleep += world.isBodySleeping(id) ? 1 : 0;
+    }
+    CHECK(asleep == 150);
+}
+
+/// A footbridge of planks tied at their corners carries people from one bank to the other.
+void footbridge() {
+    constexpr int kPlanks = 12;
+    PhysicsWorld world(config());
+    cyphys::JointManager joints(world);
+    BodyId before = add(world, MotionType::Static, box(50, 60, 5), at(-50, 0, 0));
+    std::vector<BodyId> planks;
+    for (int i = 0; i <= kPlanks; ++i) {
+        const bool bank = i == kPlanks;
+        const BodyId next = bank ? add(world, MotionType::Static, box(50, 60, 5), at(40.0 * kPlanks + 40.0, 0, 0))
+                                 : add(world, MotionType::Dynamic, box(19, 60, 3), at(20 + 40.0 * i, 0, 0), 15.0f);
+        for (const float side : {-50.0f, 50.0f}) {
+            cyphys::JointDesc rope;
+            rope.type = cyphys::JointType::Point;
+            rope.bodyA = before;
+            rope.bodyB = next;
+            rope.localFrameA.translation = {i == 0 ? 50.0f : 20.0f, side, 0.0f};
+            rope.localFrameB.translation = {bank ? -50.0f : -20.0f, side, 0.0f};
+            (void)joints.createJoint(rope);
+        }
+        if (!bank) {
+            planks.push_back(next);
+        }
+        before = next;
+    }
+    run(world, 120);
+    std::vector<BodyId> people;
+    for (int i = 0; i < 4; ++i) {
+        people.push_back(add(world, MotionType::Dynamic, box(15, 15, 30), at(150 + 60 * i, 0, 35), 60.0f));
+    }
+    run(world, 900);
+    for (int i = 1; i < kPlanks; ++i) {
+        const auto a = cyskalyr::transformPoint(world.getBodyTransform(planks[static_cast<size_t>(i) - 1]), Vec3{20, 0, 0});
+        const auto b = cyskalyr::transformPoint(world.getBodyTransform(planks[static_cast<size_t>(i)]), Vec3{-20, 0, 0});
+        CHECK(cyskalyr::length(Vec3(a - b)) < 4.0f); // 240 kg on planks of 15 kg: the ropes give
+    }
+    for (const BodyId id : people) {
+        CHECK(height(world, id) > -100.0);
+        CHECK(std::abs(world.getBodyTransform(id).translation.y) < 5.0);
+        CHECK(world.isBodySleeping(id));
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -1103,6 +1357,12 @@ const Scenario kScenarios[] = {
     {"log on two logs", logOnTwoLogs},
     {"pile of logs", pileOfLogs},
     {"crates sliding on a grid", slidingCrates},
+    {"crate and ball on a slope", crateAndBallOnSlope},
+    {"ball bouncing", bouncingBall},
+    {"pendulum", pendulum},
+    {"crates on a lift and a turntable", crateOnLiftAndTurntable},
+    {"bowl of objects", bowlOfObjects},
+    {"footbridge", footbridge},
     {"ball against a kerb", ballAgainstKerb},
     {"fall along a platform", fallAlongPlatform},
     {"standing drums", standingDrums},
