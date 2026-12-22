@@ -1329,6 +1329,34 @@ void crateOnLiftAndTurntable() {
     }
 }
 
+/// A load held out by a hinge whose axis turns with its crane: nothing makes it turn about that axis. The hinge kept
+/// its impulse as the axis was a step before: what then lay along the axis stayed there for good, and the load spun up
+/// to tens of turns per second.
+void hingeWhoseAxisTurns() {
+    for (const float turn : {1.0f, 3.0f}) {
+        PhysicsWorld world(config());
+        cyphys::JointManager joints(world);
+        const BodyId crane = add(world, MotionType::Kinematic, box(20, 20, 20), at(0, 0, 500));
+        const BodyId load = add(world, MotionType::Dynamic, box(20, 20, 20), at(60, 0, 500), 20.0f);
+        cyphys::JointDesc hinge; // about +X, along the arm
+        hinge.type = cyphys::JointType::Hinge;
+        hinge.bodyA = crane;
+        hinge.bodyB = load;
+        hinge.localFrameA.translation = {30.0f, 0.0f, 0.0f};
+        hinge.localFrameB.translation = {-30.0f, 0.0f, 0.0f};
+        (void)joints.createJoint(hinge);
+        run(world, 30);
+        world.setBodyAngularVelocity(crane, {0.0f, 0.0f, turn});
+        float fastest = 0.0f;
+        for (int i = 0; i < 240; ++i) {
+            world.step(kDt);
+            const Vec3 axis = cyskalyr::rotate(world.getBodyTransform(crane).rotation, Vec3::unitX());
+            fastest = std::max(fastest, std::abs(cyskalyr::dot(world.getBodyAngularVelocity(load), axis)));
+        }
+        CHECK(fastest < 0.2f);
+    }
+}
+
 /// All kinds of objects poured into a bowl stay in it, and come to rest. Not always asleep after 20 s: they make one
 /// island, and a single drum that rocks on two others keeps it awake (about one pour in three).
 void bowlOfObjects() {
@@ -1683,6 +1711,7 @@ const Scenario kScenarios[] = {
     {"ball bouncing", bouncingBall},
     {"pendulum", pendulum},
     {"crates on a lift and a turntable", crateOnLiftAndTurntable},
+    {"hinge whose axis turns", hingeWhoseAxisTurns},
     {"bowl of objects", bowlOfObjects},
     {"footbridge", footbridge},
     {"terrain with a pit", terrainWithPit},

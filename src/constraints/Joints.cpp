@@ -613,6 +613,9 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         c.hingeK[1] = -k12 * invDet;
         c.hingeK[2] = k11 * invDet;
         const cyskalyr::Vec3 axis = c.frameA.c0;
+        // The impulse is kept in world coordinates, and the axis has turned since: no row would ever take back what now
+        // lies along it, and the bodies would be driven about the axis they are free to turn about.
+        c.angImpulse -= axis * cyskalyr::dot(c.angImpulse, axis);
         const cyskalyr::Vec3 error = axisError(axis, fpm::rotate(qFB, cyskalyr::Vec3::unitX()), b1);
         c.angC = cyskalyr::Vec3{cyskalyr::dot(error, b1), cyskalyr::dot(error, b2), 0.0f};
         if (has(kRowAng)) {
