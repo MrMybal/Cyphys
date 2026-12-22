@@ -4,10 +4,12 @@
 //
 // Without argument every scenario runs; with one, only the scenarios whose name contains it.
 
+#include "cyphys/collision/HeightFieldShape.h"
 #include "cyphys/collision/Primitives.h"
 #include "cyphys/collision/TriangleMeshShape.h"
 #include "cyphys/constraints/Joints.h"
 #include "cyphys/cook/BvhCooker.h"
+#include "cyphys/cook/ConvexCooker.h"
 #include "cyphys/world/PhysicsWorld.h"
 
 #include <algorithm>
@@ -342,6 +344,74 @@ void pileOfLogs() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// B5, B6: triangles of a level or a terrain seen one at a time
+
+/// A level floor of square cells, as a mesh or as a height field.
+void addGridFloor(PhysicsWorld& world, float cell, bool heightField) {
+    constexpr uint32_t kCells = 80;
+    const float corner = -0.5f * kCells * cell;
+    BodyDesc d;
+    if (heightField) {
+        d = bodyDesc(MotionType::Static,
+                     std::make_shared<cyphys::HeightFieldShape>(kCells + 1, kCells + 1, cell, cell, std::vector<float>((kCells + 1) * (kCells + 1), 0.0f)),
+                     at(corner, corner, 0));
+    } else {
+        d = bodyDesc(MotionType::Static, gridMesh(kCells, cell, 0.0f), at(0, 0, 0));
+    }
+    d.material.friction = 0.0f;
+    (void)world.createBody(d);
+}
+
+/// Slides a shape on a flat floor without friction: it must keep its speed, and stay level on the floor.
+void slideOnGrid(const ShapePtr& shape, double z, Quat rotation = Quat::identity()) {
+    for (const bool heightField : {false, true}) {
+        for (const float cell : {50.0f, 100.0f}) {
+            for (const float yaw : {0.0f, 0.3f}) {
+                PhysicsWorld world(config());
+                addGridFloor(world, cell, heightField);
+                BodyDesc d = bodyDesc(MotionType::Dynamic, shape, at(-600, -100, z, Quat::fromAxisAngle(Vec3::unitZ(), yaw) * rotation), 50.0f);
+                d.material.friction = 0.0f;
+                d.linearDamping = 0.0f;
+                d.angularDamping = 0.0f;
+                d.linearVelocity = {600.0f, 130.0f, 0.0f};
+                const BodyId id = world.createBody(d);
+                float highest = 0.0f;
+                float spin = 0.0f;
+                for (int i = 0; i < 120; ++i) {
+                    world.step(kDt);
+                    highest = std::max(highest, std::abs(static_cast<float>(height(world, id) - z)));
+                    spin = std::max(spin, cyskalyr::length(world.getBodyAngularVelocity(id)));
+                }
+                const Vec3 v = world.getBodyLinearVelocity(id);
+                CHECK(std::hypot(v.x, v.y) > 610.0f); // of 613.9
+                CHECK(highest < 0.5f);
+                CHECK(spin < 0.5f); // rad/s
+            }
+        }
+    }
+}
+
+/// The convex hull of a box, placed anywhere with respect to its pivot.
+ShapePtr hullBox(Vec3 lower, Vec3 upper) {
+    std::vector<Vec3> points;
+    for (int i = 0; i < 8; ++i) {
+        points.push_back({(i & 1) != 0 ? upper.x : lower.x, (i & 2) != 0 ? upper.y : lower.y, (i & 4) != 0 ? upper.z : lower.z});
+    }
+    return cyphys::cook::cookConvexHull(points).value;
+}
+
+/// The pivot of a crate is often on its base: the side of the floor it is on must not depend on it.
+void slidingCrates() {
+    slideOnGrid(box(25, 25, 25), 25);
+    slideOnGrid(hullBox({-25, -25, -25}, {25, 25, 25}), 25);
+    slideOnGrid(hullBox({-25, -25, 0}, {25, 25, 50}), 0);
+    slideOnGrid(hullBox({-25, -25, 10}, {25, 25, 60}), -10);
+    // The corner of a cube, on its big face: the centre of its bounds is outside of it, under the floor.
+    const ShapePtr corner = cyphys::cook::cookConvexHull(std::vector<Vec3>{{0, 0, 0}, {60, 0, 0}, {0, 60, 0}, {0, 0, 60}}).value;
+    slideOnGrid(corner, 60.0 / std::sqrt(3.0), Quat::fromTo(cyskalyr::normalize(Vec3{1, 1, 1}), Vec3{0, 0, -1}));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 struct Scenario {
     const char* name;
@@ -359,6 +429,7 @@ const Scenario kScenarios[] = {
     {"long poles held at one end", longPoles},
     {"log on two logs", logOnTwoLogs},
     {"pile of logs", pileOfLogs},
+    {"crates sliding on a grid", slidingCrates},
 };
 
 } // namespace

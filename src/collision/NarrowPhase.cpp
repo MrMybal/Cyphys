@@ -3472,6 +3472,17 @@ int collideHullTriangle(
     return 1;
 }
 
+/// A point inside a convex shape, in the frame of the shape. The origin is one for the primitives, not for a hull,
+/// whose pivot may be on its base or outside of it; nor is the centre of its bounds (the corner of a cube).
+cyskalyr::Vec3 innerPoint(const Shape& convex) noexcept {
+    if (convex.type() != ShapeType::ConvexHull) {
+        return cyskalyr::Vec3::zero();
+    }
+    const auto& hull = static_cast<const ConvexHullShape&>(convex);
+    const ConvexHullShape::SatData* const sat = hull.satData();
+    return sat != nullptr ? sat->center : hull.centerOfMass();
+}
+
 bool collideConvexTriangle(
     const Shape& convex,
     const cyskalyr::RigidTransform& tfC,
@@ -3558,7 +3569,7 @@ bool collideConvexTriangle(
 
     // Anti-ghost: if the normal deviates from the face normal, the convex centre is on the front side and the
     // contact lies near an inactive edge, snap the normal to the face and recompute plane separations.
-    const float centerPlaneDist = cyskalyr::dot(tfC.translation - w0, triNormal);
+    const float centerPlaneDist = cyskalyr::dot(cyskalyr::transformPoint(tfC, innerPoint(convex)) - w0, triNormal);
     if (centerPlaneDist > 0.0f && activeEdges != 0x7u) {
         const float align = cyskalyr::dot(-m.normal, triNormal);
         if (align < 0.995f) {
