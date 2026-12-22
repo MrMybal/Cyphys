@@ -624,8 +624,10 @@ void PhysicsWorld::step(float dt) {
                 if (bA.generation != idA.generation || bB.generation != idB.generation) continue; // not alive
 
                 if (bA.sleeping && bB.sleeping) continue;
-                if (bA.motionType != MotionType::Dynamic && bB.motionType != MotionType::Dynamic) {
-                    continue;
+                if (bA.motionType != MotionType::Dynamic && bB.motionType != MotionType::Dynamic
+                    && !(bA.isTrigger && bB.motionType == MotionType::Kinematic)
+                    && !(bB.isTrigger && bA.motionType == MotionType::Kinematic)) {
+                    continue; // nothing to solve, and no trigger to tell that a kinematic body is in it
                 }
 
                 const auto response = CollisionFilter::evaluatePair(

@@ -766,6 +766,49 @@ void lampAsleep() {
     }
 }
 
+/// B14: a trigger tells when a kinematic body enters it and leaves it, static or kinematic as it is itself. Two bodies
+/// that are not dynamic and not triggers have no contact.
+void liftThroughTrigger() {
+    struct Listener final : cyphys::IContactListener {
+        int added = 0;
+        int removed = 0;
+        bool triggers = true;
+        void onContactAdded(const cyphys::ContactEvent& e) override {
+            ++added;
+            triggers = triggers && e.isTrigger;
+        }
+        void onContactRemoved(BodyId, BodyId) override { ++removed; }
+    };
+    for (const bool zoneIsTrigger : {true, false}) {
+        for (const MotionType zoneType : {MotionType::Static, MotionType::Kinematic}) {
+            for (const bool liftFirst : {true, false}) {
+                PhysicsWorld world(config(1));
+                Listener listener;
+                world.setContactListener(&listener);
+                BodyDesc zone = bodyDesc(zoneType, box(100, 100, 100), at(0, 0, 300), 0.0f);
+                zone.isTrigger = zoneIsTrigger;
+                BodyId lift;
+                if (liftFirst) lift = add(world, MotionType::Kinematic, box(50, 50, 10), at(0, 0, 0));
+                (void)world.createBody(zone);
+                if (!liftFirst) lift = add(world, MotionType::Kinematic, box(50, 50, 10), at(0, 0, 0));
+                world.setBodyLinearVelocity(lift, {0, 0, 300});
+                run(world, 30);
+                CHECK(listener.added == 0);
+                run(world, 30); // at 300, inside
+                CHECK(listener.added == (zoneIsTrigger ? 1 : 0) && listener.removed == 0);
+                world.setBodyLinearVelocity(lift, {0, 0, 0}); // it stops there a while
+                run(world, 30);
+                CHECK(listener.added == (zoneIsTrigger ? 1 : 0) && listener.removed == 0);
+                world.setBodyLinearVelocity(lift, {0, 0, 300});
+                run(world, 40);
+                CHECK(listener.added == listener.removed);
+                CHECK(listener.triggers);
+                CHECK(std::fabs(world.getBodyTransform(lift).translation.z - 500.0) < 1.0);
+            }
+        }
+    }
+}
+
 /// B8: a cloth let go above something rests on it, or falls to the floor when that is nothing it should touch.
 /// Returns the height of its lowest particle.
 double dropCloth(const BodyDesc& under, const cyphys::XpbdSettings& settings = {}) {
@@ -1069,6 +1112,7 @@ const Scenario kScenarios[] = {
     {"sleepers whose support goes", supportGoes},
     {"sleepers met by something new", newNeighbours},
     {"lamp asleep on its anchor", lampAsleep},
+    {"lift through a trigger", liftThroughTrigger},
     {"cloth on what it should touch", clothTouches},
     {"through what only blocks the view", throughSightBlockers},
     {"walking into loose objects", walkingIntoObjects},
