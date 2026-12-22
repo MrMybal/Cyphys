@@ -1354,6 +1354,105 @@ void hingeWhoseAxisTurns() {
     }
 }
 
+/// An arm of two parts let go at rest on a shoulder that does not move, nothing braking it: it swings against the limits
+/// of its shoulder and never has more energy than it began with, nor gains any once the first knocks are over. Limits
+/// pushed about an axis their angle does not turn about gave it some at every step: it swung for ever, or flew round.
+void limbOnItsLimits() {
+    using cyphys::AxisMotion;
+    using cyphys::JointDesc;
+    using cyphys::JointType;
+    constexpr float kFree = 3.1f;
+    struct Shoulder {
+        JointType type;
+        AxisMotion motion[3]; // SixDof: twist, then the two swings
+        float twist, swingY, swingZ;
+    };
+    constexpr AxisMotion L = AxisMotion::Limited;
+    constexpr AxisMotion X = AxisMotion::Locked;
+    constexpr AxisMotion F = AxisMotion::Free;
+    const Shoulder shoulders[] = {
+        {JointType::ConeTwist, {L, L, L}, 0.5f, 1.0f, 1.0f},
+        {JointType::ConeTwist, {L, L, L}, 0.5f, kFree, kFree}, // the twist alone, up to an arm turned right round
+        {JointType::ConeTwist, {L, L, L}, 0.5f, 0.3f, 1.2f},
+        {JointType::ConeTwist, {L, L, L}, 0.5f, 2.0f, 0.5f},
+        {JointType::SixDof, {L, L, L}, 0.5f, 1.0f, 1.0f},
+        {JointType::SixDof, {X, F, F}, 0.0f, 0.0f, 0.0f},
+        {JointType::SixDof, {F, X, F}, 0.0f, 0.0f, 0.0f},
+    };
+    // Along Z as the capsules are; the axis of a shoulder or of an elbow is the X of its frames.
+    const Quat along = Quat::fromAxisAngle(Vec3::unitY(), -0.5f * cyskalyr::kPi);
+    for (const Shoulder& shoulder : shoulders) {
+        for (int start = 0; start < 12; ++start) {
+            PhysicsWorld world(config());
+            cyphys::JointManager joints(world);
+            const float k = static_cast<float>(start);
+            const Quat turn = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{std::sin(1.0f + k), std::cos(2.0f * k), std::sin(3.0f * k)}), 0.3f + 0.25f * k);
+            const BodyId anchor = add(world, MotionType::Static, box(5, 5, 5), at(0, 0, 0, turn));
+            BodyId arm[2];
+            for (int part = 0; part < 2; ++part) {
+                const Vec3 centre = cyskalyr::rotate(turn, Vec3{0.0f, 0.0f, 16.0f + 32.0f * static_cast<float>(part)});
+                BodyDesc d = bodyDesc(MotionType::Dynamic, std::make_shared<cyphys::CapsuleShape>(6.0f, 10.0f), at(centre.x, centre.y, centre.z, turn), 2.0f);
+                d.linearDamping = 0.0f;
+                d.angularDamping = 0.0f;
+                arm[part] = world.createBody(d);
+            }
+            JointDesc joint;
+            joint.type = shoulder.type;
+            joint.bodyA = anchor;
+            joint.bodyB = arm[0];
+            joint.localFrameA.rotation = joint.localFrameB.rotation = along;
+            joint.localFrameB.translation = {0.0f, 0.0f, -16.0f};
+            joint.collideConnected = false;
+            joint.twistLowerLimit = -shoulder.twist;
+            joint.twistUpperLimit = shoulder.twist;
+            joint.swingLimitY = shoulder.swingY;
+            joint.swingLimitZ = shoulder.swingZ;
+            const float limits[3] = {shoulder.twist, shoulder.swingY, shoulder.swingZ};
+            for (int axis = 0; axis < 3; ++axis) {
+                joint.linearAxes[axis].motion = X;
+                joint.angularAxes[axis].motion = shoulder.motion[axis];
+                joint.angularAxes[axis].lowerLimit = -limits[axis];
+                joint.angularAxes[axis].upperLimit = limits[axis];
+            }
+            CHECK(joints.isValid(joints.createJoint(joint)));
+            JointDesc elbow; // across the arm
+            elbow.type = JointType::Hinge;
+            elbow.bodyA = arm[0];
+            elbow.bodyB = arm[1];
+            elbow.localFrameA.translation = {0.0f, 0.0f, 16.0f};
+            elbow.localFrameB.translation = {0.0f, 0.0f, -16.0f};
+            elbow.collideConnected = false;
+            elbow.enableLimits = true;
+            elbow.lowerLimit = -1.2f;
+            elbow.upperLimit = 1.2f;
+            (void)joints.createJoint(elbow);
+
+            // In cm: how high it would lift the arm.
+            const auto energy = [&] {
+                double e = 0.0;
+                for (const BodyId part : arm) {
+                    const Vec3 v = world.getBodyLinearVelocity(part);
+                    const Vec3 w = world.getBodyAngularVelocity(part);
+                    const auto inertia = cyskalyr::inverse(std::as_const(world).bodies().worldInvInertia[part.index]);
+                    e += 0.5 * static_cast<double>(cyskalyr::dot(v, v) + cyskalyr::dot(w, inertia * w) / 2.0f) / 981.0 + height(world, part);
+                }
+                return 0.5 * e;
+            };
+            const double first = energy();
+            // The highest of three periods, each longer than a swing: a soft limit gives back what pressed it.
+            double most[3] = {first, first - 1e6, first - 1e6};
+            for (int i = 0; i < 1500; ++i) {
+                world.step(kDt);
+                double& period = most[i < 300 ? 0 : (i < 900 ? 1 : 2)];
+                period = std::max(period, energy());
+            }
+            CHECK(most[0] < first + 0.5);
+            CHECK(most[1] < first + 0.5);
+            CHECK(most[2] < most[1] + 0.5);
+        }
+    }
+}
+
 /// What a kinematic body carries, pushes or holds stays against it at any speed: its motion of a step was counted twice,
 /// once in the pose the contacts and the joints started from and once in its speed. A crate floated 2.4 cm above a lift
 /// going up at 200 cm/s and sank in it on the way down, and a load hung 3 cm ahead of its crane.
@@ -1821,6 +1920,7 @@ const Scenario kScenarios[] = {
     {"pendulum", pendulum},
     {"crates on a lift and a turntable", crateOnLiftAndTurntable},
     {"hinge whose axis turns", hingeWhoseAxisTurns},
+    {"limb on its limits", limbOnItsLimits},
     {"held by what moves", heldByWhatMoves},
     {"bowl of objects", bowlOfObjects},
     {"footbridge", footbridge},

@@ -90,7 +90,10 @@ that leaves the subset hooks empty is still run through the island hooks, one st
 - **Warm starting**: all accumulators persist across substeps and steps (rescaled when `h` changes).
 - **Rows**: ball-socket 3×3 block, Fixed/Slider 3×3 angular block, Hinge 2×2 angular block, generic 1D rows. Linear rows
   use the exact prismatic Jacobian `((rA + d) × n)` on body A. Limits are speculative inequality rows (lower/upper
-  accumulators). Motors are clamped per substep to `maxMotorForceOrTorque · h` with per-axis accumulators. The ConeTwist
+  accumulators). A limit of angle acts about the axis its angle turns about, which is an axis of A for a hinge only:
+  halfway between the axes of A and B for the twist of a ConeTwist, the gradient of the ellipse for its cone, the
+  gradient of the rotation vector for a SixDof with two or three turning axes. Any other axis gives energy to what leans
+  on the limit. Motors are clamped per substep to `maxMotorForceOrTorque · h` with per-axis accumulators. The ConeTwist
   drive is an implicit spring-damper (`gamma = 1 / (h (c + h k))`) clamped to `maxDriveTorque · h` per axis.
 - `breakForce` / `breakTorque` are compared once per step with the largest per-substep constraint force / torque
   (`accumulated impulse / h` after the biased iterations), which is also what `lastLinearForce` / `lastAngularTorque`

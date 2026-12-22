@@ -20,6 +20,21 @@ cyskalyr::Vec3 computeRelativeAngles(const cyskalyr::Quat& qFrameA, const cyskal
     return cyskalyr::rotationVector(qRel); // shortest way
 }
 
+/// What component `i` of the rotation vector `v` (of a frame B in a frame A) follows of the speed B turns at, both in A:
+/// its rate is that speed along the result. That is axis i of A for small angles only.
+cyskalyr::Vec3 rotationVectorGradient(const cyskalyr::Vec3& v, int i) noexcept {
+    cyskalyr::Vec3 axis = cyskalyr::Vec3::zero();
+    axis[i] = 1.0f;
+    const float squared = cyskalyr::lengthSquared(v);
+    float k = 1.0f / 12.0f; // (1 - (t / 2) / tan(t / 2)) / t^2, for an angle t
+    if (squared > 1e-2f) {
+        const float half = 0.5f * cyskalyr::sqrt(squared);
+        k = (1.0f - half * cyskalyr::cos(half) / cyskalyr::sin(half)) / squared;
+    }
+    const cyskalyr::Vec3 across = cyskalyr::cross(v, axis);
+    return axis + across * 0.5f + cyskalyr::cross(v, across) * k;
+}
+
 /// How far axis `b` is from axis `a`, for the two rows that keep them together: a rotation about a x b, of the sine of
 /// the angle, and beyond a quarter turn of more than one so that it still pulls the right way. It does not depend on how
 /// far the bodies turned about the axis, as the components of the rotation vector do: they fade near half a turn, and
@@ -662,11 +677,17 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         cyskalyr::Quat qTwist = parts.twist;
         if (qTwist.w < 0.0f) qTwist = -qTwist;
         const float twist = 2.0f * fpm::atan2(qTwist.x, qTwist.w);
-        const cyskalyr::Vec3 twistAxis = c.frameA.c0;
-        setAngRow(kRowAng, twistAxis, twist - desc.twistLowerLimit, 1.0f);
-        setAngRow(kRowAngUpper, twistAxis, desc.twistUpperLimit - twist, -1.0f);
+        // A limit must push about the axis its angle turns about, or it gives energy to what leans on it: a limb held
+        // by two limits would swing for ever. The twist turns about the axis halfway between that of A and that of B,
+        // 1 / cos(swing / 2) times faster than the bodies: the angle left is measured about that axis too. With the two
+        // axes opposite there is no twist.
+        const cyskalyr::Vec3 halfway = c.frameA.c0 + fpm::rotate(qFB, cyskalyr::Vec3::unitX());
+        const float cosine = 0.5f * cyskalyr::length(halfway);
+        const cyskalyr::Vec3 twistAxis = cosine > 1e-3f ? halfway * (0.5f / cosine) : cyskalyr::Vec3::zero();
+        setAngRow(kRowAng, twistAxis, (twist - desc.twistLowerLimit) * cosine, 1.0f);
+        setAngRow(kRowAngUpper, twistAxis, (desc.twistUpperLimit - twist) * cosine, -1.0f);
 
-        // Elliptical swing cone: one inequality row along the radial swing direction.
+        // Elliptical swing cone, one inequality row: 1 - e > 0 with e^2 = (y / limY)^2 + (z / limZ)^2.
         const cyskalyr::Vec3 swing = computeRelativeAngles(cyskalyr::Quat::identity(), qSwing);
         const float sy = swing.y;
         const float sz = swing.z;
@@ -675,10 +696,21 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
         if (r > 1e-4f) {
             const float limY = (cyskalyr::max)(desc.swingLimitY, 1e-3f);
             const float limZ = (cyskalyr::max)(desc.swingLimitZ, 1e-3f);
-            const float ell = (sy / limY) * (sy / limY) + (sz / limZ) * (sz / limZ);
-            const float boundary = r / cyskalyr::sqrt(ell);
-            const cyskalyr::Vec3 dirLocal{0.0f, sy / r, sz / r};
-            setAngRow(kRowSwing, c.frameA * dirLocal, boundary - r, -1.0f);
+            const float e = cyskalyr::sqrt((sy / limY) * (sy / limY) + (sz / limZ) * (sz / limZ));
+            const float uy = sy / r;
+            const float uz = sz / r;
+            // How e grows with the swing, along it and across it. Across, the swing changes direction: that is no turn
+            // about an axis of A, and round cones do not have any.
+            const float gy = sy / (limY * limY * e);
+            const float gz = sz / (limZ * limZ * e);
+            const float along = gy * uy + gz * uz;
+            const float across = gz * uy - gy * uz;
+            const float sinHalf = cyskalyr::sqrt(qSwing.y * qSwing.y + qSwing.z * qSwing.z);
+            const float cosHalf = (cyskalyr::max)(qSwing.w, 1e-3f);
+            const float sideways = across * r * (cosHalf * cosHalf - sinHalf * sinHalf) / (2.0f * sinHalf * cosHalf); // r / tan(r)
+            const cyskalyr::Vec3 gradient{across * r, along * uy - sideways * uz, along * uz + sideways * uy};
+            const float invLength = 1.0f / cyskalyr::length(gradient);
+            setAngRow(kRowSwing, c.frameA * (gradient * invLength), (1.0f - e) * invLength, -1.0f); // C in radians
         } else {
             swingRow.n = swingRow.jA = swingRow.jB = cyskalyr::Vec3::zero();
             swingRow.mass = 0.0f;
@@ -730,12 +762,14 @@ void JointManager::refreshJoint(const JointSlot& slot, JointCache& c) const noex
             }
             const AxisLimitMotor& ang = desc.angularAxes[ax];
             const float angPos = angles[static_cast<int>(ax)];
+            // With two or three axes that turn, the angles are far from turning about the axes of A: see ConeTwist.
+            const cyskalyr::Vec3 angAxis = turningCount > 1 ? c.frameA * rotationVectorGradient(angles, static_cast<int>(ax)) : axis;
             if (has(kRowAng + ax)) {
                 if (ang.motion == AxisMotion::Locked) {
-                    setAngRow(kRowAng + ax, axis, lockedAngles[static_cast<int>(ax)], 1.0f);
+                    setAngRow(kRowAng + ax, angAxis, lockedAngles[static_cast<int>(ax)], 1.0f);
                 } else {
-                    setAngRow(kRowAng + ax, axis, angPos - ang.lowerLimit, 1.0f);
-                    setAngRow(kRowAngUpper + ax, axis, ang.upperLimit - angPos, -1.0f);
+                    setAngRow(kRowAng + ax, angAxis, angPos - ang.lowerLimit, 1.0f);
+                    setAngRow(kRowAngUpper + ax, angAxis, ang.upperLimit - angPos, -1.0f);
                 }
             }
             if (has(kRowAngMotor + ax)) {
