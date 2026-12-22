@@ -299,6 +299,49 @@ void longPoles() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Logs (B4)
+
+const Quat kLying = Quat::fromAxisAngle(Vec3::unitY(), 0.5f * cyskalyr::kPi); // the Z axis of a shape along X
+
+/// A log laid on two others, more or less along them, comes to rest; one point of contact per log let it rock.
+void logOnTwoLogs() {
+    for (const float radius : {3.0f, 30.0f}) {
+        for (const float yaw : {0.0f, 0.002f, 0.01f, 0.03f, 0.06f, 0.1f, 0.2f, 0.4f}) {
+            PhysicsWorld world(config());
+            const ShapePtr log = std::make_shared<cyphys::CapsuleShape>(radius, radius * 3.3f);
+            const double apart = radius * 0.8;
+            (void)add(world, MotionType::Static, log, at(0, -apart, radius, kLying));
+            (void)add(world, MotionType::Static, log, at(0, apart, radius, kLying));
+            const double rest = radius + std::sqrt(4.0 * radius * radius - apart * apart);
+            const BodyId top = add(world, MotionType::Dynamic, log,
+                                   at(0, 0, rest + 0.3, Quat::fromAxisAngle(Vec3::unitZ(), yaw) * kLying), 50.0f);
+            run(world, 300);
+            CHECK(world.isBodySleeping(top));
+            CHECK(height(world, top) > rest - 0.2 && height(world, top) < radius * 3.0);
+        }
+    }
+}
+
+/// Fifteen logs piled between two walls: all of them stop.
+void pileOfLogs() {
+    for (const float yaw : {0.0f, 0.01f, 0.03f}) {
+        PhysicsWorld world(config());
+        (void)add(world, MotionType::Static, box(3000, 3000, 50), at(0, 0, -50));
+        (void)add(world, MotionType::Static, box(200, 10, 200), at(0, -100, 200));
+        (void)add(world, MotionType::Static, box(200, 10, 200), at(0, 100, 200));
+        const ShapePtr log = std::make_shared<cyphys::CapsuleShape>(28.0f, 100.0f);
+        std::vector<BodyId> logs;
+        for (int i = 0; i < 15; ++i) {
+            const Quat turn = Quat::fromAxisAngle(Vec3::unitZ(), i % 2 == 0 ? yaw : -yaw) * kLying;
+            logs.push_back(add(world, MotionType::Dynamic, log, at(0, -58 + 58 * (i % 3), 35 + (i / 3) * 62, turn), 50.0f));
+        }
+        run(world, 600);
+        CHECK(std::all_of(logs.begin(), logs.end(), [&world](BodyId id) { return world.isBodySleeping(id); }));
+        CHECK(std::all_of(logs.begin(), logs.end(), [&world](BodyId id) { return height(world, id) > 27.0; }));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 struct Scenario {
     const char* name;
@@ -314,6 +357,8 @@ const Scenario kScenarios[] = {
     {"heavy gates on a hinge", heavyGates},
     {"heavy gate held by its limit", heavyGateOnItsLimit},
     {"long poles held at one end", longPoles},
+    {"log on two logs", logOnTwoLogs},
+    {"pile of logs", pileOfLogs},
 };
 
 } // namespace

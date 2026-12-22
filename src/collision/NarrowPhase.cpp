@@ -1089,6 +1089,56 @@ bool collideSphereCapsule(
     return true;
 }
 
+// Two capsules side by side touch along a line: one point at each end of it, without which a log laid on two others
+// rocks for ever. The line is the stretch where the axes face each other, cut where their angle has opened the gap by
+// kCapsuleLineGap: it shrinks as the capsules turn across each other, down to the single closest point. The points
+// keep the distance along the normal, so an end that is still up is known before it lands.
+constexpr float kCapsuleLineGap = 0.05f; // cm
+
+bool pushCapsuleLine(
+    const cyskalyr::Vec3 (&axisA)[2], float radiusA,
+    const cyskalyr::Vec3 (&axisB)[2], float radiusB,
+    const cyskalyr::Vec3& closestOnA, const cyskalyr::Vec3& n, float dist, float specDist,
+    ContactManifold& out) noexcept {
+    const cyskalyr::Vec3 alongA = axisA[1] - axisA[0];
+    const cyskalyr::Vec3 alongB = axisB[1] - axisB[0];
+    const float lengthA = cyskalyr::length(alongA);
+    const float lengthB = cyskalyr::length(alongB);
+    if (dist <= kLengthEpsilon || lengthA <= kLengthEpsilon || lengthB <= kLengthEpsilon) {
+        return false;
+    }
+    const cyskalyr::Vec3 u = alongA * (1.0f / lengthA);
+    const cyskalyr::Vec3 v = alongB * (1.0f / lengthB);
+    const float cosine = cyskalyr::dot(u, v);
+    if (cyskalyr::abs(cosine) < 0.9f) {
+        return false; // the line would be a few centimetres at most
+    }
+    // Per centimetre along A, how far the point of B that faces it moves sideways: x cm away from the closest
+    // points, that opens the gap by (drift x)^2 / (2 dist).
+    const cyskalyr::Vec3 step = v * cosine - u;
+    const cyskalyr::Vec3 drift = step - n * cyskalyr::dot(step, n);
+    const float reach = cyskalyr::sqrt(2.0f * dist * kCapsuleLineGap / (cyskalyr::max)(cyskalyr::lengthSquared(drift), 1e-12f));
+
+    const float at = cyskalyr::dot(closestOnA - axisA[0], u);
+    const float b0 = cyskalyr::dot(axisB[0] - axisA[0], u);
+    const float b1 = cyskalyr::dot(axisB[1] - axisA[0], u);
+    const float first = (cyskalyr::max)((cyskalyr::max)(0.0f, (cyskalyr::min)(b0, b1)), at - reach);
+    const float last = (cyskalyr::min)((cyskalyr::min)(lengthA, (cyskalyr::max)(b0, b1)), at + reach);
+    const float ends[2] = {(cyskalyr::min)(first, at), (cyskalyr::max)(last, at)};
+    if (ends[1] - ends[0] <= 0.1f * (cyskalyr::min)(radiusA, radiusB)) {
+        return false;
+    }
+    for (uint32_t k = 0; k < 2; ++k) {
+        const cyskalyr::Vec3 p = axisA[0] + u * ends[k];
+        const cyskalyr::Vec3 q = axisB[0] + v * cyskalyr::clamp(cyskalyr::dot(p - axisB[0], v), 0.0f, lengthB);
+        const float separation = cyskalyr::dot(q - p, n) - (radiusA + radiusB);
+        if (separation <= specDist) {
+            pushPoint(out, p + n * radiusA, q - n * radiusB, separation, makeFeature(kFeatCapsuleCapsule, 0, k + 1));
+        }
+    }
+    return out.pointCount != 0;
+}
+
 bool collideCapsuleCapsule(
     const CapsuleShape& a,
     const cyskalyr::RigidTransform& tfA,
@@ -1096,13 +1146,13 @@ bool collideCapsuleCapsule(
     const cyskalyr::RigidTransform& tfB,
     float specDist,
     ContactManifold& out) noexcept {
-    const cyskalyr::Vec3 a0 = cyskalyr::transformPoint(tfA, {0.0f, 0.0f, -a.halfHeight()});
-    const cyskalyr::Vec3 a1 = cyskalyr::transformPoint(tfA, {0.0f, 0.0f, a.halfHeight()});
-    const cyskalyr::Vec3 b0 = cyskalyr::transformPoint(tfB, {0.0f, 0.0f, -b.halfHeight()});
-    const cyskalyr::Vec3 b1 = cyskalyr::transformPoint(tfB, {0.0f, 0.0f, b.halfHeight()});
+    const cyskalyr::Vec3 axisA[2] = {cyskalyr::transformPoint(tfA, {0.0f, 0.0f, -a.halfHeight()}),
+                                     cyskalyr::transformPoint(tfA, {0.0f, 0.0f, a.halfHeight()})};
+    const cyskalyr::Vec3 axisB[2] = {cyskalyr::transformPoint(tfB, {0.0f, 0.0f, -b.halfHeight()}),
+                                     cyskalyr::transformPoint(tfB, {0.0f, 0.0f, b.halfHeight()})};
 
     cyskalyr::Vec3 cA, cB;
-    closestPointsOnSegments(a0, a1, b0, b1, cA, cB);
+    closestPointsOnSegments(axisA[0], axisA[1], axisB[0], axisB[1], cA, cB);
     const cyskalyr::Vec3 d = cB - cA;
     const float distSq = cyskalyr::lengthSquared(d);
     const float rSum = a.radius() + b.radius();
@@ -1113,6 +1163,9 @@ bool collideCapsuleCapsule(
     const float dist = cyskalyr::sqrt(distSq);
     const cyskalyr::Vec3 n = (dist > kLengthEpsilon) ? (d * (1.0f / dist)) : cyskalyr::Vec3::unitZ();
     out.normal = n;
+    if (pushCapsuleLine(axisA, a.radius(), axisB, b.radius(), cA, n, dist, specDist, out)) {
+        return true;
+    }
     pushPoint(out, cA + n * a.radius(), cB - n * b.radius(), dist - rSum, makeFeature(kFeatCapsuleCapsule, 0, 0));
     return true;
 }

@@ -354,6 +354,7 @@ if(CYPHYS_BUILD_TESTS)
     cyphys_add_test(cyphys_queries_visibility_regression tests/QueriesVisibilityRegression.cpp)
     cyphys_add_test(cyphys_collision_regression tests/CollisionRegression.cpp)
     cyphys_add_test(cyphys_stability_regression tests/StabilityRegression.cpp)
+    cyphys_add_test(cyphys_contact_manifold_regression tests/ContactManifoldRegression.cpp)
     # Ordinary game situations played through the whole world.
     cyphys_add_test(cyphys_scenario_regression tests/ScenarioRegression.cpp)
     cyphys_add_test(cyphys_determinism_regression tests/DeterminismRegression.cpp)
