@@ -257,9 +257,12 @@ void CharacterController::applyDynamicPush(BodyId hitBody, const cyskalyr::Vec3&
     }
     const cyskalyr::Vec3 pushDir = -normal;
     const float approach = cyskalyr::dot(vel, pushDir);
-    if (approach > 0.0f) {
-        const float impMag = settings_.mass * approach * settings_.pushStrength * cyskalyr::clamp(dt * 10.0f, 0.05f, 1.0f);
-        world_.applyImpulse(hitBody, pushDir * impMag);
+    const float closing = approach - cyskalyr::dot(world_.getBodyLinearVelocity(hitBody), pushDir);
+    if (approach > 0.0f && closing > 0.0f) {
+        // What the character can push with, and no more than what brings the body to its speed.
+        const float strength = settings_.mass * approach * settings_.pushStrength * cyskalyr::clamp(dt * 10.0f, 0.05f, 1.0f);
+        const float invMassSum = std::as_const(world_).bodies().invMass[hitBody.index] + 1.0f / (cyskalyr::max)(settings_.mass, 1e-3f);
+        world_.applyImpulse(hitBody, pushDir * (cyskalyr::min)(strength, closing / invMassSum));
     }
 }
 

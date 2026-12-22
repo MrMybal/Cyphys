@@ -28,6 +28,8 @@ struct CharacterSettings {
     /// Overlap-recovery (MTD) iterations run before the sweeps when a body ends up inside the capsule.
     uint32_t depenetrationIterations = 4;
     float mass = 75.0f;
+    /// How hard the character pushes the dynamic bodies it walks into: heavy ones gather speed accordingly, and none
+    /// is pushed faster than the character walks (0: it pushes nothing).
     float pushStrength = 1.0f;
     CollisionFilter filter{CollisionChannel::Pawn, kAllChannelsMask, kNoChannelsMask};
 };

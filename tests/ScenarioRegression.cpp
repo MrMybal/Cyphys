@@ -833,6 +833,32 @@ void throughSightBlockers() {
     }
 }
 
+/// B11: walking into an object pushes it along, whatever its mass, and never throws it away.
+void walkingIntoObjects() {
+    struct Object { ShapePtr shape; float z; float mass; bool light; };
+    const ShapePtr ball = std::make_shared<cyphys::SphereShape>(11.0f);
+    const Object objects[] = {{ball, 11, 0.05f, true},          {ball, 11, 0.45f, true},          {ball, 11, 10.0f, true},
+                              {box(30, 30, 30), 30, 0.5f, true}, {box(30, 30, 30), 30, 5.0f, true}, {box(30, 30, 30), 30, 40.0f, false}};
+    for (const Object& object : objects) {
+        PhysicsWorld world(config(1));
+        (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+        const BodyId id = add(world, MotionType::Dynamic, object.shape, at(130, 0, object.z), object.mass);
+        cyphys::CharacterController character(world, {0, 0, 92});
+        float fastest = 0.0f;
+        for (int i = 0; i < 90; ++i) {
+            character.update({400, 0, 0}, kDt);
+            fastest = (std::max)(fastest, cyskalyr::length(world.getBodyLinearVelocity(id)));
+            world.step(kDt);
+            fastest = (std::max)(fastest, cyskalyr::length(world.getBodyLinearVelocity(id)));
+        }
+        CHECK(fastest < 420.0f);
+        CHECK(world.getBodyTransform(id).translation.x > 135.0); // but it gives way
+        if (object.light) {
+            CHECK(character.position().x > 500.0); // 600 without anything in the way
+        }
+    }
+}
+
 struct Scenario {
     const char* name;
     void (*run)();
@@ -857,6 +883,7 @@ const Scenario kScenarios[] = {
     {"pile of drums", pileOfDrums},
     {"cloth on what it should touch", clothTouches},
     {"through what only blocks the view", throughSightBlockers},
+    {"walking into loose objects", walkingIntoObjects},
     {"car on a ferry", carOnFerry},
     {"car on a raft", carOnRaft},
     {"car on loose plates", carOnLoosePlates},
