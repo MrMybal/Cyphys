@@ -18,7 +18,7 @@ Keep the returned generational `BodyId`; check `isBodyValid(id)` when uncertain.
 
 ## Fixed timestep and solver {#step}
 
-Call `step(float dt)` with a fixed positive timestep, for example `1.0f / 60.0f`. Accumulate elapsed display time in the host and run the required number of fixed steps. Rendering frequency must not change the sequence of simulation timesteps.
+Call `step(float dt)` with a fixed positive timestep, for example `1.0f / 60.0f`. Accumulate elapsed display time in the host and run the required number of fixed steps. Rendering frequency must not change the sequence of simulation timesteps. A step that is zero, negative, infinite or NaN is ignored, by the world and by every system.
 
 `PhysicsWorldConfig::solver` controls substeps, velocity iterations, relaxation, contact frequency and damping. The TGS Soft solver integrates velocity, warm-starts contacts, solves normal and Coulomb friction impulses, then integrates position and relaxes residual bias. More iterations increase CPU work.
 

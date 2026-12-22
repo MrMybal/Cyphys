@@ -16,7 +16,7 @@ sourceRevision: 2
 
 ## Personnage et véhicule {#controllers}
 
-`CharacterController` est un contrôleur de capsule virtuelle. Configurez rayon, demi-hauteur, pente maximale, hauteur de marche et force de poussée, puis appelez `update(desiredVelocity, dt)` dans la boucle à pas fixe. Consultez `groundState`, `groundNormal` et `groundBodyId` pour la locomotion, et `groundMaterialSlot` pour les bruits de pas. Gardez le monde référencé vivant.
+`CharacterController` est un contrôleur de capsule virtuelle. Configurez rayon, demi-hauteur, pente maximale, hauteur de marche et force de poussée, puis appelez `update(desiredVelocity, dt)` dans la boucle à pas fixe. Consultez `groundState`, `groundNormal` et `groundBodyId` pour la locomotion, et `groundMaterialSlot` pour les bruits de pas. Le personnage est entraîné par ce qui le porte, plateaux tournants compris ; il n'a pas d'orientation : tournez vous-même sa vue avec `getBodyAngularVelocity(groundBodyId())`. Gardez le monde référencé vivant.
 
 `VehicleController` utilise un châssis, des descriptions de roues et `VehicleInput`. Appelez `update(input, dt)` de façon cohérente avec le pas du monde. Lisez contacts des roues, régime moteur, rapport et vitesse avant pour la présentation. Suspension, pneus et antiroulis sont des fonctions physiques ; aucun rendu de véhicule n'est inclus.
 

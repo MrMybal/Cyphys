@@ -36,7 +36,7 @@ Set `PhysicsWorldConfig::jobSystem` to an externally owned `IJobSystem`, or let 
 
 Use `readSnapshot()` to consume published transforms and `debugDraw(IDebugRenderer&)` to feed your renderer. Snapshots are triple-buffered: the simulation never writes into the buffer the consumer holds, so reading never tears or stalls physics. Call `readSnapshot()` from a single consumer thread; the returned view stays valid until that thread calls `readSnapshot()` again. A snapshot is published once per `step()`, so bodies created since the last step appear after the next one. It holds every body, but a step only rewrites the entries of the bodies that changed, so sleeping bodies cost nothing; it is rewritten in full when a body was created or destroyed, and after a call to the non-const `PhysicsWorld::bodies()`, whose writes are not tracked (to read the body arrays, call `bodies()` on a const reference to the world).
 
-Register an `IContactListener` with `setContactListener()` for added, persisted and removed contacts. Keep the listener alive while registered.
+Register an `IContactListener` with `setContactListener()` for added, persisted and removed contacts. Keep the listener alive while registered. It may unregister itself, or register another one, from its own callbacks.
 
 ## Optional Cyprisme bridge {#bridge}
 

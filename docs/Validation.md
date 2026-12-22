@@ -13,6 +13,11 @@ Run all suites via `python scripts/validate.py` or `ctest`:
 7. `cyphys_jalon3_regression` — 500 m/s CCD zero-tunneling, 20-link chain, motorized hinge, breakable joint, `LocalPhysicsGrid` at 20,000 m/s at `10^8` km + seamless transfer.
 8. `cyphys_systems_regression` — CharacterController (steps, moving platforms, dynamic push), Ragdoll (pose drive + limp fall), Vehicle (suspension, tires, gears, anti-roll), XPBD Cloth, Destruction fracture graph.
 9. `cyphys_cyprisme_bridge_regression` *(when `CYPHYS_BUILD_CYPRISME_BRIDGE=ON`)* — End-to-end `CyprismeAsset` → `Cyphys` cooking, `UserChunks` round-trip with zero render-page decode, `RenderOnly` filtering, Visibility AlphaTest UV0, and rigid-body collision.
+10. `cyphys_scenario_regression` — Ordinary game scenes against what the textbook or common sense says: slopes, drums, doors, piles, kerbs, lifts, turntables, cars, cloth, characters. An argument plays only the scenes whose name contains it.
+11. `cyphys_query_regression` — Long shots, sweeps and overlaps over large meshes, terrains with holes and compounds of many children, against the same world made of single shapes.
+12. `cyphys_saved_state_regression` — Roll back and replay with every system, to the last bit, in the same world or in others with more threads; refusal of damaged states and of invalid time steps.
+13. `cyphys_audit_*_regression`, `cyphys_contact_manifold_regression`, `cyphys_frame_*`, `cyphys_skeletal_convex_regression`, `cyphys_softbody_deformable_regression` — One test per defect found by the audits, contact manifolds case by case, units and frame.
+14. `cyphys_zero_alloc_audit` — No heap allocation in a step once warmed up.
 
 ## Benchmarks (`cyphys_measurements`)
 

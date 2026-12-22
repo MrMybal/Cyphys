@@ -18,7 +18,7 @@ Conservez le `BodyId` générationnel retourné ; vérifiez `isBodyValid(id)` en
 
 ## Pas fixe et solveur {#step}
 
-Appelez `step(float dt)` avec un pas positif fixe, par exemple `1.0f / 60.0f`. Accumulez le temps d'affichage écoulé dans l'hôte et exécutez le nombre nécessaire de pas fixes. La fréquence du rendu ne doit pas changer la séquence des pas de simulation.
+Appelez `step(float dt)` avec un pas positif fixe, par exemple `1.0f / 60.0f`. Accumulez le temps d'affichage écoulé dans l'hôte et exécutez le nombre nécessaire de pas fixes. La fréquence du rendu ne doit pas changer la séquence des pas de simulation. Un pas nul, négatif, infini ou NaN est ignoré, par le monde comme par chaque système.
 
 `PhysicsWorldConfig::solver` règle les sous-pas, itérations de vitesse, relaxation, fréquence de contact et amortissement. Le solveur TGS Soft intègre les vitesses, réutilise les impulsions précédentes, résout les impulsions normales et le frottement de Coulomb, puis intègre les positions et relaxe le biais résiduel. Davantage d'itérations augmente le coût CPU.
 

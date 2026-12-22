@@ -38,7 +38,7 @@ Use a normalized direction and a positive maximum distance. Read `position`, `no
 
 ## Sweeps, overlaps and alpha {#other}
 
-`shapeCast` sweeps a shape and start transform along a direction; its hit includes a fraction. `overlap` collects bodies intersecting a query shape at a transform.
+`shapeCast` sweeps a shape and start transform along a direction; its hit includes a fraction. `overlap` collects bodies intersecting a query shape at a transform. The swept shape is convex, or a compound of convex shapes; the shape of an overlap may be of any kind. Meshes and height fields are surfaces: an object inside a closed mesh does not touch it.
 
 For Visibility queries, `AlphaTestCallback` receives the body ID, triangle index, material slot and UV coordinates. Return whether the sample should count as opaque. The host supplies texture/material access; Cyphys does not import graphics API headers or sample renderer textures itself.
 
