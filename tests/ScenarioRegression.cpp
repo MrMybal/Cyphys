@@ -582,6 +582,26 @@ void pileOfDrums() {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+/// B12: a crate at rest becomes kinematic and moves: it pushes another crate asleep on its way.
+void crateTakenAsleep() {
+    PhysicsWorld world(config(1));
+    (void)add(world, MotionType::Static, box(5000, 5000, 50), at(0, 0, -50));
+    const BodyId taken = add(world, MotionType::Dynamic, box(50, 50, 50), at(-300, 0, 50), 100.0f);
+    const BodyId other = add(world, MotionType::Dynamic, box(30, 30, 30), at(0, 0, 30), 20.0f);
+    run(world, 200);
+    CHECK(world.isBodySleeping(taken) && world.isBodySleeping(other));
+    world.setBodyMotionType(taken, MotionType::Kinematic);
+    world.setBodyLinearVelocity(taken, {200, 0, 0});
+    run(world, 180);
+    CHECK(std::fabs(world.getBodyTransform(taken).translation.x - 300.0) < 1.0);
+    CHECK(world.getBodyTransform(other).translation.x > 379.0);
+
+    // Given back to the solver, it falls asleep where it is.
+    world.setBodyMotionType(taken, MotionType::Dynamic, 100.0f);
+    run(world, 200);
+    CHECK(world.isBodySleeping(taken) && world.isBodySleeping(other));
+}
+
 /// B8: a cloth let go above something rests on it, or falls to the floor when that is nothing it should touch.
 /// Returns the height of its lowest particle.
 double dropCloth(const BodyDesc& under, const cyphys::XpbdSettings& settings = {}) {
@@ -881,6 +901,7 @@ const Scenario kScenarios[] = {
     {"standing drums", standingDrums},
     {"drum past the edge", drumPastTheEdge},
     {"pile of drums", pileOfDrums},
+    {"sleeping crate taken by a script", crateTakenAsleep},
     {"cloth on what it should touch", clothTouches},
     {"through what only blocks the view", throughSightBlockers},
     {"walking into loose objects", walkingIntoObjects},

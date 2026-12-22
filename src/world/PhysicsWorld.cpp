@@ -419,7 +419,8 @@ void PhysicsWorld::step(float dt) {
 
     // Sleeping dynamic proxies are flagged inactive so sleeping-vs-sleeping / sleeping-vs-static pairs are
     // skipped by the pair search. Synced here, right before the search, so wakes from any source
-    // (wakeBody, setters, islands of the previous step) are honoured.
+    // (wakeBody, setters, islands of the previous step) are honoured. Kinematic bodies too: one made from a
+    // sleeping dynamic body would stay inactive and go through the sleepers it should push.
     if (broadPhaseActive_.size() < n) {
         broadPhaseActive_.resize(n, 1);
     }
@@ -431,7 +432,7 @@ void PhysicsWorld::step(float dt) {
         const uint8_t* const active = broadPhaseActive_.data();
         collectSlots(n, activeOutdated_, [live, type, asleep, active](uint32_t i) noexcept {
             const uint8_t awake = static_cast<uint8_t>(asleep[i] == 0);
-            return static_cast<uint8_t>(static_cast<uint8_t>(live[i] != 0) & static_cast<uint8_t>(type[i] == MotionType::Dynamic)
+            return static_cast<uint8_t>(static_cast<uint8_t>(live[i] != 0) & static_cast<uint8_t>(type[i] != MotionType::Static)
                                         & static_cast<uint8_t>(active[i] != awake));
         });
     }
