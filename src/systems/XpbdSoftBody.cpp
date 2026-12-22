@@ -408,11 +408,13 @@ void XpbdSoftBody::addContactCandidates(
     const cyskalyr::Aabb localBox = cyskalyr::inflated(cyskalyr::transformed(localTf, shape.localBounds()), settings_.particleRadius);
     if (!cyskalyr::overlaps(localBox, softBox)) return;
     if (shape.type() == ShapeType::Compound) {
-        for (const SubShape& child : static_cast<const CompoundShape&>(shape).children()) {
-            if (child.shape) {
-                addContactCandidates(id, *child.shape, childPose(localTf, child.localTransform), softBox);
-            }
-        }
+        const auto& compound = static_cast<const CompoundShape&>(shape);
+        const cyskalyr::Aabb softInCompound =
+            cyskalyr::inflated(cyskalyr::transformed(cyskalyr::inverse(localTf), softBox), 1.01f * settings_.particleRadius + 0.01f);
+        compound.queryChildren(softInCompound, [&](uint32_t i) {
+            const SubShape& child = compound.children()[i];
+            addContactCandidates(id, *child.shape, childPose(localTf, child.localTransform), softBox);
+        });
         return;
     }
     contactCandidates_.push_back({id.index, id, &shape, localTf, localBox});

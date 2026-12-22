@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include "collision/BoxSweep.h"
 #include "collision/CompoundFrames.h"
 
 namespace cyphys {
@@ -82,6 +81,9 @@ bool convexOverlap(const GjkConvex& a, const GjkConvex& b) noexcept {
     return g.coreDistance <= radii;
 }
 
+/// Rounding of a box brought from one frame to another before it is tested against exact bounds, cm.
+constexpr float kOverlapMargin = 1e-2f;
+
 bool shapeOverlapLocal(
     const Shape& queryShape,
     const cyskalyr::RigidTransform& tfQ,
@@ -92,14 +94,20 @@ bool shapeOverlapLocal(
     outSubIndex = 0;
     if (queryShape.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(queryShape);
-        for (size_t i = 0; i < comp.children().size(); ++i) {
+        const cyskalyr::Aabb tInComp = cyskalyr::transformed(cyskalyr::relativeTo(tfT, tfQ), targetShape.localBounds());
+        uint32_t found = kNoChild; // what the lowest child touches is reported, in whatever order they come
+        comp.queryChildren(cyskalyr::inflated(tInComp, kOverlapMargin), [&](uint32_t i) {
+            if (i > found) return;
             const auto& c = comp.children()[i];
-            if (!c.shape) continue;
-            if (shapeOverlapLocal(*c.shape, childPose(tfQ, c.localTransform), targetShape, tfT, outSubIndex, outChildIndex)) {
-                return true;
+            uint32_t sub = 0;
+            uint32_t child = kNoChild;
+            if (shapeOverlapLocal(*c.shape, childPose(tfQ, c.localTransform), targetShape, tfT, sub, child)) {
+                found = i;
+                outSubIndex = sub;
+                outChildIndex = child;
             }
-        }
-        return false;
+        });
+        return found != kNoChild;
     }
 
     if (queryShape.isConvex() && targetShape.isConvex()) {
@@ -109,18 +117,19 @@ bool shapeOverlapLocal(
     if (targetShape.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(targetShape);
         const cyskalyr::Aabb qInComp = cyskalyr::transformed(cyskalyr::relativeTo(tfQ, tfT), queryShape.localBounds());
-        for (size_t i = 0; i < comp.children().size(); ++i) {
+        uint32_t found = kNoChild;
+        comp.queryChildren(cyskalyr::inflated(qInComp, kOverlapMargin), [&](uint32_t i) {
+            if (i > found) return;
             const auto& c = comp.children()[i];
-            if (!c.shape || !cyskalyr::overlaps(comp.childBounds(i), qInComp)) continue;
             uint32_t sub = 0;
             uint32_t nestedChild = kNoChild;
             if (shapeOverlapLocal(queryShape, tfQ, *c.shape, childPose(tfT, c.localTransform), sub, nestedChild)) {
+                found = i;
                 outSubIndex = sub;
-                outChildIndex = static_cast<uint32_t>(i);
-                return true;
+                outChildIndex = i;
             }
-        }
-        return false;
+        });
+        return found != kNoChild;
     }
 
     if (!queryShape.isConvex()) {
@@ -284,13 +293,11 @@ void sweepAgainst(SweepState& s, const Shape& target, const cyskalyr::RigidTrans
     if (target.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(target);
         const LocalSweep local(s, targetTf);
-        const BoxSweep sweep(local.box, local.displacement, BoxSweep::reachOf(comp.localBounds()));
-        for (size_t i = 0; i < comp.children().size(); ++i) {
+        comp.castBoxLocal(local.box, local.displacement, s.bestT, [&](uint32_t i) {
             const auto& c = comp.children()[i];
-            if (!c.shape || !sweep.over(comp.childBounds(i), s.bestT).hit) continue;
-            sweepAgainst(s, *c.shape, childPose(targetTf, c.localTransform),
-                         (childIndex == kNoChild) ? static_cast<uint32_t>(i) : childIndex);
-        }
+            sweepAgainst(s, *c.shape, childPose(targetTf, c.localTransform), (childIndex == kNoChild) ? i : childIndex);
+            return s.bestT;
+        });
         return;
     }
     if (target.type() == ShapeType::TriangleMesh) {

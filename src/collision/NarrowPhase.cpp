@@ -3922,39 +3922,35 @@ void collideRecursive(
     if (shapeA.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(shapeA);
         const cyskalyr::Aabb otherInA = cyskalyr::inflated(cyskalyr::transformed(cyskalyr::relativeTo(tfB, tfA), shapeB.localBounds()), specDist);
-        const auto& children = comp.children();
-        for (size_t i = 0; i < children.size(); ++i) {
-            const auto& sub = children[i];
-            if (!sub.shape || !cyskalyr::overlaps(comp.childBounds(i), otherInA)) continue;
+        comp.queryChildren(otherInA, [&](uint32_t i) {
+            const auto& sub = comp.children()[i];
             const size_t start = outManifolds.size();
             collideRecursive(*sub.shape, childPose(tfA, sub.localTransform), shapeB, tfB, specDist,
-                             mixContext(ctx, static_cast<uint32_t>(i) + 1u), outManifolds);
+                             mixContext(ctx, i + 1u), outManifolds);
             for (size_t m = start; m < outManifolds.size(); ++m) {
                 auto& man = outManifolds[m];
                 for (uint8_t p = 0; p < man.pointCount; ++p) {
                     man.points[p].localPointA = cyskalyr::inverseTransformPoint(tfA, man.points[p].worldPointA);
                 }
             }
-        }
+        });
         return;
     }
     if (shapeB.type() == ShapeType::Compound) {
         const auto& comp = static_cast<const CompoundShape&>(shapeB);
         const cyskalyr::Aabb otherInB = cyskalyr::inflated(cyskalyr::transformed(cyskalyr::relativeTo(tfA, tfB), shapeA.localBounds()), specDist);
-        const auto& children = comp.children();
-        for (size_t i = 0; i < children.size(); ++i) {
-            const auto& sub = children[i];
-            if (!sub.shape || !cyskalyr::overlaps(comp.childBounds(i), otherInB)) continue;
+        comp.queryChildren(otherInB, [&](uint32_t i) {
+            const auto& sub = comp.children()[i];
             const size_t start = outManifolds.size();
             collideRecursive(shapeA, tfA, *sub.shape, childPose(tfB, sub.localTransform), specDist,
-                             mixContext(ctx, (static_cast<uint32_t>(i) + 1u) | 0x80000000u), outManifolds);
+                             mixContext(ctx, (i + 1u) | 0x80000000u), outManifolds);
             for (size_t m = start; m < outManifolds.size(); ++m) {
                 auto& man = outManifolds[m];
                 for (uint8_t p = 0; p < man.pointCount; ++p) {
                     man.points[p].localPointB = cyskalyr::inverseTransformPoint(tfB, man.points[p].worldPointB);
                 }
             }
-        }
+        });
         return;
     }
 

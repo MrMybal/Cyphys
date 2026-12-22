@@ -318,9 +318,148 @@ void longSweepsStayCheap() {
     CHECK(asked > 50 && asked < 1000); // of 10,000
 }
 
+/// O2: a compound of thousands of children answers like the same children in compounds of a few, and in a time that does
+/// not follow their number.
+void compoundsOfManyChildren() {
+    Random random(4);
+    const auto place = [&](float reach) {
+        return cyskalyr::RigidTransform{
+            Vec3{static_cast<float>(random.between(-reach, reach)), static_cast<float>(random.between(-reach, reach)), static_cast<float>(random.between(-300, 300))},
+            Quat::fromAxisAngle(cyskalyr::normalize(Vec3{1, static_cast<float>(random.between(-1, 1)), 0.4f}), static_cast<float>(random.between(-3, 3)))};
+    };
+    constexpr int kChildren = 1600;
+    constexpr int kGroup = 16;
+    const ShapePtr ground = groundMesh(0, 0, 4, 40.0f);
+    std::vector<cyphys::SubShape> children(kChildren);
+    for (int i = 0; i < kChildren; ++i) {
+        cyphys::SubShape& child = children[static_cast<size_t>(i)];
+        child.localTransform = place(1500.0f);
+        const float size = static_cast<float>(random.between(5, 60));
+        switch (i % 5) {
+        case 0: child.shape = std::make_shared<cyphys::SphereShape>(size); break;
+        case 1: child.shape = std::make_shared<cyphys::BoxShape>(Vec3{size, 10.0f, 25.0f}); break;
+        case 2: child.shape = std::make_shared<cyphys::CapsuleShape>(10.0f, size); break;
+        case 3: child.shape = (i % 10 == 3) ? ground : nullptr; break;
+        default: { // a compound itself, of many
+            std::vector<cyphys::SubShape> inner(i % 100 == 4 ? 40 : 3);
+            for (cyphys::SubShape& s : inner) {
+                s.shape = std::make_shared<cyphys::SphereShape>(8.0f);
+                s.localTransform.translation = place(80.0f).translation * 0.3f;
+            }
+            child.shape = std::make_shared<cyphys::CompoundShape>(inner);
+        }
+        }
+        if (i % 50 == 7) child = children[static_cast<size_t>(i - 1)]; // twice the same one, at the same place
+    }
+    PhysicsWorld one;
+    PhysicsWorld groups;
+    const Quat turn = Quat::fromAxisAngle(cyskalyr::normalize(Vec3{2, 1, 1}), 1.1f);
+    (void)addStatic(one, std::make_shared<cyphys::CompoundShape>(children), {100, 200, 300}, turn);
+    std::vector<BodyId> bodies;
+    for (int i = 0; i < kChildren; i += kGroup) {
+        bodies.push_back(addStatic(groups, std::make_shared<cyphys::CompoundShape>(std::vector<cyphys::SubShape>(children.begin() + i, children.begin() + i + kGroup)), {100, 200, 300}, turn));
+    }
+    const auto childOf = [&](BodyId body, uint32_t child) {
+        return static_cast<uint32_t>(std::find(bodies.begin(), bodies.end(), body) - bodies.begin()) * kGroup + child;
+    };
+    const cyphys::BoxShape probe(Vec3{90.0f, 40.0f, 30.0f});
+    int rays = 0;
+    int sweeps = 0;
+    int overlaps = 0;
+    int different = 0;
+    for (int i = 0; i < 5000; ++i) {
+        cyskalyr::WorldRigidTransform from;
+        from.translation = DVec3(place(2000.0f).translation) + DVec3{100, 200, 300};
+        from.rotation = place(1.0f).rotation;
+        const Vec3 way(DVec3(place(1500.0f).translation) + DVec3{100, 200, 300} - from.translation);
+        cyphys::RaycastHit r1, r2;
+        const bool ray1 = one.queries().raycast(from.translation, way, 5000.0f, anyShape(), r1);
+        const bool ray2 = groups.queries().raycast(from.translation, way, 5000.0f, anyShape(), r2);
+        rays += ray1 ? 1 : 0;
+        // Of two children at the same place, either one is right.
+        const auto sameChild = [&](uint32_t a, uint32_t b) { return a == b || (a / 50 == b / 50 && a % 50 + b % 50 == 13); };
+        if (ray1 != ray2 || (ray1 && (r1.distance != r2.distance || !sameChild(r1.childIndex, childOf(r2.bodyId, r2.childIndex))))) ++different;
+        cyphys::ShapeCastHit s1, s2;
+        const bool sweep1 = one.queries().shapeCast(probe, from, way, 5000.0f, anyShape(), s1);
+        const bool sweep2 = groups.queries().shapeCast(probe, from, way, 5000.0f, anyShape(), s2);
+        sweeps += sweep1 ? 1 : 0;
+        if (sweep1 != sweep2 || (sweep1 && s1.fraction != s2.fraction)) ++different;
+        std::vector<cyphys::OverlapHit> o1, o2;
+        one.queries().overlap(probe, from, anyShape(), o1);
+        groups.queries().overlap(probe, from, anyShape(), o2);
+        overlaps += o1.empty() ? 0 : 1;
+        uint32_t lowest = 0xFFFFFFFFu;
+        for (const cyphys::OverlapHit& o : o2) lowest = (std::min)(lowest, childOf(o.bodyId, o.childIndex));
+        if (o1.empty() != o2.empty() || (!o1.empty() && o1[0].childIndex != lowest)) ++different;
+    }
+    CHECK(rays > 1000 && rays < 4900);
+    CHECK(sweeps > 1000 && sweeps < 4990);
+    CHECK(overlaps > 200 && overlaps < 4000);
+    CHECK(different == 0);
+
+    // The cost of a ray and of a sweep, 4,096 children against 16.
+    const auto cost = [](int count, bool sweep) {
+        std::vector<cyphys::SubShape> row(static_cast<size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            row[static_cast<size_t>(i)].shape = std::make_shared<cyphys::BoxShape>(Vec3{10, 10, 10});
+            row[static_cast<size_t>(i)].localTransform.translation = {static_cast<float>(i % 64) * 30.0f, static_cast<float>(i / 64) * 30.0f, 0.0f};
+        }
+        PhysicsWorld world;
+        (void)addStatic(world, std::make_shared<cyphys::CompoundShape>(row), {0, 0, 0});
+        const cyphys::SphereShape ball(5.0f);
+        double best = 1e30;
+        for (int repeat = 0; repeat < 9; ++repeat) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < 50; ++i) {
+                cyskalyr::WorldRigidTransform from;
+                from.translation = {-100.0, i % 9 - 4.0, 2.0};
+                cyphys::RaycastHit ray;
+                cyphys::ShapeCastHit cast;
+                CHECK(sweep ? world.queries().shapeCast(ball, from, {1, 0, 0}, 1000.0f, anyShape(), cast)
+                            : world.queries().raycast(from.translation, {1, 0, 0}, 1000.0f, anyShape(), ray));
+            }
+            best = (std::min)(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
+    };
+    CHECK(cost(4096, false) < 40.0 * cost(16, false));
+    CHECK(cost(4096, true) < 40.0 * cost(16, true));
+}
+
+/// O2: things stand on a floor made of one compound of 1,600 tiles, a grid of 36 balls in one piece included.
+void standOnManyChildren() {
+    std::vector<cyphys::SubShape> tiles(1600);
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        tiles[i].shape = std::make_shared<cyphys::BoxShape>(Vec3{25, 25, 10});
+        tiles[i].localTransform.translation = {static_cast<float>(i % 40) * 50.0f - 975.0f, static_cast<float>(i / 40) * 50.0f - 975.0f, -10.0f};
+    }
+    std::vector<cyphys::SubShape> balls(36);
+    for (size_t i = 0; i < balls.size(); ++i) {
+        balls[i].shape = std::make_shared<cyphys::SphereShape>(10.0f);
+        balls[i].localTransform.translation = {static_cast<float>(i % 6) * 40.0f - 100.0f, static_cast<float>(i / 6) * 40.0f - 100.0f, 0.0f};
+    }
+    PhysicsWorld world;
+    (void)addStatic(world, std::make_shared<cyphys::CompoundShape>(tiles), {0, 0, 0});
+    std::vector<BodyId> bodies;
+    for (int i = 0; i < 60; ++i) {
+        BodyDesc d;
+        d.motionType = cyphys::MotionType::Dynamic;
+        d.shape = (i % 6 == 0) ? ShapePtr(std::make_shared<cyphys::CompoundShape>(balls)) : ShapePtr(std::make_shared<cyphys::BoxShape>(Vec3{15, 15, 10}));
+        d.transform.translation = {(i % 10) * 180.0 - 800.0 + (i % 6 == 0 ? 0.0 : 7.0), (i / 10) * 300.0 - 750.0, 12.0};
+        d.massOverride = 10.0f;
+        bodies.push_back(world.createBody(d));
+    }
+    for (int i = 0; i < 120; ++i) world.step(1.0f / 60.0f);
+    for (const BodyId id : bodies) {
+        CHECK(std::fabs(world.getBodyTransform(id).translation.z - 10.0) < 0.5);
+    }
+}
+
 } // namespace
 
 int main() {
+    compoundsOfManyChildren();
+    standOnManyChildren();
     sweepsMissNothing();
     longSweepsStayCheap();
     longShots();
