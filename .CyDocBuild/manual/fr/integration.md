@@ -5,7 +5,7 @@ description: Choisir les cibles CMake et connecter les services du moteur.
 section: Manuel
 order: 20
 parent: quickstart
-sourceRevision: 7
+sourceRevision: 8
 ---
 
 ## Installer et consommer {#cmake}
@@ -21,7 +21,7 @@ Ajoutez le préfixe d'installation absolu au `CMAKE_PREFIX_PATH` du consommateur
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyGame LANGUAGES CXX)
-find_package(Cyphys 0.3 CONFIG REQUIRED)
+find_package(Cyphys 0.5 CONFIG REQUIRED)
 add_executable(MyGame main.cpp)
 target_link_libraries(MyGame PRIVATE Cyphys::Cyphys)
 ```
