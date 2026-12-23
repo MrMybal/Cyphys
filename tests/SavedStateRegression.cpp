@@ -658,6 +658,163 @@ void ignoresWhatIsNotATime() {
     CHECK(std::abs(game.car->engineRpm()) < 1.0e5f);
 }
 
+/// A step does not work out again the bounds of a kinematic body its proxy surely holds: that must change nothing, not
+/// even the proxies. The second world is made to work out all of them, at every step.
+void skipsOnlyWhatIsHeld() {
+    std::vector<cyphys::SubShape> parts(1); // held by its end: it turns far from its origin
+    parts[0].shape = shapes().plank;
+    parts[0].localTransform.translation = {80, 0, 0};
+    const ShapePtr blade = std::make_shared<cyphys::CompoundShape>(parts);
+    const ShapePtr movers[] = {shapes().limb, box(25, 25, 25), blade, shapes().ball, box(200, 200, 5)};
+
+    PhysicsWorld quick(config(1));
+    PhysicsWorld full(config(1));
+    PhysicsWorld* const worlds[] = {&quick, &full};
+    std::vector<BodyId> moved;
+    for (PhysicsWorld* const world : worlds) {
+        moved.clear();
+        BodyDesc d;
+        d.shape = box(3000, 3000, 20);
+        d.motionType = MotionType::Static;
+        d.transform = at(0, 0, -20);
+        (void)world->createBody(d);
+        for (int i = 0; i < 60; ++i) {
+            d.motionType = MotionType::Dynamic;
+            d.shape = i % 2 == 0 ? shapes().crate : shapes().ball;
+            d.transform = at(110.0 * (i % 8) - 400, 110.0 * (i / 8) - 400, 30);
+            (void)world->createBody(d);
+        }
+        for (int i = 0; i < 40; ++i) {
+            d.motionType = MotionType::Kinematic;
+            d.shape = movers[i % 5];
+            d.transform = at(130.0 * (i % 7) - 400, 130.0 * (i / 7) - 400, 60 + 5.0 * i);
+            moved.push_back(world->createBody(d));
+        }
+    }
+
+    std::mt19937 rng(7);
+    const auto random = [&rng](float most) { return (static_cast<float>(rng() % 2001) / 1000.0f - 1.0f) * most; };
+    SavedState back;
+    for (int tick = 0; tick < 600; ++tick) {
+        for (BodyId& id : moved) {
+            const uint32_t dice = rng() % 400;
+            const float speed = dice % 3 == 0 ? 60.0f : 700.0f; // cm/s: under the contact distance in a step, or over
+            const Vec3 v{random(speed), random(speed), random(speed * 0.3f)};
+            const Vec3 w = dice % 4 == 0 ? Vec3{random(6), random(6), random(6)} : Vec3::zero();
+            const auto place = at(random(400), random(400), 80 + random(60));
+            BodyId remade = id;
+            for (PhysicsWorld* const world : worlds) {
+                if (dice < 40) {
+                    world->setBodyLinearVelocity(id, v);
+                    world->setBodyAngularVelocity(id, w);
+                } else if (dice == 41) {
+                    world->setBodyTransform(id, place);
+                } else if (dice == 42) {
+                    world->setBodyMotionType(id, MotionType::Dynamic);
+                } else if (dice == 43) {
+                    world->setBodyMotionType(id, MotionType::Kinematic);
+                } else if (dice == 44) {
+                    BodyDesc d; // another body in the same slot
+                    d.motionType = MotionType::Kinematic;
+                    d.shape = movers[static_cast<size_t>(tick) % 5];
+                    d.transform = place;
+                    d.linearVelocity = v;
+                    CHECK(world->destroyBody(id));
+                    remade = world->createBody(d);
+                } else if (dice == 45) {
+                    world->notifyShapeBoundsChanged(id);
+                }
+            }
+            id = remade;
+        }
+        (void)full.bodies(); // it may have been written to: the world then takes nothing for granted
+        quick.step(kDt);
+        full.step(kDt);
+        SavedState a;
+        SavedState b;
+        StateWriter toA(a);
+        StateWriter toB(b);
+        quick.saveState(toA);
+        full.saveState(toB);
+        CHECK(a.bytes == b.bytes);
+        if (gFailures != 0) return;
+        if (tick % 50 == 20) back = a;
+        if (tick % 50 == 35) { // the bodies are the same ones or gone: the ids of now may be of bodies to come
+            for (PhysicsWorld* const world : worlds) {
+                StateReader in(back);
+                CHECK(world->restoreState(in).ok());
+            }
+            for (BodyId& id : moved) {
+                if (quick.isBodyValid(id)) continue;
+                BodyDesc d;
+                d.motionType = MotionType::Kinematic;
+                d.shape = shapes().limb;
+                d.transform = at(random(400), random(400), 80);
+                BodyId made = id;
+                for (PhysicsWorld* const world : worlds) made = world->createBody(d);
+                id = made;
+            }
+        }
+    }
+}
+
+/// Kinematic bodies that leave their fat bounds are enlarged in place when the pair tree is about to be rebuilt, and
+/// reinserted when it is not, as among many still bodies: the pairs, and so the results, are the same.
+void movesTheSameInACrowd() {
+    PhysicsWorld alone(config(1));
+    PhysicsWorld crowded(config(1));
+    PhysicsWorld* const worlds[] = {&alone, &crowded};
+    std::vector<BodyId> bodies;
+    std::vector<BodyId> moved;
+    for (PhysicsWorld* const world : worlds) {
+        bodies.clear();
+        moved.clear();
+        BodyDesc d;
+        d.shape = box(3000, 3000, 20);
+        d.motionType = MotionType::Static;
+        d.transform = at(0, 0, -20);
+        (void)world->createBody(d);
+        for (int i = 0; i < 60; ++i) {
+            d.motionType = MotionType::Dynamic;
+            d.shape = i % 2 == 0 ? shapes().crate : shapes().ball;
+            d.transform = at(110.0 * (i % 8) - 400, 110.0 * (i / 8) - 400, 30);
+            bodies.push_back(world->createBody(d));
+        }
+        for (int i = 0; i < 40; ++i) {
+            d.motionType = MotionType::Kinematic;
+            d.shape = i % 2 == 0 ? shapes().limb : shapes().plank;
+            d.transform = at(130.0 * (i % 7) - 400, 130.0 * (i / 7) - 400, 40 + 2.0 * i);
+            moved.push_back(world->createBody(d));
+        }
+    }
+    for (int i = 0; i < 3000; ++i) { // still, far from the others, in the same tree
+        BodyDesc d;
+        d.motionType = MotionType::Kinematic;
+        d.shape = shapes().ball;
+        d.transform = at(100000.0 + 100.0 * (i % 60), 100.0 * (i / 60), 0);
+        (void)crowded.createBody(d);
+    }
+    for (int tick = 0; tick < 240; ++tick) {
+        for (size_t i = 0; i < moved.size(); ++i) {
+            const float t = static_cast<float>(tick) * 0.05f + static_cast<float>(i);
+            for (PhysicsWorld* const world : worlds) {
+                world->setBodyLinearVelocity(moved[i], {900.0f * std::sin(t), 900.0f * std::cos(1.3f * t), 0.0f});
+                world->setBodyAngularVelocity(moved[i], {0.0f, 0.0f, 5.0f * std::sin(0.7f * t)});
+            }
+        }
+        for (PhysicsWorld* const world : worlds) world->step(kDt);
+    }
+    double furthest = 0.0;
+    for (const BodyId id : bodies) {
+        const auto a = alone.getBodyTransform(id);
+        const auto b = crowded.getBodyTransform(id);
+        CHECK(a.translation == b.translation && a.rotation == b.rotation);
+        CHECK(alone.getBodyLinearVelocity(id) == crowded.getBodyLinearVelocity(id));
+        furthest = std::max(furthest, std::abs(a.translation.z - 30.0) + std::abs(static_cast<double>(alone.getBodyLinearVelocity(id).x)));
+    }
+    CHECK(furthest > 1.0); // they were hit
+}
+
 } // namespace
 
 int main() {
@@ -668,6 +825,8 @@ int main() {
     ragdollComesAndGoes();
     refusesWhatIsDamaged();
     costsWhatMoved();
+    skipsOnlyWhatIsHeld();
+    movesTheSameInACrowd();
     if (gFailures != 0) {
         std::cerr << gFailures << " check(s) failed\n";
         return 1;

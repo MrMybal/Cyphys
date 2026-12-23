@@ -65,7 +65,8 @@ it. Only the islands flagged `touchesMovingKinematic` have proxies to advance.
 
 A contact found at the beginning of the step sees `speculativeDistance` ahead. When a kinematic body goes further than
 that in the step and the pair does not touch yet, the narrow phase looks at the pair again where the body arrives
-(`PhysicsWorld::collideOnArrival`), with the bounds of both poses in the pair tree. Every point gets back the gap there
+(`PhysicsWorld::collideOnArrival`), with the bounds of both poses in the pair tree (nothing to do while its fat bounds
+surely hold them: `PhysicsWorld::hasRoomAhead`). Every point gets back the gap there
 is at the beginning, which the proxy closes during the substeps: the body it hits leaves when it is reached, not a step
 later. A point without such a gap is dropped: the body came from another side, or went past the middle of the other.
 

@@ -391,6 +391,25 @@ bool PhysicsWorld::outrunsContacts(uint32_t idx, float dt) const noexcept {
     return way > solverSettings_.speculativeDistance;
 }
 
+bool PhysicsWorld::hasRoomAhead(uint32_t idx, float dt) const noexcept {
+    if (!kinematicRoomKnown_ || idx >= kinematicRoom_.size()) return false;
+    const cyskalyr::Aabb box = bodyLocalBounds(idx);
+    const float reach = cyskalyr::length(cyskalyr::abs(box.center()) + box.extents());
+    const cyskalyr::Vec3 move = bodies_.linearVelocityAt(idx) * dt;
+    // Turning moves no point of the body by more than this. The slack is far above the rounding of the bounds.
+    const float turn = cyskalyr::length(bodies_.angularVelocityAt(idx)) * reach * dt;
+    const float slack = 1e-3f + 1e-5f * (reach + turn + cyskalyr::length(move));
+    // step() asks for the contact distance around where the body stands too, not only for where it goes.
+    const float standing = solverSettings_.speculativeDistance + slack;
+    const float around = turn + slack;
+    const auto fits = [standing, around](float way, float below, float above) noexcept {
+        return standing <= below && standing <= above && around - way <= below && around + way <= above;
+    };
+    const KinematicRoom& room = kinematicRoom_[idx];
+    return fits(move.x, room.below.x, room.above.x) && fits(move.y, room.below.y, room.above.y)
+        && fits(move.z, room.below.z, room.above.z);
+}
+
 bool PhysicsWorld::collideOnArrival(const NarrowBody& bA, const NarrowBody& bB, uint32_t moved, bool movedIsA, float dt,
                                     std::vector<ContactManifold>& out) const {
     if (!outrunsContacts(moved, dt)) return false;
@@ -431,6 +450,7 @@ bool PhysicsWorld::collideOnArrival(const NarrowBody& bA, const NarrowBody& bB, 
 void PhysicsWorld::moveKinematics(float dt, const std::vector<uint32_t>* moving) {
     CYI_SCOPE("Cyphys/World/kinematics");
     const auto queryLock = queries_.lockForWrite();
+    kinematicRoomKnown_ = true; // each of them is brought up to date here
     const size_t count = moving != nullptr ? moving->size() : bodies_.slotCount();
     for (size_t k = 0; k < count; ++k) {
         const uint32_t i = moving != nullptr ? (*moving)[k] : static_cast<uint32_t>(k);
@@ -440,7 +460,8 @@ void PhysicsWorld::moveKinematics(float dt, const std::vector<uint32_t>* moving)
         if (cyskalyr::lengthSquared(bodies_.angularVelocityAt(i)) > 0.0f) {
             bodies_.setRotationAt(i, pose.rotation);
         }
-        syncBodyToPairTree(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt));
+        // Once the pair tree is due for a rebuild, which comes before the next search, enlarging is enough.
+        syncBodyToPairTree(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), broadPhase_.dynamicRebuildDue(0));
         syncBodyToQueries(i, true);
     }
 }
@@ -505,6 +526,11 @@ void PhysicsWorld::syncBodyToPairTree(uint32_t idx, const cyskalyr::DVec3& predi
     const cyskalyr::WorldRigidTransform tf{bodies_.positionAt(idx), bodies_.rotationAt(idx)};
     const cyskalyr::DAabb worldBox = cyskalyr::inflated(cyskalyr::transformed(tf, bodyLocalBounds(idx)), static_cast<double>(solverSettings_.speculativeDistance));
     broadPhase_.update(motionToLayer(bodies_.motionType[idx]), id, worldBox, predictedDisplacement, enlargeOnly);
+    if (bodies_.motionType[idx] == MotionType::Kinematic) {
+        if (kinematicRoom_.size() <= idx) kinematicRoom_.resize(bodies_.slotCount());
+        const cyskalyr::DAabb fat = broadPhase_.fatBounds(id);
+        kinematicRoom_[idx] = {cyskalyr::Vec3(worldBox.lower - fat.lower), cyskalyr::Vec3(fat.upper - worldBox.upper)};
+    }
 }
 
 void PhysicsWorld::syncBodyToQueries(uint32_t idx, bool shapesUnchanged, bool enlargeOnly, const cyskalyr::DVec3& predictedDisplacement) {
@@ -583,20 +609,30 @@ void PhysicsWorld::step(float dt) {
     kinematicDestroyed_ = false;
     const uint32_t* const beforeSlots = sparse ? movingBefore_.data() : nullptr;
     const size_t beforeCount = sparse ? movingBefore_.size() : n;
+    kinematicWays_.clear();
     for (size_t k = 0; k < beforeCount; ++k) {
         const uint32_t i = beforeSlots != nullptr ? beforeSlots[k] : static_cast<uint32_t>(k);
         if (!bodies_.alive[i]) continue;
         if (bodies_.motionType[i] == MotionType::Kinematic) {
             kinematics = true;
-            if (outrunsContacts(i, dt)) { // the pairs of where it goes too
+            if (!hasRoomAhead(i, dt) && outrunsContacts(i, dt)) { // the pairs of where it goes too
                 const cyskalyr::DAabb ahead = cyskalyr::transformed(kinematicPoseAfter(i, dt), bodyLocalBounds(i));
-                broadPhase_.update(motionToLayer(MotionType::Kinematic), bodies_.idAt(i),
-                                   cyskalyr::inflated(cyskalyr::merged(bodyWorldBounds(i), ahead),
-                                                      static_cast<double>(solverSettings_.speculativeDistance)));
+                const cyskalyr::DAabb way = cyskalyr::inflated(cyskalyr::merged(bodyWorldBounds(i), ahead),
+                                                               static_cast<double>(solverSettings_.speculativeDistance));
+                if (broadPhase_.needsUpdate(motionToLayer(MotionType::Kinematic), bodies_.idAt(i), way)) {
+                    kinematicWays_.push_back({i, way});
+                }
             }
         } else if (bodies_.motionType[i] == MotionType::Dynamic && !bodies_.sleeping[i] && bodies_.ccdEnabled[i]) {
             syncBodyToBroadPhase(i, cyskalyr::DVec3(bodies_.linearVelocityAt(i)) * static_cast<double>(dt), true);
         }
+    }
+    // The pair tree is rebuilt before the search when enough of its leaves have changed: these are then only enlarged
+    // in place, as in syncTrees. Same leaves, same pairs, without the reinsertions.
+    const bool enlargeWays = !kinematicWays_.empty() && broadPhase_.dynamicRebuildDue(kinematicWays_.size());
+    for (const KinematicWay& way : kinematicWays_) {
+        broadPhase_.update(motionToLayer(MotionType::Kinematic), bodies_.idAt(way.slot), way.bounds,
+                           cyskalyr::DVec3(bodies_.linearVelocityAt(way.slot)) * static_cast<double>(dt), enlargeWays);
     }
     heldSleepers_.clear();
     if (lookAtSleepers || kinematics) {
@@ -1174,6 +1210,8 @@ bool PhysicsWorld::readState(StateReader& in, bool apply) {
     kinematicDestroyed_ = kinematicDestroyed;
     broadPhaseActive_.resize(slots);
     active.copyTo(broadPhaseActive_.data());
+    kinematicRoom_.resize(slots);
+    kinematicRoomKnown_ = false;
     prevContactPairKeys_.clear();
     for (size_t i = 0; i < keyCount; ++i) {
         prevContactPairKeys_.push_back(keyAt(i));

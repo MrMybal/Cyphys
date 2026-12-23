@@ -123,6 +123,7 @@ public:
     /// too.
     [[nodiscard]] BodyStorage& bodies() noexcept {
         snapshotEverything_ = true;
+        kinematicRoomKnown_ = false;
         return bodies_;
     }
     [[nodiscard]] const BodyStorage& bodies() const noexcept { return bodies_; }
@@ -159,6 +160,8 @@ private:
     [[nodiscard]] cyskalyr::WorldRigidTransform kinematicPoseAfter(uint32_t idx, float dt) const noexcept;
     /// True when a kinematic body can reach in `dt` what is beyond the contact distance.
     [[nodiscard]] bool outrunsContacts(uint32_t idx, float dt) const noexcept;
+    /// True when the fat bounds of a kinematic body surely hold where `dt` takes it: its proxy has nothing to learn.
+    [[nodiscard]] bool hasRoomAhead(uint32_t idx, float dt) const noexcept;
     /// After the solve: the kinematic bodies go where their speed takes them (`moving`: the slots to look at, or null
     /// for every slot).
     void moveKinematics(float dt, const std::vector<uint32_t>* moving);
@@ -259,6 +262,21 @@ private:
     std::vector<ContactPairKey> heldSleepers_; // a: the kinematic body, b: the sleeping one it touched
     std::vector<ContactPairKey> stillHeld_;    // of which, those this step's contacts still hold
     bool kinematicDestroyed_ = false;          // since the last step
+    /// What the fat bounds of a kinematic body have beyond the bounds of where it stands, on each side, cm. Noted
+    /// whenever its proxy is brought up to date; zero says nothing. No result depends on it: it only saves working
+    /// out bounds that the proxy already holds.
+    struct KinematicRoom {
+        cyskalyr::Vec3 below = cyskalyr::Vec3::zero();
+        cyskalyr::Vec3 above = cyskalyr::Vec3::zero();
+    };
+    std::vector<KinematicRoom> kinematicRoom_; // by body slot
+    bool kinematicRoomKnown_ = false;          // false once the body arrays may have been written directly
+    /// A kinematic body that leaves its fat bounds in the step to come, and the bounds of its whole way.
+    struct KinematicWay {
+        uint32_t slot = 0;
+        cyskalyr::DAabb bounds;
+    };
+    std::vector<KinematicWay> kinematicWays_; // scratch of step()
     std::vector<BroadPhasePair> restoredTouches_; // after restoreState, in place of the contacts of the last step
     BodyStorage::StateChanges stateChanges_;      // scratch of restoreState
 
